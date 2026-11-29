@@ -25,6 +25,7 @@ import argparse
 import json
 import logging
 import sys
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -43,6 +44,9 @@ Converter = Callable[[dict], Event]
 
 REGION = "ap-east-2"
 BATCH_GET_LIMIT = 100
+# UnprocessedKeys（被限流沒讀到的 key）最多重試幾次；每次等待時間加倍：0.1、0.2、0.4…秒
+BATCH_GET_MAX_RETRIES = 5
+BATCH_GET_BACKOFF_SECONDS = 0.1
 SAMPLE_EVENTS_PATH = Path(__file__).parent / "sample_events.json"
 
 
@@ -132,11 +136,18 @@ def _batch_get_existing(table: "TableResource", event_ids: Iterable[str]) -> dic
                 "ProjectionExpression": "event_id, created_at, content_hash",
             }
         }
+        retries = 0
         while pending:
             resp = client.batch_get_item(RequestItems=pending)
             for item in resp.get("Responses", {}).get(table.name, []):
                 existing[item["event_id"]] = item
             pending = resp.get("UnprocessedKeys") or {}
+            if pending:
+                # 被限流時立刻重打只會更慢，先等一下再重試；一直讀不到就放棄，交給呼叫端處理
+                if retries >= BATCH_GET_MAX_RETRIES:
+                    raise RuntimeError(f"batch_get_item 重試 {BATCH_GET_MAX_RETRIES} 次後仍有未讀取的 key")
+                time.sleep(BATCH_GET_BACKOFF_SECONDS * 2**retries)
+                retries += 1
 
     return existing
 

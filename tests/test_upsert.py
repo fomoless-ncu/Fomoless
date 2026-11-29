@@ -192,7 +192,8 @@ def test_upsert_retries_unprocessed_keys(table):
             resp["UnprocessedKeys"] = {TABLE: {"Keys": [{"event_id": held_back["event_id"]}]}}
         return resp
 
-    with patch.object(table.meta.client, "batch_get_item", side_effect=flaky_batch_get):
+    with patch.object(table.meta.client, "batch_get_item", side_effect=flaky_batch_get), \
+            patch.object(import_portal.time, "sleep") as fake_sleep:
         result = upsert_events(
             table,
             [
@@ -203,3 +204,24 @@ def test_upsert_retries_unprocessed_keys(table):
 
     assert call_count == 2
     assert result == UpsertResult(created=0, updated=1, skipped=1)
+    fake_sleep.assert_called_once_with(import_portal.BATCH_GET_BACKOFF_SECONDS)
+
+
+def test_upsert_gives_up_after_max_retries_with_backoff(table):
+    # 一直被限流：每次等待時間加倍，超過上限就丟出例外（匯入 Lambda 會重試，最後進 DLQ）
+    upsert_events(table, [make_event(1)])
+
+    def always_unprocessed(**kwargs):
+        return {"Responses": {TABLE: []}, "UnprocessedKeys": kwargs["RequestItems"]}
+
+    with patch.object(table.meta.client, "batch_get_item", side_effect=always_unprocessed) as spy_get, \
+            patch.object(import_portal.time, "sleep") as fake_sleep, \
+            pytest.raises(RuntimeError, match="重試"):
+        upsert_events(table, [make_event(1, title="新標題")])
+
+    retries = import_portal.BATCH_GET_MAX_RETRIES
+    assert spy_get.call_count == retries + 1
+    base = import_portal.BATCH_GET_BACKOFF_SECONDS
+    assert [c.args[0] for c in fake_sleep.call_args_list] == [base * 2**n for n in range(retries)]
+    # 沒讀到現有資料就不能寫入，否則會蓋掉 created_at
+    assert table.get_item(Key={"event_id": make_event(1).event_id})["Item"]["title"] == "活動 1"
