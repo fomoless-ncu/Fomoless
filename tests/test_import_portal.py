@@ -155,7 +155,7 @@ def test_main_imports_and_prints_summary(table, tmp_path, capsys):
 
     out = capsys.readouterr().out
     assert "已刪除 16 筆假資料" in out
-    assert "成功 2 筆、跳過 1 筆" in out
+    assert "新增 2 筆、更新 0 筆、未變更 0 筆、轉換跳過 1 筆" in out
     assert table.scan(Select="COUNT")["Count"] == 2
 
 
