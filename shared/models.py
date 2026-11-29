@@ -162,6 +162,11 @@ class HourEntry(BaseModel):
     hours: float = Field(ge=0, le=100)
 
 
+CONTENT_HASH_EXCLUDE_FIELDS = {
+    "created_at", "updated_at", "scraped_at", "views", "content_hash", "month", "categories", "is_full"
+}
+
+
 # ---------------------------------------------------------------------------
 # 主模型：一筆 = 一個場次
 # ---------------------------------------------------------------------------
@@ -224,6 +229,7 @@ class Event(BaseModel):
     created_at: datetime = Field(default_factory=now_taipei)
     updated_at: datetime = Field(default_factory=now_taipei)
     scraped_at: datetime | None = Field(default=None, description="最後抓取時間")
+    content_hash: str | None = Field(default=None, max_length=64, description="內容雜湊，用來判斷活動內容是否變更")
 
     # ---- 驗證與轉換 ----
     @model_validator(mode="before")
@@ -301,6 +307,12 @@ class Event(BaseModel):
     @classmethod
     def from_dynamo_item(cls, item: dict[str, Any]) -> "Event":
         return cls.model_validate(_decimals_to_float(item))
+
+    def compute_content_hash(self) -> str:
+        """計算活動內容的 SHA-256 雜湊，排除每次抓取都會變動的欄位。"""
+        payload = self.model_dump(mode="json", exclude=CONTENT_HASH_EXCLUDE_FIELDS, exclude_none=True)
+        canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class PosterExtraction(BaseModel):
