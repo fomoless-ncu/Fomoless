@@ -191,6 +191,13 @@ def format_events(
 # =====================================================================
 # 四、回覆學生
 # =====================================================================
+# 學生的說法 → 福利標籤。#26 把「免費便當」「免費點心」合併成「餐點」，
+# 問「有便當嗎」時要能比對到「餐點」標籤。#21 建立 shared/tagging.py 後搬過去共用。
+PERK_TAG_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "餐點": ("便當", "餐盒", "餐券", "餐卷", "午餐", "晚餐", "早餐", "點心", "輕食", "吃"),
+}
+
+
 def activity_has_perk(event: dict, perk: str) -> bool:
     """從福利說明與既有標籤比對福利，排除明確否定該福利的文字。"""
     perk = perk.strip()
@@ -207,8 +214,13 @@ def activity_has_perk(event: dict, perk: str) -> bool:
         return False
 
     expected = perk.casefold()
-    return expected in description.casefold() or any(
-        expected in tag.casefold() for tag in (event.get("tags") or [])
+    tags = event.get("tags") or []
+    if expected in description.casefold() or any(expected in tag.casefold() for tag in tags):
+        return True
+    # 標籤名稱和學生的說法不同時，查同義詞（例如「便當」→「餐點」）
+    return any(
+        tag in tags and any(word in expected for word in words)
+        for tag, words in PERK_TAG_SYNONYMS.items()
     )
 
 

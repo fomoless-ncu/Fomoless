@@ -35,19 +35,23 @@ def now_taipei() -> datetime:
 # 列舉值
 # ---------------------------------------------------------------------------
 class Category(str, Enum):
-    """四大活動類型。"""
+    """標籤的後端類別（訂閱標籤 v1，#26）。用於統計與判斷活動屬於哪個區塊，訂閱配對只比對標籤。"""
 
-    FREE_PERKS = "free_perks"        # 免費福利型
-    CREDIT_HOURS = "credit_hours"    # 學分門檻型（學習護照時數）
-    PERFORMANCE = "performance"      # 表演娛樂型
-    CAREER = "career"                # 職涯成長型
+    CREDIT_HOURS = "credit_hours"                  # 學習護照時數
+    FREE_PERKS = "free_perks"                      # 免費福利
+    CAREER = "career"                              # 職涯成長（主題）
+    ENTERTAINMENT_OTHER = "entertainment_other"    # 娛樂與其他（主題）
+    FORMAT = "format"                              # 活動形式：講座、工作坊…，兩個區塊共用
+    CLUB = "club"                                  # 社團活動（6 大性質）
 
 
 CATEGORY_LABELS: dict[Category, str] = {
-    Category.FREE_PERKS: "🍱 免費福利",
     Category.CREDIT_HOURS: "⏱ 學習護照時數",
-    Category.PERFORMANCE: "🎸 表演娛樂",
+    Category.FREE_PERKS: "🍱 福利",
     Category.CAREER: "💼 職涯成長",
+    Category.ENTERTAINMENT_OTHER: "🎡 娛樂與其他",
+    Category.FORMAT: "🧩 活動形式",
+    Category.CLUB: "🎪 社團",
 }
 
 
@@ -112,41 +116,68 @@ LEARNING_PASSPORT_CATEGORIES: list[str] = [
     "大一CPR",
     "其他生活知能",
     "服務學習課程",
-    "校外服務學習",
+    "校外服務",      # Portal 的名稱；原本寫成「校外服務學習」，時數會被丟掉（#25）
     "人文藝術",
     "國際視野",
 ]
+
+# 學習護照的 4 大類：訂閱頁面的分組標題（點標題＝全選底下的細類）。
+# tags 存的是細類，大類只用在顯示，不會出現在 tags 裡。
+LEARNING_PASSPORT_GROUPS: dict[str, list[str]] = {
+    "生活知能": ["自我探索與生涯規劃", "其他生活知能", "大一週會", "院週會", "大一CPR"],
+    "服務學習": ["服務學習課程", "校外服務"],
+    "人文藝術": ["人文藝術"],
+    "國際視野": ["國際視野"],
+}
 
 # 軟實力：真實資料有 20 種，不做驗證（此清單僅供參考）
 SOFT_SKILLS_KNOWN: list[str] = ["跨域整合", "科技應用", "人文關懷", "批判思考", "領導統御", "國際移動"]
 
 
 # ---------------------------------------------------------------------------
-# 標籤目錄：學生訂閱用。標籤一律從這裡選，不能自創，否則訂閱配對會失效。
-# 學習護照類別會由 learning_passport_hours 自動帶入標籤。新增標籤請發 PR。
+# 標籤目錄（訂閱標籤 v1，#26）：學生訂閱用。標籤一律從這裡選，不能自創，否則訂閱配對會失效。
+#
+# - 一個活動可以有多個標籤（最多 10 個）
+# - 學習護照類別會由 learning_passport_hours 自動帶入標籤
+# - 區塊歸屬：活動有任一個 CAREER 標籤就屬於「職涯成長」，否則歸「娛樂與其他」
+# - FORMAT 標籤在兩個區塊都會出現，訂閱時連區塊一起記，例如「職涯成長:講座」
+# - 不做成標籤：軟實力（只在詳情顯示）、主辦性質（篩選條件）、個別社團或單位（之後的「追蹤單位」）
+#
+# 命名規則：用學生會搜尋的說法，2～6 個字，不加「類」「活動」。
+# 新增標籤發 PR；改名或刪除要先在 issue 討論（訂閱資料存的就是標籤名稱）。
 # ---------------------------------------------------------------------------
 TAG_CATALOG: dict[str, Category] = {
-    # 免費福利型
-    "免費便當": Category.FREE_PERKS,
-    "免費點心": Category.FREE_PERKS,
+    # 學習護照時數
+    **{c: Category.CREDIT_HOURS for c in LEARNING_PASSPORT_CATEGORIES},
+    # 福利
+    "餐點": Category.FREE_PERKS,
     "抽獎": Category.FREE_PERKS,
     "贈品": Category.FREE_PERKS,
-    # 學分門檻型：學習護照類別
-    **{c: Category.CREDIT_HOURS for c in LEARNING_PASSPORT_CATEGORIES},
-    "講座": Category.CREDIT_HOURS,
-    # 表演娛樂型
-    "成果發表": Category.PERFORMANCE,
-    "演唱會": Category.PERFORMANCE,
-    "迎新": Category.PERFORMANCE,
-    "音樂節": Category.PERFORMANCE,
-    "展覽": Category.PERFORMANCE,
-    # 職涯成長型
-    "實習說明會": Category.CAREER,
-    "企業參訪": Category.CAREER,
-    "黑客松": Category.CAREER,
-    "競賽": Category.CAREER,
-    "工作坊": Category.CAREER,
-    "職涯講座": Category.CAREER,
+    "證書": Category.FREE_PERKS,       # 參加或完成後拿得到的證明文件（研習證明、結業證書、認證資格）
+    # 職涯成長（主題）
+    "職涯": Category.CAREER,
+    "AI／科技": Category.CAREER,
+    "國際交流": Category.CAREER,
+    "志工服務": Category.CAREER,
+    # 娛樂與其他（主題）
+    "身心健康": Category.ENTERTAINMENT_OTHER,
+    "運動": Category.ENTERTAINMENT_OTHER,
+    # 活動形式（兩個區塊共用）
+    "講座": Category.FORMAT,
+    "工作坊": Category.FORMAT,
+    "說明會": Category.FORMAT,
+    "參訪": Category.FORMAT,
+    "競賽": Category.FORMAT,
+    "展演": Category.FORMAT,
+    "成果發表": Category.FORMAT,
+    "電影": Category.FORMAT,
+    # 社團（6 大性質，依課外活動組分類）
+    "聯誼性": Category.CLUB,
+    "學術性": Category.CLUB,
+    "康樂性": Category.CLUB,
+    "系學會": Category.CLUB,
+    "體育性": Category.CLUB,
+    "服務性": Category.CLUB,
 }
 
 
