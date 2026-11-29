@@ -11,7 +11,7 @@ from moto import mock_aws
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from shared import import_portal  # noqa: E402
-from shared.import_portal import UpsertResult, upsert_events, write_events  # noqa: E402
+from shared.import_portal import UpsertResult, upsert_events  # noqa: E402
 from shared.models import Event, Source, Status, make_event_id  # noqa: E402
 from shared.seed import create_local_table  # noqa: E402
 
@@ -132,7 +132,7 @@ def test_upsert_handles_legacy_item_without_content_hash(table):
         created_at="2026-10-20T12:00:00+08:00",
         updated_at="2026-10-20T12:00:00+08:00",
     )
-    write_events(table, [legacy])
+    table.put_item(Item=legacy.to_dynamo_item())
 
     rerun = make_event(
         1,
