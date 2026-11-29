@@ -118,6 +118,7 @@ def test_write_events_round_trip(table):
     item = table.get_item(Key={"event_id": events[0].event_id})["Item"]
     assert Event.from_dynamo_item(item).title == "活動 1"
     assert item["month"] == "2026-11"  # GSI 分區鍵有寫進去
+    assert item["content_hash"] == events[0].compute_content_hash()
 
 
 def test_rerun_does_not_duplicate(table):

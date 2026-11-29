@@ -113,7 +113,8 @@ def write_events(table: "TableResource", events: Iterable[Event]) -> int:
     count = 0
     with table.batch_writer(overwrite_by_pkeys=["event_id"]) as batch:
         for event in events:
-            batch.put_item(Item=event.to_dynamo_item())
+            hashed = event.model_copy(update={"content_hash": event.compute_content_hash()})
+            batch.put_item(Item=hashed.to_dynamo_item())
             count += 1
     return count
 
