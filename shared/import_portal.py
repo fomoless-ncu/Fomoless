@@ -1,6 +1,6 @@
 """把 Portal 爬蟲輸出的 JSON 匯入 DynamoDB。
 
-流程：爬蟲 JSON → from_portal_crawler() 轉成 Event → to_dynamo_item() → batch_writer() 寫入
+流程：爬蟲 JSON → from_portal_crawler() 轉成 Event → to_dynamo_item() → upsert_events() 寫入
 
 用法（在 repo 根目錄執行）：
     # 只轉換、不寫入，先看會成功幾筆（不需要 AWS 權限）
@@ -25,11 +25,15 @@ import argparse
 import json
 import logging
 import sys
+import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import boto3
+from boto3.dynamodb.table import TableResource
 
 from shared.models import Event
 from shared.privacy import redact_pii
@@ -39,7 +43,18 @@ logger = logging.getLogger(__name__)
 Converter = Callable[[dict], Event]
 
 REGION = "ap-east-2"
+BATCH_GET_LIMIT = 100
+# UnprocessedKeys（被限流沒讀到的 key）最多重試幾次；每次等待時間加倍：0.1、0.2、0.4…秒
+BATCH_GET_MAX_RETRIES = 5
+BATCH_GET_BACKOFF_SECONDS = 0.1
 SAMPLE_EVENTS_PATH = Path(__file__).parent / "sample_events.json"
+
+
+@dataclass
+class UpsertResult:
+    created: int
+    updated: int
+    skipped: int
 
 
 def _default_converter() -> Converter:
@@ -97,14 +112,84 @@ def convert_items(items: Iterable[Any], convert: Converter) -> tuple[list[Event]
 # ---------------------------------------------------------------------------
 # DynamoDB
 # ---------------------------------------------------------------------------
-def write_events(table, events: Iterable[Event]) -> int:
+def write_events(table: "TableResource", events: Iterable[Event]) -> int:
     """批次寫入；同 event_id 直接覆寫。回傳寫入筆數。"""
     count = 0
     with table.batch_writer(overwrite_by_pkeys=["event_id"]) as batch:
         for event in events:
-            batch.put_item(Item=event.to_dynamo_item())
+            hashed = event.model_copy(update={"content_hash": event.compute_content_hash()})
+            batch.put_item(Item=hashed.to_dynamo_item())
             count += 1
     return count
+
+
+def _batch_get_existing(table: "TableResource", event_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """用 batch_get_item（每批最多 100 筆）取得現有活動的 event_id、created_at 與 content_hash。"""
+    client = table.meta.client
+    existing: dict[str, dict[str, Any]] = {}
+    keys = [{"event_id": eid} for eid in event_ids]
+
+    for i in range(0, len(keys), BATCH_GET_LIMIT):
+        pending: dict[str, Any] = {
+            table.name: {
+                "Keys": keys[i : i + BATCH_GET_LIMIT],
+                "ProjectionExpression": "event_id, created_at, content_hash",
+            }
+        }
+        retries = 0
+        while pending:
+            resp = client.batch_get_item(RequestItems=pending)
+            for item in resp.get("Responses", {}).get(table.name, []):
+                existing[item["event_id"]] = item
+            pending = resp.get("UnprocessedKeys") or {}
+            if pending:
+                # 被限流時立刻重打只會更慢，先等一下再重試；一直讀不到就放棄，交給呼叫端處理
+                if retries >= BATCH_GET_MAX_RETRIES:
+                    raise RuntimeError(f"batch_get_item 重試 {BATCH_GET_MAX_RETRIES} 次後仍有未讀取的 key")
+                time.sleep(BATCH_GET_BACKOFF_SECONDS * 2**retries)
+                retries += 1
+
+    return existing
+
+
+def upsert_events(table: "TableResource", events: Iterable[Event]) -> UpsertResult:
+    """批次 upsert 活動：新增寫入、內容變更保留 created_at 後更新、內容未變則跳過。"""
+    by_id = {event.event_id: event for event in events}
+    if not by_id:
+        return UpsertResult(created=0, updated=0, skipped=0)
+
+    existing_by_id = _batch_get_existing(table, by_id.keys())
+
+    created = 0
+    updated = 0
+    skipped = 0
+    to_write: list[Event] = []
+
+    for event_id, event in by_id.items():
+        new_hash = event.compute_content_hash()
+        existing = existing_by_id.get(event_id)
+
+        if existing is None:
+            created += 1
+            to_write.append(event.model_copy(update={"content_hash": new_hash}))
+        elif existing.get("content_hash") == new_hash:
+            skipped += 1
+        else:
+            updated += 1
+            updates: dict[str, Any] = {"content_hash": new_hash}
+            raw_created_at = existing.get("created_at")
+            if isinstance(raw_created_at, str):
+                updates["created_at"] = datetime.fromisoformat(raw_created_at)
+            elif isinstance(raw_created_at, datetime):
+                updates["created_at"] = raw_created_at
+            to_write.append(event.model_copy(update=updates))
+
+    if to_write:
+        with table.batch_writer(overwrite_by_pkeys=["event_id"]) as batch:
+            for event in to_write:
+                batch.put_item(Item=event.to_dynamo_item())
+
+    return UpsertResult(created=created, updated=updated, skipped=skipped)
 
 
 def sample_event_ids(path: str | Path = SAMPLE_EVENTS_PATH) -> list[str]:
@@ -179,8 +264,11 @@ def main(argv: list[str] | None = None, convert: Converter | None = None) -> int
         deleted = delete_events(table, sample_event_ids())
         print(f"已刪除 {deleted} 筆假資料")
 
-    written = write_events(table, events)
-    print(f"匯入 {args.table}：成功 {written} 筆、跳過 {skipped} 筆")
+    result = upsert_events(table, events)
+    print(
+        f"匯入 {args.table}：新增 {result.created} 筆、更新 {result.updated} 筆、"
+        f"未變更 {result.skipped} 筆、轉換跳過 {skipped} 筆"
+    )
     return 0
 
 

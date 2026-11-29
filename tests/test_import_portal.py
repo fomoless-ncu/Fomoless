@@ -118,6 +118,7 @@ def test_write_events_round_trip(table):
     item = table.get_item(Key={"event_id": events[0].event_id})["Item"]
     assert Event.from_dynamo_item(item).title == "活動 1"
     assert item["month"] == "2026-11"  # GSI 分區鍵有寫進去
+    assert item["content_hash"] == events[0].compute_content_hash()
 
 
 def test_rerun_does_not_duplicate(table):
@@ -155,7 +156,7 @@ def test_main_imports_and_prints_summary(table, tmp_path, capsys):
 
     out = capsys.readouterr().out
     assert "已刪除 16 筆假資料" in out
-    assert "成功 2 筆、跳過 1 筆" in out
+    assert "新增 2 筆、更新 0 筆、未變更 0 筆、轉換跳過 1 筆" in out
     assert table.scan(Select="COUNT")["Count"] == 2
 
 
