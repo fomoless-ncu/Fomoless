@@ -1,2 +1,3 @@
 requests
 beautifulsoup4
+boto3             # --upload 上傳 S3 用；只爬不上傳可以不裝
