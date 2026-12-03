@@ -1,10 +1,15 @@
-"""依環境設定建立活動查詢解析器。"""
+"""依環境設定建立活動查詢解析器與活動貼標籤器。"""
+
+from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from .activity_query import ActivityQueryParser
-from .activity_tagging import ActivityTagger
+
+if TYPE_CHECKING:
+    from .activity_tagging import ActivityTagger
 
 
 def required_setting(name: str) -> str:

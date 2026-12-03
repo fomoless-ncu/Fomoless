@@ -94,15 +94,15 @@ def test_build_tagging_input_redacts_pii_and_deduplicates_descriptions():
         event_id="evt-1",
         title="校園活動",
         activity_title="校園活動",
-        description="請洽王小姐 03-4227151 分機：57312 或 test@ncu.edu.tw",
-        session_description="請洽王小姐 03-4227151 分機：57312 或 test@ncu.edu.tw",
+        description="請洽王小姐 03-0000000 分機：57312 或 test@example.org",
+        session_description="請洽王小姐 03-0000000 分機：57312 或 test@example.org",
         existing_tags=["人文藝術", "人文藝術"],
     )
     assert req.activity_title is None
     assert req.session_description is None
     assert req.existing_tags == ["人文藝術"]
     prompt_json = req.to_prompt()
-    for pii in ("王小姐", "03-4227151", "57312", "test@ncu.edu.tw"):
+    for pii in ("王小姐", "03-0000000", "57312", "test@example.org"):
         assert pii not in prompt_json
     assert MASK in (req.description or "")
 
@@ -286,6 +286,24 @@ def test_create_activity_tagger_provider_override(monkeypatch):
     tagger = create_activity_tagger(get_secret, provider="azure")
     assert isinstance(tagger, AzureActivityTagger)
     get_secret.assert_called_once_with("azure-openai-api-key")
+
+
+def test_webhook_factory_imports_without_shared_package():
+    """模擬 LineWebhookFunction（未掛載 SharedPythonLayer）：匯入 factory 不得依賴 shared。"""
+    import subprocess
+
+    webhook_dir = str(ROOT / "backend" / "webhook")
+    root_dir = str(ROOT)
+    code = (
+        f"import pathlib, sys; "
+        f"root = pathlib.Path({root_dir!r}).resolve(); "
+        f"sys.path = [{webhook_dir!r}] + [p for p in sys.path if p and pathlib.Path(p).resolve() != root]; "
+        "import llm.factory as f; "
+        "assert 'shared' not in sys.modules; "
+        "assert callable(f.create_query_parser)"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=webhook_dir)
+    assert proc.returncode == 0, proc.stderr
 
 
 def test_experiment_runner_only_calls_llm_for_untagged_and_evaluates():

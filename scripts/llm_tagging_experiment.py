@@ -27,7 +27,7 @@ import random
 import re
 import sys
 import time
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,7 +40,6 @@ if str(ROOT / "backend" / "webhook") not in sys.path:
 
 from llm.activity_tagging import (  # noqa: E402
     ActivityTagger,
-    LLM_ALLOWED_TAG_SET,
     MergedTaggingResult,
     build_tagging_input_from_event,
     has_type_tag,
