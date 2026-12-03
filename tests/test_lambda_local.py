@@ -186,14 +186,12 @@ def test_invalid_signature_is_rejected(local_services):
     local_services["messaging"].assert_not_called()
 
 
-def test_simple_query_uses_ai(local_services):
-    """即使只問本週活動，也先由 AI 解析查詢條件。"""
-    query = ActivityQuery(period="this_week")
-    local_services["gemini_client"].models.generate_content.return_value.text = query.model_dump_json()
+def test_fixed_this_week_query_reports_no_matches_without_ai(local_services):
+    """固定查詢查無活動時，仍回覆正確期間。"""
     local_services["table"].query.return_value = {"Items": []}
 
     assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
-    local_services["gemini_client"].models.generate_content.assert_called_once()
+    local_services["gemini"].assert_not_called()
     local_services["azure"].assert_not_called()
     local_services["table"].query.assert_called_once()
     local_services["messaging"].return_value.reply_message.assert_called_once()
@@ -207,8 +205,6 @@ def test_simple_query_uses_ai(local_services):
 ], indirect=True)
 def test_week_query_reads_both_months(local_services):
     """月底及年底的七天範圍都應查詢兩個月份，這不是重複查詢或備援重試。"""
-    query = ActivityQuery(period="this_week")
-    local_services["gemini_client"].models.generate_content.return_value.text = query.model_dump_json()
     local_services["table"].query.return_value = {"Items": []}
 
     assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
@@ -216,7 +212,8 @@ def test_week_query_reads_both_months(local_services):
     local_services["messaging"].return_value.reply_message.assert_called_once()
 
 
-def test_this_week_renders_portal_activity_as_flex(local_services):
+@pytest.mark.parametrize("text", ["本週活動", "這週有什麼活動", " 這週有什麼活動？ "])
+def test_fixed_this_week_query_renders_portal_activity_as_flex(local_services, text):
     """真實 Portal 樣本從匯入格式一路轉成卡片，欄位與按鈕正確。"""
     path = Path(__file__).parent / "fixtures" / "portal" / "learning_passport_2621.json"
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -225,11 +222,9 @@ def test_this_week_renders_portal_activity_as_flex(local_services):
     raw["end_at"] = (tomorrow + timedelta(hours=17)).isoformat()
     event = from_portal_crawler(raw).to_dynamo_item()
     local_services["table"].query.return_value = {"Items": [event]}
-    local_services["gemini_client"].models.generate_content.return_value.text = (
-        ActivityQuery(period="this_week").model_dump_json()
-    )
+    local_services["gemini_client"].models.generate_content.side_effect = TimeoutError()
 
-    assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
+    assert app.handler(signed_event(text), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     message = request.messages[0].to_dict()
     assert message["type"] == "flex"
@@ -247,6 +242,61 @@ def test_this_week_renders_portal_activity_as_flex(local_services):
     action = card["footer"]["contents"][0]["action"]
     assert action["label"] == "查看活動"
     assert action["uri"] == "https://cis.ncu.edu.tw/iNCU/messageNotice/activityManagement/activity/2621"
+    local_services["gemini"].assert_not_called()
+    local_services["azure"].assert_not_called()
+
+
+@pytest.mark.parametrize("text", ["下週有什麼活動？", "下週有什麼活動?", "下週有什麼活動"])
+def test_fixed_next_week_query_lists_unfiltered_events_without_ai(local_services, text):
+    """固定下週問句沿用文字清單與下週的日期範圍。"""
+    local_services["gemini_client"].models.generate_content.side_effect = TimeoutError()
+
+    assert app.handler(signed_event(text), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    message = request.messages[0].to_dict()
+    assert message["type"] == "text"
+    assert "下週的活動" in message["text"]
+    assert "文學院講座" in message["text"]
+    assert "管理學院講座" in message["text"]
+    next_monday = local_services["next_monday"]
+    assert local_services["bounds"].call_args.args == (next_monday, next_monday + timedelta(days=7))
+    local_services["gemini"].assert_not_called()
+    local_services["azure"].assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_title"),
+    [
+        ("這週有自我探索與生涯規劃時數的活動嗎？", "生涯實體工作坊"),
+        ("這週有人文藝術時數的活動嗎？", "線上藝術講座"),
+        ("這週有線上的活動嗎？", "線上藝術講座"),
+        ("這週 職涯發展中心 辦的活動", "生涯實體工作坊"),
+        ("這週文學院主辦的活動？", "線上藝術講座"),
+    ],
+)
+def test_demo_filtered_query_returns_only_matching_flex_without_ai(local_services, text, expected_title):
+    """Demo 篩選問句以現有活動欄位查詢，即使 AI 逾時也只回符合的卡片。"""
+    tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
+    start_at = (tomorrow + timedelta(hours=9)).isoformat()
+    events = [
+        {"title": "生涯實體工作坊", "start_at": start_at, "host": "學務處職涯發展中心", "mode": "onsite",
+         "learning_passport_hours": [{"category": "自我探索與生涯規劃", "hours": 1}]},
+        {"title": "線上藝術講座", "start_at": start_at, "host": "文學院", "mode": "online",
+         "learning_passport_hours": [{"category": "人文藝術", "hours": 2}]},
+        {"title": "混合藝術活動", "start_at": start_at, "host": "外語中心", "mode": "hybrid",
+         "learning_passport_hours": [{"category": "人文藝術", "hours": 0}]},
+    ]
+    local_services["table"].query.return_value = {"Items": events}
+    local_services["gemini_client"].models.generate_content.side_effect = TimeoutError()
+
+    assert app.handler(signed_event(text), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    message = request.messages[0].to_dict()
+    assert message["type"] == "flex"
+    assert message["contents"]["type"] == "bubble"
+    assert message["contents"]["body"]["contents"][0]["text"] == expected_title
+    local_services["gemini"].assert_not_called()
+    local_services["azure"].assert_not_called()
 
 
 def test_this_week_groups_matching_sessions_in_one_card(local_services):
@@ -312,17 +362,22 @@ def test_this_week_counts_hidden_activities_after_grouping(local_services):
 
 
 def test_this_week_paraphrase_also_gets_flex(local_services):
-    """不同說法只要解析成本週，就回卡片，不限定一字不差的「本週活動」。"""
+    """一般活動問句由 AI 解析，篩選後用卡片呈現。"""
     tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
-    event = {"title": "職涯分享", "start_at": (tomorrow + timedelta(hours=9)).isoformat(), "status": "published"}
-    local_services["table"].query.return_value = {"Items": [event]}
+    event = {"title": "線上職涯分享", "start_at": (tomorrow + timedelta(hours=9)).isoformat(),
+             "status": "published", "mode": "online"}
+    onsite = {**event, "title": "實體職涯分享", "mode": "onsite"}
+    local_services["table"].query.return_value = {"Items": [event, onsite]}
     local_services["gemini_client"].models.generate_content.return_value.text = (
-        ActivityQuery(period="this_week").model_dump_json()
+        ActivityQuery(period="this_week", mode="online").model_dump_json()
     )
 
-    assert app.handler(signed_event("這週有什麼活動"), None)["statusCode"] == 200
+    assert app.handler(signed_event("我想找這週能線上參加的活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
-    assert request.messages[0].to_dict()["type"] == "flex"
+    message = request.messages[0].to_dict()
+    assert message["type"] == "flex"
+    assert message["contents"]["body"]["contents"][0]["text"] == "線上職涯分享"
+    local_services["gemini_client"].models.generate_content.assert_called_once()
 
 
 def test_flex_rejected_falls_back_to_text(local_services):
@@ -346,7 +401,7 @@ def test_missing_provider_uses_keyword_fallback(local_services, monkeypatch):
     """缺少 AI 設定時仍提供本週清單，並明確說明未套用篩選條件。"""
     monkeypatch.delenv("AI_PROVIDER")
 
-    assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
+    assert app.handler(signed_event("本週有線上的活動嗎？"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     assert "接下來 7 天" in request.messages[0].text
     assert "未套用其他篩選條件" in request.messages[0].text
@@ -381,7 +436,7 @@ def test_database_failure_does_not_retry_as_keyword_query(local_services):
     """AI 成功但資料庫失敗時，回覆錯誤，避免備援重複查詢相同資料庫。"""
     local_services["table"].query.side_effect = RuntimeError("database unavailable")
 
-    assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
+    assert app.handler(signed_event("下週文學院的活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     assert "暫時無法查詢" in request.messages[0].text
     local_services["table"].query.assert_called_once()

@@ -199,6 +199,17 @@ def test_unknown_learning_passport_category_dropped_with_warning(caplog):
     assert "invalid category" in caplog.text
 
 
+def test_off_campus_service_hours_kept():
+    """Portal 的「校外服務」時數要保留並自動帶入標籤（#25：原本寫成「校外服務學習」被丟掉）。"""
+    data = _load_sample("learning_passport_2621.json")
+    data["learning_passport_hours"] = [{"category": "校外服務", "hours": 1}]
+
+    event = from_portal_crawler(data)
+
+    assert [h.category for h in event.learning_passport_hours] == ["校外服務"]
+    assert "校外服務" in event.tags
+
+
 # 13. end_at 為 None 或不存在時照常轉換，時數不檢查上限
 @pytest.mark.parametrize("missing", ["none", "absent"])
 def test_end_at_empty_still_converts(missing):
