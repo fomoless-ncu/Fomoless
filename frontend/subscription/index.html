@@ -127,8 +127,11 @@
   const SECTIONS = window.FOMO_TAG_SECTIONS;
   const STORE_KEY = "fomoless-subscription";   // 假資料：之後改成 DB-5 的 API
 
-  // 每顆按鈕存的值：活動形式要加區塊，例如「職涯成長:講座」；其他直接存標籤名稱
-  const valueOf = (sec, g, tag) => g.prefix ? sec.name + ":" + tag : tag;
+  // 每顆按鈕存的值：兩區都有的活動形式（講座、工作坊、競賽）要加區塊，例如「職涯成長:講座」；
+  // 只在一區出現的形式（說明會、參訪…）和其他標籤都直接存名稱
+  const formatCount = {};
+  SECTIONS.forEach(sec => sec.groups.forEach(g => { if (g.format) g.tags.forEach(t => { formatCount[t] = (formatCount[t] || 0) + 1; }); }));
+  const valueOf = (sec, g, tag) => g.format && formatCount[tag] > 1 ? sec.name + ":" + tag : tag;
 
   let saved = [];
   try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || "[]"); } catch (e) {}

@@ -42,6 +42,18 @@ def test_tags_js_is_valid():
             assert len(g["tags"]) == len(set(g["tags"]))
 
 
+def test_shared_formats():
+    """兩區都有的活動形式才加區塊前綴（#36 組長說明），目前是講座、工作坊、競賽。"""
+    sections = load_sections()
+    count = {}
+    for s in sections:
+        for g in s["groups"]:
+            if g.get("format"):
+                for tag in g["tags"]:
+                    count[tag] = count.get(tag, 0) + 1
+    assert {t for t, n in count.items() if n > 1} == {"講座", "工作坊", "競賽"}
+
+
 @pytest.mark.skipif(not catalog_v1_merged(), reason="等 PR #30（標籤清單 v1）合併進 develop")
 def test_tags_match_catalog():
     sections = load_sections()
@@ -51,7 +63,7 @@ def test_tags_match_catalog():
             for tag in g["tags"]:
                 assert tag in models.TAG_CATALOG, f"{tag} 不在 TAG_CATALOG"
                 cat = models.TAG_CATALOG[tag].value
-                assert cat == ("format" if g.get("prefix") else SECTION_CATEGORY[s["key"]]), tag
+                assert cat == ("format" if g.get("format") else SECTION_CATEGORY[s["key"]]), tag
                 seen.add(tag)
     assert seen == set(models.TAG_CATALOG), f"前端少了：{set(models.TAG_CATALOG) - seen}"
 
