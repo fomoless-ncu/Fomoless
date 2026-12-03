@@ -18,6 +18,7 @@ import base64       # 解碼 API Gateway 可能用 base64 包裝的請求內容
 import json
 import logging      # 寫日誌，可用 `sam logs` 或 CloudWatch 查看
 import os           # 讀取環境變數（template.yaml 裡設定的 EVENTS_TABLE 等）
+import re
 from functools import lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
 
 import boto3        # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
@@ -36,7 +37,7 @@ from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
 from activity_flex import ActivityReply, build_activity_reply
 from search import find_events_this_week, search_events
 
-from llm.activity_query import ActivityQueryParser
+from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_query_parser
 
 # ---------- 全域設定 ----------
@@ -49,6 +50,24 @@ SSM_PREFIX = os.environ.get("SSM_PREFIX", "/fomoless/dev")     # 金鑰在 Param
 # LLM 無法解析時，用既有關鍵字提供接下來 7 天的活動清單。
 LINE_TEXT_LIMIT = 5000  # LINE 文字訊息字數上限
 WEEK_KEYWORDS = ("本週", "這週", "本周", "這周", "活動")
+
+# 完整比對固定問句，讓其他說法與複合條件沿用 AI 解析。
+FIXED_ACTIVITY_QUERIES = {
+    "本週活動": ActivityQuery(period="this_week"),
+    "這週有什麼活動": ActivityQuery(period="this_week"),
+    "這週有自我探索與生涯規劃時數的活動嗎": ActivityQuery(
+        period="this_week", learning_passport_category="自我探索與生涯規劃"
+    ),
+    "這週有人文藝術時數的活動嗎": ActivityQuery(
+        period="this_week", learning_passport_category="人文藝術"
+    ),
+    "下週有什麼活動": ActivityQuery(period="next_week"),
+    "這週有線上的活動嗎": ActivityQuery(period="this_week", mode="online"),
+}
+WEEKLY_HOST_QUESTION = re.compile(
+    r"(?:本週|這週)\s*(?P<host>[^\s的?？!！,，。；;][^的?？!！,，。；;\r\n]*?)"
+    r"\s*(?:主辦|舉辦|辦)的活動"
+)
 
 # 固定的回覆文字
 WELCOME_TEXT = (
@@ -145,8 +164,18 @@ def format_events(
 # =====================================================================
 # 三、回覆學生
 # =====================================================================
+def fixed_activity_query(text: str) -> ActivityQuery | None:
+    """比對固定查詢與主辦單位問句，保留實際的主辦單位名稱。"""
+    question = text.rstrip("?？").rstrip()
+    if query := FIXED_ACTIVITY_QUERIES.get(question):
+        return query
+    if match := WEEKLY_HOST_QUESTION.fullmatch(question):
+        return ActivityQuery(period="this_week", host=match["host"].strip())
+    return None
+
+
 def respond_to_text(text: str) -> str | ActivityReply:
-    """優先用 LLM 解析及篩選活動，解析失敗時嘗試關鍵字備援。"""
+    """直接處理固定查詢，其餘問句由 LLM 解析，失敗時嘗試關鍵字備援。"""
     text = text.strip()
 
     if not text:
@@ -154,8 +183,9 @@ def respond_to_text(text: str) -> str | ActivityReply:
 
     try:
         try:
-            parser = get_query_parser()     # 依設定取得 Azure 或 Gemini 解析器
-            query = parser.parse(text)      # 將使用者文字解析成 ActivityQuery
+            query = fixed_activity_query(text)
+            if query is None:
+                query = get_query_parser().parse(text)
         except Exception as error:
             logger.warning("Activity parsing failed: %s", type(error).__name__)
             # 只有 LLM 設定或解析失敗才備援；資料庫失敗由外層處理。
@@ -179,7 +209,7 @@ def respond_to_text(text: str) -> str | ActivityReply:
             return f"{label}沒有符合查詢條件的活動。"
 
         text_reply = format_events(matched, label=label)
-        # 依解析結果判斷，「這週活動」「本週有什麼活動」等說法都會拿到卡片。
+        # 本週以卡片呈現，下週沿用文字清單。
         if query.period == "this_week":
             return ActivityReply(build_activity_reply(matched, label), text_reply)
         return text_reply

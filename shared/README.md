@@ -7,7 +7,8 @@
 | `models.py` | `Event` 資料模型（一筆 = 一個場次）、標籤目錄 `TAG_CATALOG`、學習護照類別、Gemini 用的 `PosterExtraction` |
 | `sample_events.json` | 16 筆假場次（2026-11、12 月），含名額、學習護照與軟實力時數，開發時當假資料庫 |
 | `seed.py` | 把假活動寫進 DynamoDB（dev 或本機 DynamoDB Local） |
-| `import_portal.py` | 把 Portal 爬蟲 JSON 轉成 `Event` 匯入 DynamoDB，可順便刪掉假資料 |
+| `import_portal.py` | 把 Portal 爬蟲 JSON 轉成 `Event` 匯入 DynamoDB，可順便刪掉假資料；`upsert_events()` 也給匯入 Lambda 用 |
+| `Makefile`、`build_layer.py` | `sam build` 時把白名單模組打包成 `SharedPythonLayer`，給 Lambda `import shared.*`（見 [docs/ingest.md](../docs/ingest.md#打包)） |
 
 ## 各組怎麼用
 
