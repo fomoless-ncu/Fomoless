@@ -21,6 +21,8 @@ FomoLess 爬蟲組：中央大學 iNCU「活動報名系統」爬蟲（用自己
   py portal_activity_crawler.py crawl              # 所有還沒結束的活動 → output/portal_activities_日期.json
   py portal_activity_crawler.py crawl -n 5         # 測試：只抓 5 則
   py portal_activity_crawler.py crawl --new-only   # 測試用：只抓 seen_ids.json 裡沒有的（每天上傳請跑完整 crawl）
+  py portal_activity_crawler.py crawl --upload --bucket fomoless-dev-ingest-<帳號ID>
+                                                   # 完整 crawl 後上傳 S3（bucket 也可用環境變數 FOMOLESS_INGEST_BUCKET）
   py portal_activity_crawler.py samples output/portal_activities_日期.json   # 挑 3 筆範例到 samples/
   py portal_activity_crawler.py probe <網址>        # 存下頁面原始碼到 debug/，看結構用
 
@@ -30,11 +32,12 @@ FomoLess 爬蟲組：中央大學 iNCU「活動報名系統」爬蟲（用自己
 """
 import argparse
 import json
+import logging
 import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.cookiejar import MozillaCookieJar
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -49,6 +52,8 @@ DELAY_SEC = 1.0  # 每個 request 間隔 1 秒，對學校主機友善
 HEADERS = {"User-Agent": "Mozilla/5.0 (FomoLess NCU student project)"}
 LOGIN_HINTS = ("login", "signin", "/cas/", "oauth", "authorize", "sso")
 TZ = "+08:00"
+TAIPEI = timezone(timedelta(hours=8))
+COOKIE_STATUS_FILE = Path("output/cookie_status.txt")  # 每次 crawl 都覆寫：沒過期／過期／無法確認
 PORTAL_BTN_RE = re.compile(r"報名|截止|額滿|未開放|備取|候補")  # 場次的 Portal 報名按鈕（含已截止、額滿等停用狀態）
 FORM_RE = re.compile(r"https?://(?:docs\.google\.com/forms|forms\.gle|forms\.office\.com|www\.surveycake\.com)[^\s\"'<>]*")
 
@@ -71,7 +76,7 @@ def load_session() -> requests.Session:
             return s
         raw = text
     if not raw:
-        sys.exit(f"找不到 cookie：請建立 {COOKIE_FILE} 或設定環境變數 NCU_COOKIE")
+        raise SessionExpired(f"找不到 cookie：請建立 {COOKIE_FILE} 或設定環境變數 NCU_COOKIE")
     s.headers["Cookie"] = re.sub(r"^cookie:\s*", "", raw, flags=re.I)
     return s
 
@@ -438,6 +443,31 @@ def probe(url: str):
     print(f"[probe] {resp.status_code} {resp.url} → 已存到 debug/{name}.html（裡面有你的姓名，分享前看一下）")
 
 
+def write_cookie_status(state: str, detail: str = "", path: Path = COOKIE_STATUS_FILE):
+    """把 cookie 狀態寫進純文字檔，排程跑完打開就知道要不要換 cookie。第一行是：沒過期／過期／無法確認"""
+    lines = [state, f"檢查時間：{datetime.now(TAIPEI):%Y-%m-%d %H:%M}"]
+    if detail:
+        lines.append(f"原因：{detail}")
+    if state == "過期":
+        lines.append(f"請重新登入 iNCU，把 Cookie 複製到 {COOKIE_FILE}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def upload_output(out: Path, started: datetime, args) -> None:
+    """把這次的輸出檔上傳到 S3；重試後仍失敗就以非 0 結束。"""
+    from s3_upload import UploadError, build_key, make_client, setup_log, upload_json
+
+    setup_log(args.upload_log)
+    try:
+        upload_json(make_client(args.aws_profile, args.region), out, args.bucket, build_key(started))
+    except UploadError as e:
+        sys.exit(f"[upload] {e}（詳細見 {args.upload_log}）")
+    except Exception as e:  # 例如 profile 不存在、沒裝 boto3：重試也沒用，直接記錄並失敗
+        logging.getLogger("fomoless.upload").error("無法上傳 %s：%s: %s", out, type(e).__name__, e)
+        sys.exit(f"[upload] 無法上傳：{type(e).__name__}: {e}（詳細見 {args.upload_log}）")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description="NCU iNCU 活動報名爬蟲")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -450,10 +480,23 @@ if __name__ == "__main__":
     pc.add_argument("--include-ended", action="store_true", help="已結束的活動也輸出")
     pc.add_argument("--state", default="seen_ids.json")
     pc.add_argument("-o", "--output", help="預設 output/portal_activities_YYYY-MM-DD.json")
+    pc.add_argument("--upload", action="store_true", help="完整 crawl 後上傳到 S3（不能和 -n、--new-only 一起用）")
+    pc.add_argument("--bucket", default=os.getenv("FOMOLESS_INGEST_BUCKET"),
+                    help="S3 bucket，例如 fomoless-dev-ingest-<帳號ID>（預設讀環境變數 FOMOLESS_INGEST_BUCKET）")
+    pc.add_argument("--aws-profile", default=os.getenv("FOMOLESS_AWS_PROFILE", "fomoless-crawler"),
+                    help="~/.aws/credentials 裡的 profile 名稱（預設 fomoless-crawler，或環境變數 FOMOLESS_AWS_PROFILE）")
+    pc.add_argument("--region", default="ap-east-2")
+    pc.add_argument("--upload-log", default="upload.log", help="上傳結果記錄檔")
     ps = sub.add_parser("samples", help="從輸出檔挑 3 筆範例到 samples/")
     ps.add_argument("input", help="crawl 輸出的 JSON 檔")
     ps.add_argument("--out-dir", default="samples")
     args = p.parse_args()
+    if args.cmd == "crawl" and args.upload:
+        # 上傳的檔案會被當成「所有還沒結束的活動」，只抓一部分的話資料庫會以為其他活動消失了
+        if args.limit or args.new_only:
+            p.error("--upload 只能搭配完整的 crawl，不能和 -n／--new-only 一起用")
+        if not args.bucket:
+            p.error("--upload 需要 --bucket 或環境變數 FOMOLESS_INGEST_BUCKET")
 
     try:
         if args.cmd == "probe":
@@ -461,13 +504,24 @@ if __name__ == "__main__":
         elif args.cmd == "samples":
             pick_samples(args.input, args.out_dir)
         else:
+            started = datetime.now(TAIPEI)  # S3 檔名用「開始爬的時間」
             store = FileSeenStore(args.state) if args.new_only else None
-            data = crawl(args.limit, args.pages, store, args.include_ended)
+            try:
+                data = crawl(args.limit, args.pages, store, args.include_ended)
+            except SessionExpired as e:
+                write_cookie_status("過期", str(e))
+                raise
+            except requests.RequestException as e:  # 連不上學校網站：不知道 cookie 有沒有過期
+                write_cookie_status("無法確認", f"連不上學校網站（{type(e).__name__}）")
+                sys.exit(f"[network] 連不上學校網站：{type(e).__name__}: {e}")
+            write_cookie_status("沒過期")
             if not data and not args.new_only:
                 sys.exit("[error] 沒有抓到任何活動，不輸出檔案（請檢查 cookie 或網頁結構）")
             out = Path(args.output or f"output/portal_activities_{datetime.now():%Y-%m-%d}.json")
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             print(f"完成！{len(data)} 則 → {out}")
+            if args.upload:
+                upload_output(out, started, args)
     except SessionExpired as e:
         sys.exit(f"[session] {e}")
