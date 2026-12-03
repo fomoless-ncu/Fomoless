@@ -18,7 +18,8 @@
     "registered_count": 87,
     "tags": [
       "講座",
-      "免費點心",
+      "AI／科技",
+      "餐點",
       "其他生活知能"
     ],
     "learning_passport_hours": [
@@ -47,8 +48,10 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
-      "credit_hours",
-      "free_perks"
+      "format",
+      "career",
+      "free_perks",
+      "credit_hours"
     ],
     "is_full": false
   },
@@ -102,6 +105,7 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
+      "format",
       "credit_hours"
     ],
     "is_full": true
@@ -119,7 +123,7 @@
     "mode": "onsite",
     "registration_method": "none",
     "tags": [
-      "免費便當"
+      "餐點"
     ],
     "learning_passport_hours": [],
     "soft_skill_hours": [],
@@ -153,8 +157,9 @@
     "capacity": 200,
     "registered_count": 64,
     "tags": [
-      "實習說明會",
-      "免費便當",
+      "說明會",
+      "職涯",
+      "餐點",
       "自我探索與生涯規劃"
     ],
     "learning_passport_hours": [
@@ -174,6 +179,7 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
+      "format",
       "career",
       "free_perks",
       "credit_hours"
@@ -194,7 +200,9 @@
     "registration_method": "none",
     "tags": [
       "成果發表",
+      "展演",
       "抽獎",
+      "康樂性",
       "人文藝術"
     ],
     "learning_passport_hours": [
@@ -214,8 +222,9 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
-      "performance",
+      "format",
       "free_perks",
+      "club",
       "credit_hours"
     ],
     "is_full": false
@@ -238,11 +247,13 @@
     "capacity": 40,
     "registered_count": 31,
     "tags": [
-      "校外服務學習"
+      "志工服務",
+      "餐點",
+      "校外服務"
     ],
     "learning_passport_hours": [
       {
-        "category": "校外服務學習",
+        "category": "校外服務",
         "hours": 8.0
       }
     ],
@@ -257,6 +268,8 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
+      "career",
+      "free_perks",
       "credit_hours"
     ],
     "is_full": false
@@ -274,7 +287,8 @@
     "mode": "onsite",
     "registration_method": "none",
     "tags": [
-      "贈品"
+      "贈品",
+      "身心健康"
     ],
     "learning_passport_hours": [],
     "soft_skill_hours": [],
@@ -287,7 +301,8 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
-      "free_perks"
+      "free_perks",
+      "entertainment_other"
     ],
     "is_full": false
   },
@@ -308,7 +323,7 @@
     "registered_count": 12,
     "tags": [
       "工作坊",
-      "職涯講座",
+      "職涯",
       "自我探索與生涯規劃"
     ],
     "learning_passport_hours": [
@@ -327,6 +342,7 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
+      "format",
       "career",
       "credit_hours"
     ],
@@ -345,8 +361,8 @@
     "mode": "hybrid",
     "registration_method": "none",
     "tags": [
-      "迎新",
-      "免費點心",
+      "國際交流",
+      "餐點",
       "抽獎",
       "國際視野"
     ],
@@ -367,7 +383,7 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
-      "performance",
+      "career",
       "free_perks",
       "credit_hours"
     ],
@@ -392,6 +408,7 @@
     "registered_count": 80,
     "tags": [
       "工作坊",
+      "AI／科技",
       "人文藝術"
     ],
     "learning_passport_hours": [
@@ -423,6 +440,7 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
+      "format",
       "career",
       "credit_hours"
     ],
@@ -445,7 +463,8 @@
     "capacity": 300,
     "registered_count": 11,
     "tags": [
-      "講座"
+      "講座",
+      "AI／科技"
     ],
     "learning_passport_hours": [],
     "soft_skill_hours": [],
@@ -457,7 +476,8 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
-      "credit_hours"
+      "format",
+      "career"
     ],
     "is_full": false
   },
@@ -479,9 +499,9 @@
     "capacity": 100,
     "registered_count": 58,
     "tags": [
-      "黑客松",
       "競賽",
-      "免費便當"
+      "AI／科技",
+      "餐點"
     ],
     "learning_passport_hours": [],
     "soft_skill_hours": [],
@@ -494,6 +514,7 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
+      "format",
       "career",
       "free_perks"
     ],
@@ -512,7 +533,8 @@
     "mode": "onsite",
     "registration_method": "none",
     "tags": [
-      "展覽",
+      "展演",
+      "學術性",
       "人文藝術"
     ],
     "learning_passport_hours": [
@@ -531,7 +553,8 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-11",
     "categories": [
-      "performance",
+      "format",
+      "club",
       "credit_hours"
     ],
     "is_full": false
@@ -553,7 +576,8 @@
     "capacity": 40,
     "registered_count": 40,
     "tags": [
-      "企業參訪",
+      "參訪",
+      "職涯",
       "自我探索與生涯規劃"
     ],
     "learning_passport_hours": [
@@ -573,6 +597,7 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-12",
     "categories": [
+      "format",
       "career",
       "credit_hours"
     ],
@@ -591,8 +616,7 @@
     "mode": "onsite",
     "registration_method": "none",
     "tags": [
-      "音樂節",
-      "演唱會",
+      "展演",
       "抽獎"
     ],
     "learning_passport_hours": [],
@@ -606,7 +630,7 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-12",
     "categories": [
-      "performance",
+      "format",
       "free_perks"
     ],
     "is_full": false
@@ -625,7 +649,8 @@
     "registration_method": "none",
     "tags": [
       "成果發表",
-      "演唱會"
+      "展演",
+      "康樂性"
     ],
     "learning_passport_hours": [],
     "soft_skill_hours": [],
@@ -637,7 +662,8 @@
     "updated_at": "2026-11-07T12:00:00+08:00",
     "month": "2026-12",
     "categories": [
-      "performance"
+      "format",
+      "club"
     ],
     "is_full": false
   }
