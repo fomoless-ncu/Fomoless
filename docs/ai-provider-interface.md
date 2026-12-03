@@ -108,7 +108,14 @@ ActivityQuery 使用 Pydantic 驗證資料，禁止未定義欄位並啟用嚴�
 | `AzureOpenAIBaseUrl`    | `AZURE_OPENAI_BASE_URL`   | 使用 Azure 時填入 API 基底網址    |
 | `AzureOpenAIDeployment` | `AZURE_OPENAI_DEPLOYMENT` | 使用 Azure 時填入部署名稱         |
 
-部署預設使用 Gemini，模型為 `gemini-3.1-flash-lite`，沿用目前本機設定。Azure 網址與部署名稱預設為空。現有 `samconfig.toml` 只傳入 Stage，因此部署時會使用上述 Gemini 預設值；仍須準備對應環境的 Parameter Store 金鑰。
+範本預設使用 Gemini，模型為 `gemini-3.1-flash-lite`，Azure 網址與部署名稱預設為空。目前各環境的設定：
+
+| 環境 | 供應商 | 設定位置 |
+| --- | --- | --- |
+| dev | Azure OpenAI（`gpt-5-mini`） | `samconfig.toml` 的 dev `parameter_overrides` |
+| prod | Gemini（範本預設值） | 尚未覆寫 |
+
+無論使用哪一家，都要先在對應環境的 Parameter Store 放好金鑰。
 
 切換供應商或模型時，在對應環境的 `parameter_overrides` 保留 Stage，另外加入所選供應商的參數：
 
