@@ -54,6 +54,24 @@ SSM_PREFIX = os.environ.get("SSM_PREFIX", "/fomoless/dev")     # 金鑰在 Param
 LINE_TEXT_LIMIT = 5000  # LINE 文字訊息字數上限
 WEEK_KEYWORDS = ("本週", "這週", "本周", "這周", "活動")
 
+# 完整比對固定問句，讓其他說法與複合條件沿用 AI 解析。
+FIXED_ACTIVITY_QUERIES = {
+    "本週活動": ActivityQuery(period="this_week"),
+    "這週有什麼活動": ActivityQuery(period="this_week"),
+    "這週有自我探索與生涯規劃時數的活動嗎": ActivityQuery(
+        period="this_week", learning_passport_category="自我探索與生涯規劃"
+    ),
+    "這週有人文藝術時數的活動嗎": ActivityQuery(
+        period="this_week", learning_passport_category="人文藝術"
+    ),
+    "下週有什麼活動": ActivityQuery(period="next_week"),
+    "這週有線上的活動嗎": ActivityQuery(period="this_week", mode="online"),
+}
+WEEKLY_HOST_QUESTION = re.compile(
+    r"(?:本週|這週)\s*(?P<host>[^\s的?？!！,，。；;][^的?？!！,，。；;\r\n]*?)"
+    r"\s*(?:主辦|舉辦|辦)的活動"
+)
+
 # 固定的回覆文字
 WELCOME_TEXT = (
     "歡迎加入 FomoLess！\n"
@@ -268,8 +286,18 @@ def filter_events(
 
     return matched
 
+def fixed_activity_query(text: str) -> ActivityQuery | None:
+    """比對固定查詢與主辦單位問句，保留實際的主辦單位名稱。"""
+    question = text.rstrip("?？").rstrip()
+    if query := FIXED_ACTIVITY_QUERIES.get(question):
+        return query
+    if match := WEEKLY_HOST_QUESTION.fullmatch(question):
+        return ActivityQuery(period="this_week", host=match["host"].strip())
+    return None
+
+
 def respond_to_text(text: str) -> str | ActivityReply:
-    """優先用 LLM 解析及篩選活動，解析失敗時嘗試關鍵字備援。"""
+    """直接處理固定查詢，其餘問句由 LLM 解析，失敗時嘗試關鍵字備援。"""
     text = text.strip()
 
     if not text:
@@ -277,8 +305,9 @@ def respond_to_text(text: str) -> str | ActivityReply:
 
     try:
         try:
-            parser = get_query_parser()     # 依設定取得 Azure 或 Gemini 解析器
-            query = parser.parse(text)      # 將使用者文字解析成 ActivityQuery
+            query = fixed_activity_query(text)
+            if query is None:
+                query = get_query_parser().parse(text)
         except Exception as error:
             logger.warning("Activity parsing failed: %s", type(error).__name__)
             # 只有 LLM 設定或解析失敗才備援；資料庫失敗由外層處理。
@@ -293,7 +322,7 @@ def respond_to_text(text: str) -> str | ActivityReply:
         if query.period == "unsupported":
             return "目前支援本週、下週及已定義的活動條件查詢，請換個方式詢問。"
 
-        # 依解析出的期間查詢資料，再套用其他條件
+        # 依查詢期間取得資料，再套用其他條件。
         events = find_events_this_week(period=query.period)
         matched = filter_events(events, query)
 
@@ -303,7 +332,7 @@ def respond_to_text(text: str) -> str | ActivityReply:
             return f"{label}沒有符合查詢條件的活動。"
 
         text_reply = format_events(matched, label=label)
-        # 依解析結果判斷，「這週活動」「本週有什麼活動」等說法都會拿到卡片。
+        # 本週以卡片呈現，下週沿用文字清單。
         if query.period == "this_week":
             return ActivityReply(build_activity_reply(matched, label), text_reply)
         return text_reply
