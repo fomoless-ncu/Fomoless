@@ -3,7 +3,9 @@
 from abc import ABC, abstractmethod
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from shared.models import TAG_CATALOG
 
 # 查詢條件對應 shared/models.py 已定義的活動資料。
 class ActivityQuery(BaseModel):
@@ -25,6 +27,10 @@ class ActivityQuery(BaseModel):
     mode: Literal["onsite", "online", "hybrid"] | None = None
     registration_method: Literal["portal", "external", "none"] | None = None
 
+    # 同一場次須符合所有標籤，只有明確的替代條件才用任一符合。
+    tags: list[str] = Field(default_factory=list)
+    tag_match: Literal["all", "any"] = Field(default_factory=lambda: "all")
+
     # 使用者要求的福利，空清單代表不限福利
     perks: list[str] = Field(default_factory=list)
 
@@ -36,6 +42,14 @@ class ActivityQuery(BaseModel):
 
     # 對應 soft_skill_hours 中的 category，None 代表不限
     soft_skill_category: str | None = None
+
+    @field_validator("tags")
+    @classmethod
+    def validate_tags(cls, tags: list[str]) -> list[str]:
+        unknown = set(tags).difference(TAG_CATALOG)
+        if unknown:
+            raise ValueError(f"TAG_CATALOG 沒有這些標籤：{'、'.join(sorted(unknown))}")
+        return tags
 
 # 定義 AI provider 共同的抽象化界面
 class ActivityQueryParser(ABC):
@@ -58,6 +72,12 @@ QUERY_PROMPT = """
   未指定時用 null。
 - registration_method：Portal 報名用 portal；外部連結報名用 external；
   明確要求免報名用 none；未指定時用 null。
+- tags：明確指定的主題、活動形式或可對應到目錄的福利。只能使用下方目錄的原文，
+  可將同義詞對應到目錄。沒有指定標籤時用空清單，不要把主題填到 title。
+  加入 tags 的福利不要再填到 perks。例如「這週有抽獎的講座嗎」用 ["抽獎", "講座"]。
+- tag_match：預設 all，同一場次須有所有標籤。標籤是替代條件時才用 any，
+  例如「講座或工作坊」用 ["講座", "工作坊"]。如果一個泛稱可由多個標籤中的任一個滿足，
+  也用 any。混合「且」和「或」又無法用這兩種模式完整表示時，回傳 unsupported。
 - perks：使用者明確要求的福利清單，未指定時用空清單。
   保留使用者提出的福利文字，不自創標籤，不擴充同義詞。
   清單中的福利必須同時符合。
@@ -75,7 +95,7 @@ QUERY_PROMPT = """
 目前只支援指定時數類別，尚無數值時數的篩選欄位。
 使用者要求至少、最多、恰好幾小時或時數範圍時，必須回傳 unsupported，
 不可忽略數值要求後繼續查詢。例如「下週有人文藝術至少三小時的活動」
-應回傳 period 為 unsupported、perks 為空清單，其餘條件為 null。
+應依照下方 unsupported 規則回傳。
 
 名稱、單位、講者、地點及時數類別保留使用者明確提供的文字。
 時數類別只填類別名稱，不包含「時數」「學習護照」等說明詞。
@@ -83,9 +103,11 @@ QUERY_PROMPT = """
 不要推測活動具有的條件，也不要將活動主題自動當成活動名稱。
 活動形式與報名方式未明確指定時，不要因資料模型有預設值而代填。
 
-其他時間、非活動查詢、任一符合的福利條件，
+其他時間、非活動查詢、無法用標籤表達的任一福利條件，
 或目前欄位無法表達的篩選條件，皆回傳：
-period 為 unsupported、perks 為空清單，其餘條件為 null。
+period 為 unsupported、tags 和 perks 為空清單、tag_match 為 all，其餘條件為 null。
 
 只解析查詢條件，不產生活動資料。
-"""
+
+可用標籤（每行一個）：
+""" + "\n".join(TAG_CATALOG)

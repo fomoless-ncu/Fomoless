@@ -95,6 +95,8 @@ Resources:
       CodeUri: backend/webhook/        # 程式碼所在資料夾，sam build 會把它和 requirements.txt 的套件一起打包
       Handler: app.handler             # 進入點：app.py 裡的 handler 函式
       Description: Receives LINE webhook events and replies to users
+      Layers:
+        - !Ref SharedPythonLayer
 
       # 僅將 AI 設定傳給 webhook；其餘環境變數沿用 Globals。
       Environment:
@@ -251,6 +253,24 @@ Resources:
               - !Sub ${IngestBucket.Arn}/posters/*.jpeg
               - !Sub ${IngestBucket.Arn}/posters/*.png
               - !Sub ${IngestBucket.Arn}/posters/*.webp
+
+  # -------------------------------------------------------------------
+  # 5. 共用程式 Layer：把 shared/ 的模組提供給 Lambda（/opt/python/shared）
+  #    shared/Makefile → build_layer.py 只複製白名單模組，不打包測試資料和腳本。
+  #    pydantic 有 C 擴充，由各函式的 requirements.txt 依 arm64 安裝。
+  # -------------------------------------------------------------------
+  SharedPythonLayer:
+    Type: AWS::Serverless::LayerVersion
+    Metadata:
+      BuildMethod: makefile
+      BuildArchitecture: arm64
+    Properties:
+      LayerName: !Sub fomoless-${Stage}-shared-python
+      Description: FomoLess shared modules (Event model, privacy, Portal adapter, upsert)
+      ContentUri: shared/
+      CompatibleRuntimes: [python3.12]
+      CompatibleArchitectures: [arm64]
+      RetentionPolicy: Delete          # 更新後舊版本自動刪除，不累積
 
 # ---------------------------------------------------------------------
 # 輸出：部署完成後印在終端機上的資訊

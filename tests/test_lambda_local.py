@@ -18,6 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "webhook"))
 
 import app
+import search
 from llm.activity_query import ActivityQuery
 from shared.adapters.portal import from_portal_crawler
 from week import week_range
@@ -79,12 +80,12 @@ def local_services(monkeypatch):
     }
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setattr(app, "EVENTS_TABLE", "local-test-events")
+    monkeypatch.setattr(search, "EVENTS_TABLE", "local-test-events")
     caches = (app.get_secret, app.get_parser, app.get_line_config, app.get_query_parser)
     for cached in caches:
         cached.cache_clear()
 
-    monkeypatch.setattr(app, "datetime", FrozenDatetime)
+    monkeypatch.setattr(search, "datetime", FrozenDatetime)
     start, _ = week_range(FIXED_NOW)
     next_monday = start + timedelta(days=7 - start.weekday())
     matching = {
@@ -96,11 +97,11 @@ def local_services(monkeypatch):
     table.query.return_value = {"Items": [matching, {**matching, "title": "管理學院講座", "host": "管理學院"}]}
     query = ActivityQuery(period="next_week", host="文學院", perks=["便當"])
 
-    with patch.object(app.boto3, "resource") as dynamodb, \
+    with patch.object(search.boto3, "resource") as dynamodb, \
          patch.object(app, "MessagingApi") as messaging, \
          patch("llm.gemini_query.genai.Client") as gemini, \
          patch("llm.azure_query.OpenAI") as azure, \
-         patch.object(app, "query_bounds", wraps=app.query_bounds) as bounds:
+         patch.object(search, "query_bounds", wraps=search.query_bounds) as bounds:
         dynamodb.return_value.Table.return_value = table
         gemini_client = gemini.return_value.__enter__.return_value
         gemini_client.models.generate_content.return_value.text = query.model_dump_json()
@@ -163,6 +164,28 @@ def test_simple_query_uses_ai(local_services):
     local_services["messaging"].return_value.reply_message.assert_called_once()
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     assert request.messages[0].text == "接下來 7 天沒有符合查詢條件的活動。"
+
+
+def test_this_week_tag_query_replies_with_matching_flex_card(local_services):
+    tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
+    matching = {
+        "title": "職涯分享", "tags": ["講座", "抽獎"],
+        "start_at": (tomorrow + timedelta(hours=13)).isoformat(), "status": "published",
+    }
+    local_services["table"].query.return_value = {
+        "Items": [matching, {**matching, "title": "國際交流", "tags": ["講座"]}],
+    }
+    local_services["gemini_client"].models.generate_content.return_value.text = json.dumps({
+        "period": "this_week", "tags": ["講座", "抽獎"],
+    })
+
+    response = app.handler(signed_event("這週有抽獎的講座嗎？"), None)
+
+    assert response["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    message = request.messages[0].to_dict()
+    assert message["type"] == "flex"
+    assert any(part.get("text") == "職涯分享" for part in message["contents"]["body"]["contents"])
 
 
 def test_this_week_renders_portal_activity_as_flex(local_services):
