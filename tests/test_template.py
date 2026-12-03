@@ -1,4 +1,4 @@
-"""檢查 template.yaml 的 S3 ingest bucket 設定（不連 AWS，只解析範本）。"""
+"""檢查 template.yaml 的 S3 ingest bucket 與匯入 Lambda 設定（不連 AWS，只解析範本）。"""
 
 from pathlib import Path
 
@@ -83,3 +83,69 @@ def test_crawler_upload_policy_limits_paths_and_extensions(resources):
             "${IngestBucket.Arn}/posters/*.webp",
         ]
     )
+
+
+# ---------------------------------------------------------------------------
+# PU-5：匯入 Lambda、DLQ、告警
+# ---------------------------------------------------------------------------
+def _ingest(resources):
+    return resources["IngestFunction"]["Properties"]
+
+
+def test_ingest_triggers_only_on_portal_json(resources):
+    event = _ingest(resources)["Events"]["PortalJsonUploaded"]
+    assert event["Type"] == "S3"
+    assert event["Properties"]["Bucket"] == {"Ref": "IngestBucket"}
+    rules = event["Properties"]["Filter"]["S3Key"]["Rules"]
+    assert {r["Name"]: r["Value"] for r in rules} == {"prefix": "portal/", "suffix": ".json"}
+
+
+def test_ingest_policies_are_minimal_and_avoid_circular_dependency(resources):
+    policies = _ingest(resources)["Policies"]
+    assert [next(iter(p)) for p in policies] == ["S3ReadPolicy", "DynamoDBCrudPolicy"]
+    # 用 !Ref IngestBucket 會循環依賴（bucket 的事件通知 → 函式 → 角色 → bucket）
+    bucket_name = policies[0]["S3ReadPolicy"]["BucketName"]
+    assert bucket_name == resources["IngestBucket"]["Properties"]["BucketName"]
+    assert policies[1]["DynamoDBCrudPolicy"]["TableName"] == {"Ref": "EventsTable"}
+
+
+def test_ingest_uses_shared_layer_built_by_makefile(resources):
+    assert _ingest(resources)["Layers"] == [{"Ref": "SharedPythonLayer"}]
+    layer = resources["SharedPythonLayer"]
+    assert layer["Metadata"] == {"BuildMethod": "makefile", "BuildArchitecture": "arm64"}
+    assert layer["Properties"]["ContentUri"] == "shared/"
+    makefile = (TEMPLATE.parent / "shared" / "Makefile").read_text()
+    assert "build-SharedPythonLayer:" in makefile
+
+
+def test_ingest_failures_go_to_dlq(resources):
+    config = _ingest(resources)["EventInvokeConfig"]
+    assert config["DestinationConfig"]["OnFailure"] == {
+        "Type": "SQS",
+        "Destination": {"Fn::GetAtt": ["IngestDLQ", "Arn"]},
+    }
+    assert resources["IngestDLQ"]["Type"] == "AWS::SQS::Queue"
+
+
+def test_ingest_log_group_matches_function_name(resources):
+    name = _ingest(resources)["FunctionName"]["Fn::Sub"]
+    assert resources["IngestLogGroup"]["Properties"]["LogGroupName"] == {"Fn::Sub": f"/aws/lambda/{name}"}
+
+
+def test_alarms_notify_alarm_topic(resources):
+    for name in ("IngestFailedAlarm", "IngestStaleAlarm"):
+        assert resources[name]["Properties"]["AlarmActions"] == [{"Ref": "AlarmTopic"}]
+    # repo 是公開的：信箱不能寫進範本，訂閱要部署後手動建立
+    assert "Subscription" not in resources["AlarmTopic"]["Properties"]
+    assert not any(r["Type"] == "AWS::SNS::Subscription" for r in resources.values())
+
+
+def test_stale_alarm_fires_after_60_hours_without_upload(resources):
+    alarm = resources["IngestStaleAlarm"]
+    props = alarm["Properties"]
+    assert props["MetricName"] == "Invocations"
+    assert props["Period"] * props["EvaluationPeriods"] == 60 * 3600
+    assert props["DatapointsToAlarm"] == props["EvaluationPeriods"]
+    assert props["TreatMissingData"] == "breaching"   # 沒呼叫就沒有資料點
+    # prod 沒有爬蟲上傳，不建這個告警，否則會一直響
+    assert alarm["Condition"] == "HasCrawlerUploaders"

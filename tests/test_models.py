@@ -203,3 +203,26 @@ def test_registration_status_values():
 
     with pytest.raises(ValidationError):
         Event(**base(registration_status="invalid_status"))
+
+
+def test_content_hash_excludes_volatile_fields():
+    e1 = Event(**base(
+        created_at="2026-11-01T10:00:00+08:00",
+        updated_at="2026-11-01T10:00:00+08:00",
+        scraped_at="2026-11-01T10:00:00+08:00",
+        views=10,
+    ))
+    assert e1.content_hash is None
+
+    e2 = Event(**base(
+        created_at="2026-11-02T12:00:00+08:00",
+        updated_at="2026-11-02T12:00:00+08:00",
+        scraped_at="2026-11-02T12:00:00+08:00",
+        views=999,
+        content_hash="stale-hash",
+    ))
+    assert e1.compute_content_hash() == e2.compute_content_hash()
+
+    e3 = Event(**base(title="改過標題"))
+    assert e1.compute_content_hash() != e3.compute_content_hash()
+
