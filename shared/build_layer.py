@@ -1,32 +1,43 @@
-"""建置時使用的打包工具，負責把共用程式放進 Lambda Layer 所需的目錄結構，讓 Lambda 可以執行。
+"""把 shared/ 的共用模組打包成 Lambda Layer（SharedPythonLayer）。
 
-由 SAM Makefile 呼叫，也能在本機用 Python 驗證產物結構。
-只打包白名單中的純 Python 模組，不安裝依賴或複製整個專案。
-models 所需的 Pydantic 由函式自己的 requirements.txt 提供。
+由 shared/Makefile 在 `sam build` 時呼叫；也可以在本機直接執行檢查產物：
+    python shared/build_layer.py /tmp/layer-out
+
+只複製白名單內的純 Python 模組，輸出成 Lambda 會自動加進 sys.path 的
+python/shared/ 結構，函式內就能 `from shared.models import Event`。
+不打包測試資料（sample_events.json）、seed 腳本與本機設定；
+pydantic 由各函式自己的 requirements.txt 安裝（含 C 擴充，要依 arm64 打包）。
 """
+
+from __future__ import annotations
 
 import shutil
 import sys
 from pathlib import Path
 
-# 指定要打包的檔案
-LAYER_MODULES = ("__init__.py", "privacy.py", "models.py")
+# 新增要給 Lambda 用的共用模組時，加進這份清單（路徑相對於 shared/）
+LAYER_MODULES = (
+    "__init__.py",
+    "models.py",
+    "privacy.py",
+    "import_portal.py",       # convert_items()、upsert_events()
+    "adapters/__init__.py",
+    "adapters/portal.py",     # from_portal_crawler()
+)
+
 
 def build_layer(artifacts_dir: Path) -> Path:
-    """輸出 Lambda 可直接匯入的 python/shared/*.py，回傳套件目錄。"""
-    # 找到原始檔案的位置
-    source = Path(__file__).resolve().parent  
-    # 建立輸出資料夾
-    package = artifacts_dir / "python" / "shared"  
-    package.mkdir(parents=True, exist_ok=True)
-    # 複製檔案並回傳位置，迴圈逐一處理清單中的檔案
-    for filename in LAYER_MODULES:
-        shutil.copy2(source / filename, package / filename)
+    """把白名單模組複製到 artifacts_dir/python/shared/，回傳套件目錄。"""
+    source = Path(__file__).resolve().parent
+    package = Path(artifacts_dir) / "python" / "shared"
+    for relative in LAYER_MODULES:
+        target = package / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / relative, target)
     return package
 
-# 只有直接執行這支檔案時，才執行下面的程式
-# 輸出目錄字串長度應該剛好為 2 ；如果少傳或多傳參數，就以 SystemExit 結束程式
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        raise SystemExit("Usage: python build_layer.py ARTIFACTS_DIR")
+        raise SystemExit("用法：python build_layer.py ARTIFACTS_DIR")
     build_layer(Path(sys.argv[1]))

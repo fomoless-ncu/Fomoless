@@ -16,9 +16,10 @@ def test_layer_packages_allowlisted_modules_and_imports_without_repo(tmp_path):
         cwd=tmp_path,
     )
     package = artifacts / "python" / "shared"
-    assert {path.name for path in package.iterdir()} == {
-        "__init__.py", "privacy.py", "models.py",
-    }
+    # 白名單以 build_layer.LAYER_MODULES 為準（PU-5 另外打包匯入用的模組），這裡只確認推播需要的模組都在
+    names = {path.name for path in package.iterdir()}
+    assert {"__init__.py", "privacy.py", "models.py"} <= names
+    assert "sample_events.json" not in names and "seed.py" not in names
     assert (package / "privacy.py").read_bytes() == (ROOT / "shared" / "privacy.py").read_bytes()
 
     # 只提供函式原始碼與 Layer，不把 repo 根目錄放回 sys.path。

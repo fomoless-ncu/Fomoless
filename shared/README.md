@@ -6,10 +6,10 @@
 | --- | --- |
 | `models.py` | `Event` 資料模型（一筆 = 一個場次）、標籤目錄 `TAG_CATALOG`、學習護照類別、Gemini 用的 `PosterExtraction` |
 | `privacy.py` | 共用的 `redact_pii()` 個資遮罩與 `contains_pii()` 偵測規則，供活動匯入、Query 與 Push 使用 |
-| `Makefile`、`build_layer.py` | 建立 `SharedPythonLayer`，以白名單將共用模組放進 `python/shared/` |
 | `sample_events.json` | 16 筆假場次（2026-11、12 月），含名額、學習護照與軟實力時數，開發時當假資料庫 |
 | `seed.py` | 把假活動寫進 DynamoDB（dev 或本機 DynamoDB Local） |
-| `import_portal.py` | 把 Portal 爬蟲 JSON 轉成 `Event` 匯入 DynamoDB，可順便刪掉假資料 |
+| `import_portal.py` | 把 Portal 爬蟲 JSON 轉成 `Event` 匯入 DynamoDB，可順便刪掉假資料；`upsert_events()` 也給匯入 Lambda 用 |
+| `Makefile`、`build_layer.py` | `sam build` 時把白名單模組打包成 `SharedPythonLayer`，給 Lambda `import shared.*`（見 [docs/ingest.md](../docs/ingest.md#打包)） |
 
 ## 各組怎麼用
 
@@ -83,7 +83,7 @@ for e in load_sample_events():
 
 ## Lambda 共用套件
 
-`template.yaml` 的 `SharedPythonLayer` 透過 Layer 將 `__init__.py`、`privacy.py`、`models.py` 提供給函式。來源仍以本目錄為準，不另存一份程式碼；`build_layer.py` 僅於建置時複製到產物目錄。新增 Layer 模組時，請更新 `LAYER_MODULES` 白名單。
+`template.yaml` 的 `SharedPythonLayer` 依 `build_layer.py` 的 `LAYER_MODULES` 白名單打包共用模組，掛在 webhook 和匯入 Lambda 上。來源仍以本目錄為準，不另存一份程式碼；`build_layer.py` 僅於建置時複製到產物目錄。新增 Layer 模組時，請更新 `LAYER_MODULES` 白名單。
 
 ```python
 from shared.privacy import contains_pii, redact_pii

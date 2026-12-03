@@ -36,7 +36,7 @@ backend/webhook/
 | ------------------------------------------------------------ | ---- | -------------------------------------------------------------------------------------------------------------------------- |
 | [shared/privacy.py](../shared/privacy.py)                     | 修改 | 沿用 `redact_pii()`，新增 `contains_pii()`；遮罩與偵測共用 `_PATTERNS`，避免 Query／Push 各自維護規則                |
 | [shared/Makefile](../shared/Makefile)                         | 新增 | 提供 SAM 的 `build-SharedPythonLayer` target，呼叫 Python 建置腳本                                                       |
-| [shared/build_layer.py](../shared/build_layer.py)             | 新增 | 以白名單將 `__init__.py`、`privacy.py`、`models.py` 複製到 Layer 的 `python/shared/`，排除腳本、測試資料及本機設定 |
+| [shared/build_layer.py](../shared/build_layer.py)             | 沿用 | 沿用 PU-5（#31）的版本，依 `LAYER_MODULES` 白名單複製到 Layer 的 `python/shared/`，`privacy.py` 已在清單內 |
 | [template.yaml](../template.yaml)                             | 修改 | 新增 `SharedPythonLayer` 及共用掛載設定，維持函式的 `CodeUri: backend/webhook/`，讓部署後的函式可以匯入 `shared.*`   |
 | [.github/workflows/ci-cd.yml](../.github/workflows/ci-cd.yml) | 修改 | 在既有測試流程加入 Makefile Layer 建置步驟，保留既有 `pytest -q`、範本檢查及部署流程                                     |
 
@@ -204,7 +204,7 @@ Python Layer 需要正確的套件路徑；此專案將 `shared` 放在最上層
 
 ### 目前的建置流程與檔案責任
 
-[template.yaml](../template.yaml) 新增 `SharedPythonLayer`，在 `Globals.Function.Layers` 掛載給函式，並維持 `CodeUri: backend/webhook/`。Layer 以 `ContentUri: shared/` 及 `BuildMethod: makefile` 建置；[shared/Makefile](../shared/Makefile) 呼叫 [build_layer.py](../shared/build_layer.py)，只複製 `__init__.py`、`privacy.py`、`models.py` 至以下結構：
+[template.yaml](../template.yaml) 的 `SharedPythonLayer` 由 PU-5（#31）建立，webhook 在自己的 `Layers` 掛載（不放在 Globals，避免和匯入 Lambda 重複掛載），並維持 `CodeUri: backend/webhook/`。Layer 以 `ContentUri: shared/` 及 `BuildMethod: makefile` 建置；[shared/Makefile](../shared/Makefile) 呼叫 [build_layer.py](../shared/build_layer.py)，依白名單複製（以下只列推播用到的模組，完整清單見 `LAYER_MODULES`）：
 
 ```text
 SharedPythonLayer/
