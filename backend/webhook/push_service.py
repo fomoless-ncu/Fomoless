@@ -32,7 +32,7 @@ from llm.activity_push import (
 )
 from llm.factory import required_setting
 from push_candidates import event_datetime, normalize_user_tags, select_push_candidates
-from shared.privacy import contains_pii, redact_pii
+from shared.privacy import MASK, contains_pii, redact_pii
 from week import TAIPEI
 
 logger = logging.getLogger(__name__)
@@ -52,6 +52,13 @@ URL_PATTERN = re.compile(r"https?://\S+", re.IGNORECASE)
 # 檢查 AI 文案是否提到應由原始資料提供的事實
 FACT_CLAIM_PATTERN = re.compile(
     r"免費|便當|餐點|點心|贈品|抽獎|時數|小時|學分|認列|名額|報名|簽到|簽退|地點|保證"
+)
+# 檢查 AI 文案是否自行寫出數值事實：數字＋單位、日期、時間。
+# 不擋所有數字，否則標題本身有數字（「2026 黑客松」「Python 3 工作坊」）的推薦理由都會被退回。
+NUMERIC_CLAIM_PATTERN = re.compile(
+    r"(?:\d+|[零一二三四五六七八九十百兩]+)\s*(?:小時|分鐘|名額|學分|名|人|位|元|塊|折|%|％|場|天|週|個)"
+    r"|\d{1,2}\s*[/月]\s*\d{1,2}"
+    r"|\d{1,2}\s*[:：]\s*\d{2}"
 )
 
 
@@ -199,54 +206,80 @@ def _event_block(event: dict, reason: str | None = None) -> str | None:
     return "\n".join(lines)
 
 
-def _validate_draft(draft: PushDraft, candidates: list[dict]) -> None:
+def _without_phrases(text: str, phrases: set[str]) -> str:
+    """把允許出現的字詞（訂閱標籤、活動標題）先拿掉，再檢查剩下的文字。"""
+    for phrase in sorted((p for p in phrases if p), key=len, reverse=True):
+        text = text.replace(phrase, " ")
+    return text
+
+
+def _validate_draft(draft: PushDraft, candidates: list[dict], user_tags: list[str]) -> None:
     """檢查 AI 的推薦內容；Schema 主要檢查格式，這個函式補上推薦規則的檢查。"""
     expected_ids = {event["event_id"] for event in candidates}
     actual_ids = {item.event_id for item in draft.recommendations}
     if actual_ids != expected_ids:
         raise ValueError("模型必須為所有選定活動提供文案，不得新增或漏掉活動")
-    
-    # 取得開場白與推薦理由
-    texts = [draft.opening, *(item.reason for item in draft.recommendations)] 
 
-    # 拒絕網址與個資、數字與部分中文數值表述，以及福利、認證與參加條件的事實陳述
-    for text in texts:
-        if URL_PATTERN.search(text) or contains_pii(text):
-            raise ValueError("AI 文案不得包含網址或聯絡資訊")
-        if re.search(r"\d|[零一二三四五六七八九十百]+\s*(?:小時|分鐘|名額|學分)", text):
+    # prompt 要求說明「與訂閱興趣的關聯」，所以使用者訂閱、而且這筆活動也有的標籤可以出現
+    # （例如訂閱「餐點」→「符合你訂閱的餐點」），活動標題也可以引用（標題可能含數字）。
+    # 開場白不針對單一活動，只允許使用者的訂閱標籤。
+    wanted = set(user_tags)
+    by_id = {event["event_id"]: event for event in candidates}
+    checks = [(draft.opening, wanted)]
+    for item in draft.recommendations:
+        event = by_id[item.event_id]
+        allowed = wanted.intersection(event.get("tags") or [])
+        allowed |= {_text(event.get("title")), _public_text(event.get("title"))}
+        checks.append((item.reason, allowed))
+
+    # 拒絕網址、個資、遮蔽標記、數值事實，以及福利、認證與參加條件的事實陳述
+    for text, allowed in checks:
+        if URL_PATTERN.search(text) or contains_pii(text) or MASK in text:
+            raise ValueError("AI 文案不得包含網址、聯絡資訊或遮蔽標記")
+        rest = _without_phrases(text, allowed)
+        if NUMERIC_CLAIM_PATTERN.search(rest):
             raise ValueError("AI 文案不得自行產生數值事實")
-        if FACT_CLAIM_PATTERN.search(text):
+        if FACT_CLAIM_PATTERN.search(rest):
             raise ValueError("福利、認證與參加條件應由程式填入")
 
 
 def _assemble(
     events: list[dict], opening: str, reasons: dict[str, str],
-) -> tuple[str, list[str]]:
-    """組裝完整訊息並控制長度；先縮短開場、移除理由，再減少整筆活動；不切斷網址或必要條件。"""
-    # 選中的活動按時間排序
-    kept = sorted(events, key=lambda event: (event_datetime(event["start_at"]), event["event_id"]))
-    
+) -> tuple[str, list[str], bool]:
+    """組裝完整訊息並控制長度；先縮短開場、移除理由，再減少整筆活動；不切斷網址或必要條件。
+
+    events 是依推薦程度排好的順序（select_push_candidates 的結果）；顯示時才按時間排序，
+    要刪活動時從推薦程度最低的開始刪。回傳 (文字, 場次 ID, 是否還保留 AI 文案)。
+    """
+    ranked = list(events)
+
+    def by_time() -> list[dict]:
+        return sorted(ranked, key=lambda event: (event_datetime(event["start_at"]), event["event_id"]))
+
     # 把標題、開場、活動區塊接起來
     def compose(intro: str, include_reasons: bool) -> str:
         blocks = [
             _event_block(event, reasons.get(event["event_id"]) if include_reasons else None)
-            for event in kept
+            for event in by_time()
         ]
         return "\n\n".join(part for part in [HEADER, intro, *blocks] if part)
-    
+
+    def ids() -> list[str]:
+        return [event["event_id"] for event in by_time()]
+
     # 嘗試三種版本：保留開場與推薦理由、移除開場，保留理由、開場與理由都移除
     for intro, include_reasons in ((opening, True), ("", True), ("", False)):
         text = compose(intro, include_reasons)
         # 只要不超過 500 字元就回傳
         if len(text) <= MAX_MESSAGE_CHARS:
-            return text, [event["event_id"] for event in kept] 
-    # 逐筆移除活動，直到剩下一筆或符合長度限制；若剩一筆仍太長，回傳空字串與空清單
-    while len(kept) > 1:
-        kept.pop()
+            return text, ids(), include_reasons and bool(reasons)
+    # 從推薦程度最低的開始逐筆移除，直到符合長度限制；若剩一筆仍太長，回傳空字串與空清單
+    while len(ranked) > 1:
+        ranked.pop()
         text = compose("", False)
         if len(text) <= MAX_MESSAGE_CHARS:
-            return text, [event["event_id"] for event in kept]
-    return "", []
+            return text, ids(), False
+    return "", [], False
 
 
 def generate_push(
@@ -263,14 +296,24 @@ def generate_push(
     呼叫失敗／格式或 ID 驗證失敗時，使用 Python 已選定的最多 5 場活動套固定模板。
     不在這裡判斷 LINE 送達狀態、預算結算或保存使用者訂閱。
     """
+    if type(candidate_limit) is not int or candidate_limit < 1:
+        raise ValueError("candidate_limit 必須是正整數")
     tags = normalize_user_tags(user_tags)
-    candidates = select_push_candidates(events, tags, now=now, limit=candidate_limit)
+    # 先取全部符合條件的活動（已依推薦程度排序），再挑能送的；
+    # 前幾筆不能送（例如缺網址）時，才能由後面的活動遞補。
+    candidates = select_push_candidates(events, tags, now=now, limit=max(len(events), 1))
     if not candidates:
         return PushResult("skipped", None, [], "no_candidates")
 
+    limit = min(candidate_limit, MAX_RECOMMENDATIONS)
     sendable = []
     for event in candidates:
+        if len(sendable) >= limit:
+            break
         try:
+            # 標題清理後是空的（只有網址或 HTML），模型輸入會驗證失敗，連帶整批退回模板
+            if not _public_text(event["title"]):
+                continue
             block = _event_block(event)
             # 連單筆活動的必要資訊都放不下時先排除，避免浪費模型呼叫。
             if block and len(f"{HEADER}\n\n{block}") <= MAX_MESSAGE_CHARS:
@@ -282,7 +325,7 @@ def generate_push(
 
     status: Literal["generated", "fallback"] = "fallback"
     fallback_reason = "ai_disabled" if writer is None else None
-    selected = sendable[:MAX_RECOMMENDATIONS]
+    selected = sendable
     opening, reasons = FALLBACK_OPENING, {}
     if writer is not None:
         try:
@@ -292,7 +335,7 @@ def generate_push(
             draft = PushDraft.model_validate(
                 response.model_dump() if isinstance(response, PushDraft) else response,
             )
-            _validate_draft(draft, selected)
+            _validate_draft(draft, selected, tags)
         except Exception as error:
             # 不記錄原文或錯誤訊息，避免將 API 金鑰／活動聯絡資訊寫入日誌。
             logger.warning("Push generation failed: %s", type(error).__name__)
@@ -302,7 +345,10 @@ def generate_push(
             reasons = {item.event_id: item.reason for item in draft.recommendations}
             status = "generated"
 
-    text, event_ids = _assemble(selected[:MAX_RECOMMENDATIONS], opening, reasons)
+    text, event_ids, ai_kept = _assemble(selected, opening, reasons)
     if not event_ids:
         return PushResult("skipped", None, [], "message_too_long")
+    if status == "generated" and not ai_kept:
+        # 訊息太長，AI 文案被整段拿掉，實際送出的只有固定格式
+        status, fallback_reason = "fallback", "ai_text_removed_for_length"
     return PushResult(status, text, event_ids, fallback_reason)

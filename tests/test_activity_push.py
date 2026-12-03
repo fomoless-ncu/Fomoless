@@ -164,10 +164,21 @@ def test_dedup_keeps_earliest_eligible_session_before_ranking():
 
 def test_taipei_window_accepts_utc_datetime_and_unknown_end_time():
     events = [event(
-        start_at=datetime.fromisoformat("2026-11-25T00:00:00+00:00"),
+        start_at=datetime.fromisoformat("2026-11-25T02:00:00+00:00"),  # 台北 10:00，在 NOW 之後
         end_at=None,
     )]
     assert select_push_candidates(events, ["工作坊"], now=NOW) == events
+
+
+def test_started_event_without_end_time_is_not_pushed_as_upcoming():
+    """沒有結束時間就無法判斷是否還在進行；今天已經開始的不推，有結束時間且還沒結束的照推。"""
+    events = [
+        event("started-no-end", start_at="2026-11-25T08:00:00+08:00", end_at=None),
+        event("ongoing", start_at="2026-11-25T08:00:00+08:00", end_at="2026-11-25T18:00:00+08:00"),
+        event("later-today", start_at="2026-11-25T15:00:00+08:00", end_at=None),
+    ]
+    result = select_push_candidates(events, ["工作坊"], now=NOW)
+    assert [item["event_id"] for item in result] == ["ongoing", "later-today"]
 
 
 @pytest.mark.parametrize("now", [
@@ -176,14 +187,22 @@ def test_taipei_window_accepts_utc_datetime_and_unknown_end_time():
     datetime.fromisoformat("2026-12-29T09:00:00+08:00"),  # 跨年。
 ])
 def test_candidate_window_handles_month_year_and_exact_seven_day_boundaries(now):
-    """推播沿用今日零時起七天的 [start, end)，不是 now 起 168 小時。"""
+    """推播沿用今日零時起七天的 [start, end)，不是 now 起 168 小時。
+
+    今天已經開始的場次要有還沒到的結束時間才會被推（見 started-without-end 測試），
+    所以這裡每筆都給 start 後 10 小時的結束時間，只測窗口邊界。
+    """
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     end = start + timedelta(days=7)
+
+    def at(event_id, when):
+        return event(event_id, start_at=when.isoformat(), end_at=(when + timedelta(hours=10)).isoformat())
+
     events = [
-        event("at-end", start_at=end.isoformat(), end_at=None),
-        event("last-second", start_at=(end - timedelta(seconds=1)).isoformat(), end_at=None),
-        event("before-start", start_at=(start - timedelta(seconds=1)).isoformat(), end_at=None),
-        event("at-start", start_at=start.isoformat(), end_at=None),
+        at("at-end", end),
+        at("last-second", end - timedelta(seconds=1)),
+        at("before-start", start - timedelta(seconds=1)),
+        at("at-start", start),
     ]
     result = select_push_candidates(events, ["工作坊"], now=now)
     assert [item["event_id"] for item in result] == ["at-start", "last-second"]
@@ -425,7 +444,9 @@ def test_long_message_drops_reasons_and_whole_events_preserving_links_and_condit
     writer = Mock()
     writer.generate.return_value = draft(*(source["event_id"] for source in events))
     result = generate_push(events, ["工作坊"], now=NOW, writer=writer)
-    assert result.status == "generated"
+    # AI 文案為了長度被整段拿掉，實際只剩固定格式，不能標成 generated
+    assert result.status == "fallback"
+    assert result.fallback_reason == "ai_text_removed_for_length"
     assert 0 < len(result.event_ids) < 5
     assert len(result.text) <= 500
     assert "推薦：" not in result.text
@@ -610,3 +631,93 @@ def test_untrusted_description_cannot_bypass_output_validation(mocked_push_provi
     assert "洩漏使用者資料" not in result.text
     assert source["location"] in result.text
     assert source["registration_url"] in result.text
+
+
+# ---------- review 修正（PR #27）----------
+
+@pytest.mark.parametrize("subscription, reason", [
+    (["餐點"], "符合你訂閱的餐點主題。"),
+    (["抽獎"], "喜歡抽獎活動的你可以看看。"),
+])
+def test_ai_reason_may_mention_subscribed_tag_the_event_has(subscription, reason):
+    """prompt 要 AI 說明與訂閱興趣的關聯；訂閱標籤本身不能被當成「福利事實」擋掉。"""
+    writer = Mock()
+    writer.generate.return_value = PushDraft(
+        opening="這週有符合你興趣的活動！",
+        recommendations=[{"event_id": "event-1", "reason": reason}],
+    )
+    result = generate_push([event(tags=subscription)], subscription, now=NOW, writer=writer)
+    assert result.status == "generated"
+    assert reason in result.text
+
+
+def test_ai_reason_may_quote_title_with_digits_but_not_invent_numbers():
+    title = "2026 Python 3 黑客松"
+    ok, bad = Mock(), Mock()
+    ok.generate.return_value = PushDraft(
+        opening="這週有符合你興趣的活動！",
+        recommendations=[{"event_id": "event-1", "reason": f"{title}適合想練習寫程式的你。"}],
+    )
+    bad.generate.return_value = PushDraft(
+        opening="這週有符合你興趣的活動！",
+        recommendations=[{"event_id": "event-1", "reason": "只有 30 個名額，要快！"}],
+    )
+    assert generate_push([event(title=title)], ["工作坊"], now=NOW, writer=ok).status == "generated"
+    result = generate_push([event(title=title)], ["工作坊"], now=NOW, writer=bad)
+    assert result.fallback_reason == "generation_failed"
+
+
+def test_perk_words_still_rejected_when_not_subscribed():
+    """沒有訂閱「餐點」的人，AI 仍不能自己寫「有餐點」。"""
+    writer = Mock()
+    writer.generate.return_value = PushDraft(
+        opening="這週有符合你興趣的活動！",
+        recommendations=[{"event_id": "event-1", "reason": "還有餐點可以吃。"}],
+    )
+    result = generate_push([event(tags=["工作坊", "餐點"])], ["工作坊"], now=NOW, writer=writer)
+    assert result.fallback_reason == "generation_failed"
+
+
+def test_ai_text_with_mask_marker_is_rejected():
+    writer = Mock()
+    writer.generate.return_value = PushDraft(
+        opening="這週有符合你興趣的活動！",
+        recommendations=[{"event_id": "event-1", "reason": f"想了解可洽{MASK}。"}],
+    )
+    result = generate_push([event()], ["工作坊"], now=NOW, writer=writer)
+    assert result.fallback_reason == "generation_failed"
+    assert MASK not in result.text
+
+
+def test_long_message_drops_lowest_ranked_event_first():
+    """要刪活動時刪推薦程度最低的，不是最晚開始的；顯示仍按時間排序。"""
+    long = "題" * 60
+    best = event("best", tags=["工作坊", "講座", "職涯"], title="最相關" + long,
+                 start_at=(NOW + timedelta(days=5)).isoformat(), end_at=None,
+                 registration_url="https://example.org/r?e=best&t=" + "x" * 40)
+    others = [event(f"other-{i}", title=f"一般{i}" + long,
+                    start_at=(NOW + timedelta(days=i, hours=1)).isoformat(), end_at=None,
+                    registration_url=f"https://example.org/r?e={i}&t=" + "x" * 40)
+              for i in range(1, 5)]
+    result = generate_push([*others, best], ["工作坊", "講座", "職涯"], now=NOW, writer=None)
+    assert len(result.event_ids) < 5
+    assert "best" in result.event_ids
+    assert "other-4" not in result.event_ids
+    assert result.event_ids == sorted(result.event_ids, key=lambda i: 99 if i == "best" else int(i[-1]))
+
+
+def test_unsendable_top_candidates_are_replaced_by_next_ones():
+    events = [event(f"no-url-{i}", tags=["工作坊", "講座"], registration_url=None) for i in range(2)]
+    events += [event(f"ok-{i}", start_at=(NOW + timedelta(days=i + 1)).isoformat(), end_at=None)
+               for i in range(5)]
+    result = generate_push(events, ["工作坊", "講座"], now=NOW, writer=None)
+    assert result.event_ids == [f"ok-{i}" for i in range(5)]
+
+
+def test_title_empty_after_cleaning_is_skipped_instead_of_failing_the_batch():
+    writer = Mock()
+    writer.generate.return_value = draft("event-1")
+    bad = event("bad", title='<a href="https://x.example">https://x.example</a>')
+    result = generate_push([bad, event()], ["工作坊"], now=NOW, writer=writer)
+    assert result.status == "generated"
+    assert result.event_ids == ["event-1"]

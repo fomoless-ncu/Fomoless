@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from shared.privacy import MASK, contains_pii, redact_pii  # noqa: E402
+from shared.privacy import MASK, contains_pii, redact_contacts, redact_pii  # noqa: E402
 
 
 @pytest.mark.parametrize(
@@ -57,3 +57,12 @@ def test_none_and_empty():
     assert not contains_pii(None)
     assert not contains_pii("")
     assert not contains_pii(MASK)
+
+
+def test_redact_contacts_keeps_titles_but_masks_contact_info():
+    """學生查詢用：遮信箱、電話、分機，不遮稱謂（避免「有關專員培訓」被誤遮）。"""
+    assert redact_contacts("有關專員培訓的講座") == "有關專員培訓的講座"
+    out = redact_contacts("聯絡王小姐 test@example.org 0912-345-678 分機12345")
+    assert "王小姐" in out
+    for raw in ("test@example.org", "0912-345-678", "12345"):
+        assert raw not in out

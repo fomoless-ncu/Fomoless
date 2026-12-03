@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "backend" / "webhook"))
 import app
 from llm.activity_query import ActivityQuery
 from shared.adapters.portal import from_portal_crawler
-from shared.privacy import contains_pii, redact_pii
+from shared.privacy import MASK, redact_contacts
 from week import week_range
 
 
@@ -150,6 +150,7 @@ def test_signed_lambda_query(local_services, monkeypatch, provider, encoded):
     "下週文學院主辦且提供便當的活動，聯絡王小姐 test@example.org 0912-345-678 分機12345",
     "下週文學院主辦且提供便當的活動",
     "下週文學院主辦的活動，網址 https://example.org/?id=0912345678",
+    "有關專員培訓的講座",  # 稱謂規則會誤遮這句，查詢只遮聯絡方式
 ])
 def test_query_uses_shared_redaction_before_provider(local_services, monkeypatch, provider, text):
     """從 LINE 入口檢查兩家 SDK 的實際輸入；全部 API 與資料庫仍使用 mock。"""
@@ -163,14 +164,12 @@ def test_query_uses_shared_redaction_before_provider(local_services, monkeypatch
         client = local_services["azure"].return_value.__enter__.return_value
         model_input = client.responses.parse.call_args.kwargs["input"]
 
-    assert model_input == redact_pii(text)
-    assert not contains_pii(model_input)
-    assert "王小姐" not in model_input
+    assert model_input == redact_contacts(text)
     assert "test@example.org" not in model_input
     assert "0912-345-678" not in model_input
     assert "分機12345" not in model_input
-    # 不含個資的查詢及網址參數應保留原值，不改變既有篩選語意。
-    if not contains_pii(text):
+    # 不含聯絡方式的查詢及網址參數應保留原值，不改變既有篩選語意。
+    if MASK not in model_input:
         assert model_input == text
     local_services["messaging"].return_value.reply_message.assert_called_once()
 

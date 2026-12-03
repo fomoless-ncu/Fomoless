@@ -42,7 +42,7 @@ import app
 assert Path(privacy.__file__).resolve().is_relative_to(Path(sys.argv[2]).resolve())
 assert contains_pii is privacy.contains_pii
 assert redact_pii is privacy.redact_pii
-assert app.redact_pii is privacy.redact_pii
+assert app.redact_contacts is privacy.redact_contacts
 assert contains_pii('test@example.org')
 assert not contains_pii(redact_pii('test@example.org'))
 assert TAG_CATALOG

@@ -92,6 +92,9 @@ def select_push_candidates(
             until = event_datetime(event["end_at"]) if event.get("end_at") else None
             if until is not None and (until < when or until <= now):
                 continue
+            # 沒有結束時間時無法判斷是否還在進行，已經開始的就不當成「即將舉行」推出去
+            if until is None and when <= now:
+                continue
 
             # 檢查名額與額滿狀態
             capacity = _number(event.get("capacity"))
