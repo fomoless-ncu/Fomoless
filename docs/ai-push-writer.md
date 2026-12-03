@@ -27,14 +27,14 @@ backend/webhook/
 | [push_service.py](../backend/webhook/push_service.py)         | 新增 | Python 選定最多 5 筆、建立 writer、精簡模型輸入、驗證回傳 ID 完整一致、從原始資料回填事實、固定模板備援及完整訊息 500 字元檢查；個資規則用 `shared.privacy` |
 | [gemini_push.py](../backend/webhook/llm/gemini_push.py)       | 新增 | 實作 Gemini 推播介面，傳送共用 JSON Schema，驗證 JSON 回應，設定逾時及單次嘗試                                                                                |
 | [azure_push.py](../backend/webhook/llm/azure_push.py)         | 新增 | 實作 Azure 推播介面，使用 Responses API 的 `PushDraft` 結構化輸出，設定逾時、不自動重試及 `store=False`                                                   |
-| [app.py](../backend/webhook/app.py)                           | 修改 | 在 `respond_to_text()` 呼叫 Query provider 前使用 `redact_pii()`；原始文字僅留給本機關鍵字備援                                                            |
+| [app.py](../backend/webhook/app.py)                           | 修改 | 在 `respond_to_text()` 呼叫 Query provider 前使用 `redact_contacts()`（只遮聯絡方式、不遮稱謂）；原始文字僅留給本機關鍵字備援                               |
 | [activity_query.py](../backend/webhook/llm/activity_query.py) | 修改 | 共用 Query 提示詞補充：不得把「（已遮蔽）」當成名稱、單位、講者或地點等查詢條件                                                                               |
 
 ### 共用規則、打包與 CI
 
 | 檔案                                                         | 類型 | 修改內容與目的                                                                                                             |
 | ------------------------------------------------------------ | ---- | -------------------------------------------------------------------------------------------------------------------------- |
-| [shared/privacy.py](../shared/privacy.py)                     | 修改 | 沿用 `redact_pii()`，新增 `contains_pii()`；遮罩與偵測共用 `_PATTERNS`，避免 Query／Push 各自維護規則                |
+| [shared/privacy.py](../shared/privacy.py)                     | 修改 | 沿用 `redact_pii()`，新增 `redact_contacts()`（只遮聯絡方式）與 `contains_pii()`；遮罩與偵測共用規則，避免 Query／Push 各自維護 |
 | [shared/Makefile](../shared/Makefile)                         | 新增 | 提供 SAM 的 `build-SharedPythonLayer` target，呼叫 Python 建置腳本                                                       |
 | [shared/build_layer.py](../shared/build_layer.py)             | 沿用 | 沿用 PU-5（#31）的版本，依 `LAYER_MODULES` 白名單複製到 Layer 的 `python/shared/`，`privacy.py` 已在清單內 |
 | [template.yaml](../template.yaml)                             | 修改 | 新增 `SharedPythonLayer` 及共用掛載設定，維持函式的 `CodeUri: backend/webhook/`，讓部署後的函式可以匯入 `shared.*`   |
@@ -116,7 +116,7 @@ def generate_push(
 | 推薦與訊息內容 | `title`、`description`、`location`、`mode`、`audience`、`perks`、`learning_passport_hours`、`learning_passport_condition`、`soft_skill_hours` |
 | 訊息連結       | `registration_url`、`info_url`                                                                                                                              |
 
-目前沒有使用者訂閱資料表或訂閱指令的完整實作。`TAG_CATALOG` 的合法性驗證及訂閱儲存由外層負責；本模組只正規化標籤並做精確配對。
+目前沒有使用者訂閱資料表或訂閱指令的完整實作。`TAG_CATALOG` 的合法性驗證及訂閱儲存由外層負責；本模組正規化標籤並依規則配對（含兩區共用形式的區塊前綴）。
 
 ### 訂閱標籤在輸入與輸出中的用途
 
@@ -136,7 +136,9 @@ def generate_push(
 
 1. **日期範圍**：活動開始時間必須位於台灣時間今天零時起算的七天範圍，採 `[start, end)`，不包含第八天零時。這不是固定週一至週日。
 2. **發布狀態**：只保留 `status="published"`，草稿、取消、延期及缺少狀態的活動都不納入。
-3. **訂閱配對**：活動 `tags` 與 `user_tags` 有任一交集即可；沒有訂閱標籤時回傳空清單。
+3. **訂閱配對**：
+   - 兩區共用的形式（`講座`、`工作坊`、`競賽`）在訂閱中帶區塊前綴：`職涯成長:<形式>` 需活動同時有該形式與任一 `TAG_CATALOG` 的 `Category.CAREER` 標籤；`娛樂與其他:<形式>` 需活動有該形式且沒有任何 `Category.CAREER` 標籤。
+   - 其他無前綴訂閱（如 `說明會`、`餐點`）直接比對活動 `tags`。沒有訂閱標籤時回傳空清單。
 4. **結束時間**：`end_at <= now` 或 `end_at < start_at` 的場次排除。缺少 `end_at` 時無法確定是否還在進行，所以只保留開始時間晚於現在的場次；今天已經開始、沒有結束時間的活動不納入。
 5. **名額**：`capacity=0`、已知 `registered_count >= capacity` 或 `registration_status="full"` 時排除。未知名額不視為 0，目前不推薦候補。
 6. **需要報名**：方式為 `portal` 或 `external` 時，排除 `closed`、`not_started`、報名開始時間晚於現在、報名截止時間小於等於現在，以及起訖顛倒的資料。報名方式缺值時沿用 `Event` 的 `none` 預設；免報名活動不套用報名日期與 `closed`／`not_started` 篩選。
@@ -181,7 +183,7 @@ def generate_push(
 
 `push_service.py` 使用 [shared/privacy.py](../shared/privacy.py) 的兩個函式：
 
-- `redact_pii()`：遮蔽模型輸入中的個資。Query 的 `app.respond_to_text()` 及既有活動匯入流程也使用此函式。
+- `redact_pii()`：遮蔽模型輸入中的個資（信箱、電話、分機與稱謂），既有活動匯入流程也使用此函式；Query 的 `app.respond_to_text()` 改用只遮聯絡方式的 `redact_contacts()`，避免稱謂規則誤遮一般查詢。
 - `contains_pii()`：檢查 AI 開場或推薦理由，若含可辨識的個資，驗證失敗並改用固定模板。
 
 共用模組讓匯入、Query 與 Push 使用同一套辨識規則，修改規則時只需維護一處；Push 再檢查 AI 輸出是否含可辨識的個資。

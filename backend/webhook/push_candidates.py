@@ -7,7 +7,43 @@
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
+from shared.models import Category, TAG_CATALOG
 from week import week_range
+
+CAREER_SECTION_PREFIX = "職涯成長:"
+OTHER_SECTION_PREFIX = "娛樂與其他:"
+
+
+def _career_tags() -> set[str]:
+    """從 TAG_CATALOG 動態取得 Category.CAREER 標籤，避免寫死標籤名稱。"""
+    return {tag for tag, category in TAG_CATALOG.items() if category == Category.CAREER}
+
+
+def _matched_subscriptions(
+    wanted: set[str],
+    event_tags: set[str],
+    career_tags: set[str],
+) -> set[str]:
+    """比對單一活動與使用者訂閱，回傳命中的訂閱項目。
+
+    兩區共用的形式（講座、工作坊、競賽）在訂閱中會帶區塊前綴：
+    - 「職涯成長:<形式>」：活動有該形式，且有任一 career 類別標籤
+    - 「娛樂與其他:<形式>」：活動有該形式，且沒有 career 類別標籤
+    其他無前綴訂閱直接比對活動標籤。
+    """
+    matched: set[str] = set()
+    for subscription in wanted:
+        if subscription.startswith(CAREER_SECTION_PREFIX):
+            base = subscription.removeprefix(CAREER_SECTION_PREFIX)
+            if base and base in event_tags and bool(event_tags & (career_tags - {base})):
+                matched.add(subscription)
+        elif subscription.startswith(OTHER_SECTION_PREFIX):
+            base = subscription.removeprefix(OTHER_SECTION_PREFIX)
+            if base and base in event_tags and not (event_tags & (career_tags - {base})):
+                matched.add(subscription)
+        elif subscription in event_tags:
+            matched.add(subscription)
+    return matched
 
 
 def normalize_user_tags(user_tags: list[str]) -> list[str]:
@@ -56,6 +92,7 @@ def select_push_candidates(
     wanted = set(normalize_user_tags(user_tags))
     if not wanted:
         return []
+    career_tags = _career_tags()
 
     # 暫存通過篩選的活動（開始時間, event_id, 命中標籤數, 活動 dict）
     eligible: list[tuple[datetime, str, int, dict]] = [] 
@@ -80,7 +117,7 @@ def select_push_candidates(
         if not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags):
             continue
         # 檢查是否符合訂閱標籤
-        matches = wanted.intersection(tags)
+        matches = _matched_subscriptions(wanted, set(tags), career_tags)
         if not matches:
             continue
 

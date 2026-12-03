@@ -23,6 +23,7 @@ from llm.azure_push import AzureActivityPushWriter  # noqa: E402
 from llm.gemini_push import GeminiActivityPushWriter  # noqa: E402
 from push_candidates import select_push_candidates  # noqa: E402
 from push_service import build_push_input, create_push_writer, generate_push  # noqa: E402
+from shared.models import Category, TAG_CATALOG  # noqa: E402
 from shared.privacy import MASK, contains_pii, redact_pii  # noqa: E402
 
 NOW = datetime.fromisoformat("2026-11-25T09:00:00+08:00")
@@ -721,3 +722,53 @@ def test_title_empty_after_cleaning_is_skipped_instead_of_failing_the_batch():
     result = generate_push([bad, event()], ["工作坊"], now=NOW, writer=writer)
     assert result.status == "generated"
     assert result.event_ids == ["event-1"]
+
+
+def test_section_prefixed_subscription_matching(monkeypatch):
+    """兩區共用的形式（講座、工作坊、競賽）依區塊前綴＋TAG_CATALOG 的 Category.CAREER 比對。"""
+    career_tag = next(
+        tag for tag, category in TAG_CATALOG.items()
+        if category == Category.CAREER and tag not in {"講座", "工作坊", "競賽"}
+    )
+    career_talk = event("career-talk", tags=["講座", career_tag])
+    plain_talk = event("plain-talk", tags=["講座"])
+    arts_talk = event("arts-talk", tags=["講座", "人文藝術"])
+    career_only = event("career-only", tags=[career_tag])
+    perk_event = event("perk-event", tags=["餐點"])
+    career_workshop = event("career-workshop", tags=["工作坊", career_tag])
+    plain_workshop = event("plain-workshop", tags=["工作坊"])
+
+    pool = [career_talk, plain_talk, arts_talk, career_only, perk_event]
+
+    # 1. 職涯成長:講座 → 有 講座 且有任一 career 類別標籤；只有 講座（或無 career 標籤）不推
+    assert [e["event_id"] for e in select_push_candidates(pool, ["職涯成長:講座"], now=NOW)] == ["career-talk"]
+    assert select_push_candidates([plain_talk], ["職涯成長:講座"], now=NOW) == []
+
+    # 2. 娛樂與其他:講座 → 有 講座 且沒有 career 類別標籤
+    assert [e["event_id"] for e in select_push_candidates(pool, ["娛樂與其他:講座"], now=NOW)] == [
+        "arts-talk", "plain-talk",
+    ]
+
+    # 3. 其他無前綴訂閱（如 餐點、說明會）→ 維持直接比對
+    assert [e["event_id"] for e in select_push_candidates(pool, ["餐點"], now=NOW)] == ["perk-event"]
+
+    # 兩區共用的工作坊同樣依區塊前綴比對
+    workshops = [career_workshop, plain_workshop]
+    assert [e["event_id"] for e in select_push_candidates(workshops, ["職涯成長:工作坊"], now=NOW)] == [
+        "career-workshop",
+    ]
+    assert [e["event_id"] for e in select_push_candidates(workshops, ["娛樂與其他:工作坊"], now=NOW)] == [
+        "plain-workshop",
+    ]
+
+    # 確認 career 標籤從 TAG_CATALOG 動態讀取（PR #30 改名後不需改程式）
+    monkeypatch.setitem(TAG_CATALOG, "新職涯標籤", Category.CAREER)
+    renamed_career_talk = event("renamed-career-talk", tags=["講座", "新職涯標籤"])
+    assert [
+        e["event_id"]
+        for e in select_push_candidates([renamed_career_talk, plain_talk], ["職涯成長:講座"], now=NOW)
+    ] == ["renamed-career-talk"]
+    assert [
+        e["event_id"]
+        for e in select_push_candidates([renamed_career_talk, plain_talk], ["娛樂與其他:講座"], now=NOW)
+    ] == ["plain-talk"]
