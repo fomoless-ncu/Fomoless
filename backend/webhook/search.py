@@ -53,6 +53,16 @@ def find_events_this_week(
     return sorted(upcoming, key=lambda e: e.get("start_at", ""))
 
 
+# 學生的說法 → 福利標籤。#26 把「免費便當」「免費點心」合併成「餐點」，
+# 問「有便當嗎」時要能比對到「餐點」標籤。#21 建立 shared/tagging.py 後搬過去共用。
+PERK_TAG_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "餐點": ("便當", "餐盒", "餐券", "餐卷", "午餐", "晚餐", "早餐", "點心", "輕食", "吃"),
+}
+
+# 福利說明提到要自己付錢時，不算免費福利（例如「便當需自費 80 元」）
+PAID_PERK = re.compile(r"自費|付費|自理|另收|酌收")
+
+
 def activity_has_perk(event: dict, perk: str) -> bool:
     """從福利說明與既有標籤比對福利，排除明確否定該福利的文字。"""
     perk = perk.strip()
@@ -61,24 +71,35 @@ def activity_has_perk(event: dict, perk: str) -> bool:
 
     description = event.get("perks") or ""
     denied_perk = perk.removeprefix("免費") or perk
+    # 福利後面接「券」時是在講憑證，不是否定福利（例如「無抽獎券者可補領」）
     negative = (
         rf"(?:不(?:會)?(?:提供|供應|含|附贈)|未(?:提供|供應)|沒有|無)"
-        rf"\s*(?:免費)?{re.escape(denied_perk)}"
+        rf"\s*(?:免費)?{re.escape(denied_perk)}(?![券卷])"
     )
     if re.search(negative, description, flags=re.IGNORECASE):
         return False
 
     expected = perk.casefold()
-    return expected in description.casefold() or any(
-        expected in tag.casefold() for tag in (event.get("tags") or [])
+    tags = event.get("tags") or []
+    if expected in description.casefold() or any(expected in tag.casefold() for tag in tags):
+        return True
+    # 標籤名稱和學生的說法不同時，查同義詞（例如「便當」→「餐點」）
+    return any(
+        tag in tags and any(word in expected for word in words)
+        for tag, words in PERK_TAG_SYNONYMS.items()
     )
 
 
 def _event_has_tag(event: dict, tag: str) -> bool:
-    if TAG_CATALOG[tag] == Category.FREE_PERKS:
-        # 舊場次可能只有福利文字，沿用既有的否定詞與福利比對。
-        return activity_has_perk(event, tag.removeprefix("免費"))
-    return tag in (event.get("tags") or [])
+    if TAG_CATALOG[tag] != Category.FREE_PERKS:
+        return tag in (event.get("tags") or [])
+    # 福利標籤沿用既有的否定詞判斷；舊場次可能還沒貼標籤，改比對福利文字與同義詞。
+    if activity_has_perk(event, tag):
+        return True
+    description = event.get("perks") or ""
+    if PAID_PERK.search(description):
+        return False
+    return any(activity_has_perk(event, word) for word in PERK_TAG_SYNONYMS.get(tag, ()))
 
 
 def filter_events(

@@ -1,11 +1,14 @@
 """活動查詢的共用資料格式與抽象介面。"""
 
+import logging
 from abc import ABC, abstractmethod
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from shared.models import TAG_CATALOG
+
+logger = logging.getLogger(__name__)
 
 # 查詢條件對應 shared/models.py 已定義的活動資料。
 class ActivityQuery(BaseModel):
@@ -43,13 +46,27 @@ class ActivityQuery(BaseModel):
     # 對應 soft_skill_hours 中的 category，None 代表不限
     soft_skill_category: str | None = None
 
-    @field_validator("tags")
+    @field_validator("tags", mode="before")
     @classmethod
-    def validate_tags(cls, tags: list[str]) -> list[str]:
-        unknown = set(tags).difference(TAG_CATALOG)
-        if unknown:
-            raise ValueError(f"TAG_CATALOG 沒有這些標籤：{'、'.join(sorted(unknown))}")
-        return tags
+    def normalize_tags(cls, tags: Any) -> Any:
+        """只保留 TAG_CATALOG 的標籤。
+
+        LLM 偶爾會回目錄外的近似標籤（例如半形的「AI/科技」）。整個查詢失敗會讓學生
+        只看到錯誤訊息，所以先把半形斜線轉全形，其餘目錄外的標籤記 log 後略過。
+        """
+        if not isinstance(tags, list):
+            return tags     # 型別錯誤交給 Pydantic 的嚴格檢查
+        known: list[str] = []
+        for tag in tags:
+            if not isinstance(tag, str):
+                return tags
+            normalized = tag.strip().replace("/", "／")
+            if normalized in TAG_CATALOG:
+                if normalized not in known:
+                    known.append(normalized)
+            else:
+                logger.warning("Ignored tag outside TAG_CATALOG: %s", tag)
+        return known
 
 # 定義 AI provider 共同的抽象化界面
 class ActivityQueryParser(ABC):

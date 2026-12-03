@@ -20,9 +20,20 @@ def test_query_accepts_catalog_tags():
     assert query.tags == ["講座", "抽獎"]
 
 
-def test_query_rejects_unknown_tags():
-    with pytest.raises(ValidationError, match="TAG_CATALOG"):
-        ActivityQuery(period="this_week", tags=["講座", "自創標籤"])
+def test_query_drops_unknown_tags_instead_of_failing():
+    # LLM 回了目錄外的標籤時，略過那個標籤，不讓整個查詢失敗
+    query = ActivityQuery(period="this_week", tags=["講座", "自創標籤", "講座"])
+    assert query.tags == ["講座"]
+
+
+def test_query_normalizes_half_width_slash():
+    query = ActivityQuery(period="this_week", tags=["AI/科技"])
+    assert query.tags == ["AI／科技"]
+
+
+def test_query_still_rejects_wrong_tag_types():
+    with pytest.raises(ValidationError):
+        ActivityQuery(period="this_week", tags="講座")
 
 
 def test_prompt_includes_current_catalog():
@@ -68,3 +79,23 @@ def test_perk_tags_can_match_existing_perk_text():
     query = ActivityQuery(period="this_week", tags=["講座", "抽獎"])
 
     assert filter_events([matching, denied, untagged], query) == [matching]
+
+
+@pytest.mark.parametrize(
+    ("tag", "event", "expected"),
+    [
+        # 「無抽獎券」是在講憑證，不是沒有抽獎
+        ("抽獎", {"tags": ["抽獎"], "perks": "現場抽獎，無抽獎券者可補領"}, True),
+        ("抽獎", {"tags": ["抽獎"], "perks": "本場無抽獎"}, False),
+        # 舊場次還沒貼「餐點」標籤，從福利文字的同義詞找
+        ("餐點", {"perks": "前 50 名送便當"}, True),
+        ("餐點", {"perks": "不提供便當"}, False),
+        # 要自己付錢的餐點不算福利
+        ("餐點", {"perks": "便當需自費 80 元"}, False),
+        ("餐點", {"tags": ["餐點"]}, True),
+    ],
+)
+def test_perk_tag_matching(tag, event, expected):
+    from search import _event_has_tag
+
+    assert _event_has_tag(event, tag) is expected
