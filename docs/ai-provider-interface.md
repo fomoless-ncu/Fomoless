@@ -36,13 +36,14 @@ AI 設定缺少、API 呼叫失敗或回應無法解析時，若文字包含「�
 | 檔案                                      | 用途                                         |
 | ----------------------------------------- | -------------------------------------------- |
 | `backend/webhook/llm/__init__.py`       | 將 llm 標示為 Python 套件，目前留空          |
-| `backend/webhook/llm/activity_query.py` | 查詢模型、解析器抽象介面與共用提示詞         |
-| `backend/webhook/llm/azure_query.py`    | Azure OpenAI 解析器                          |
-| `backend/webhook/llm/gemini_query.py`   | Gemini 解析器                                |
-| `backend/webhook/llm/factory.py`        | 依環境設定建立解析器                         |
+| `backend/webhook/llm/activity_query.py` | 查詢模型、共用提示詞、`ActivityQueryParser`  |
+| `backend/webhook/llm/client.py`         | 供應商層介面 `LLMClient`、`TokenUsage`       |
+| `backend/webhook/llm/azure_client.py`   | Azure OpenAI 的 `LLMClient`                  |
+| `backend/webhook/llm/gemini_client.py`  | Gemini 的 `LLMClient`                        |
+| `backend/webhook/llm/factory.py`        | 依環境設定建立 `LLMClient` 與解析器          |
 | `backend/webhook/app.py`                | 串接文字解析、資料查詢、活動篩選及 LINE 回覆 |
 
-兩個供應商都實作 `ActivityQueryParser.parse()`，並回傳 `ActivityQuery`，讓 app.py 使用相同方式處理解析結果。
+`ActivityQueryParser` 只管提示詞與 `ActivityQuery` schema，供應商由傳入的 `LLMClient` 決定（見 `docs/adr/0003-llm-client-layer.md`），讓 app.py 不論供應商都用相同方式處理解析結果。
 
 ## 支援的查詢條件
 
