@@ -67,7 +67,11 @@ def _is_valid_uri(url: str) -> bool:
 def google_calendar_url(session: dict, activity_url: str | None = None) -> str | None:
     """Google 日曆「新增活動」的網址，標題、時間、地點、活動連結先填好（#58）。
 
-    中文經網址編碼後一個字約 9 個字元，容易超過 LINE 的 1000 字上限：
+    注意：render?action=TEMPLATE 這個網址格式 Google 沒有官方文件，是廣泛使用的慣例；
+    按鈕失效時先檢查這個格式是否被 Google 改掉。
+
+    網址長度上限用本檔的 MAX_URI_CHARS（1000，比 LINE 官方的 10,000 保守）。
+    中文經網址編碼後一個字是 9 個字元，容易超過：
     依序拿掉說明 → 截短標題與地點；還是太長、或沒有開始時間，就回傳 None（不顯示按鈕）。
     """
     try:
