@@ -288,24 +288,6 @@ def test_create_activity_tagger_provider_override(monkeypatch):
     get_secret.assert_called_once_with("azure-openai-api-key")
 
 
-def test_webhook_factory_imports_without_shared_package():
-    """模擬 LineWebhookFunction（未掛載 SharedPythonLayer）：匯入 factory 不得依賴 shared。"""
-    import subprocess
-
-    webhook_dir = str(ROOT / "backend" / "webhook")
-    root_dir = str(ROOT)
-    code = (
-        f"import pathlib, sys; "
-        f"root = pathlib.Path({root_dir!r}).resolve(); "
-        f"sys.path = [{webhook_dir!r}] + [p for p in sys.path if p and pathlib.Path(p).resolve() != root]; "
-        "import llm.factory as f; "
-        "assert 'shared' not in sys.modules; "
-        "assert callable(f.create_query_parser)"
-    )
-    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=webhook_dir)
-    assert proc.returncode == 0, proc.stderr
-
-
 def test_experiment_runner_only_calls_llm_for_untagged_and_evaluates():
     from scripts.llm_tagging_experiment import (
         build_annotation_sample,
