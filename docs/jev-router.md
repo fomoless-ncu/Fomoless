@@ -79,5 +79,5 @@ sam deploy --config-env dev --parameter-overrides \
 
 - **Jev 是否讀得懂繁體中文還沒驗證**，等第 2 步的評估結果。準確率不夠的話，`INTENT_CLASSIFIER` 改回 `rules` 即可，不用改程式。
 - TypeSafe 主機在美國；從 ap-east-2 呼叫的延遲要實測。
-- 送給 Jev 前用 `redact_pii()` 遮蔽；PR #27 合併後會自動改用只遮聯絡方式的 `redact_contacts()`。
+- 送給 Jev 前用 `redact_contacts()` 遮蔽信箱、電話、分機（同 LLM 解析，不遮稱謂，避免改變查詢語意）。
 - 規則清單要靠真實訊息持續補充：dev 的 log 只有意圖、沒有原文，可以從「規則 vs Jev」的比例判斷規則是否夠用。

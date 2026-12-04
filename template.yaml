@@ -118,7 +118,7 @@ Resources:
       Handler: app.handler             # 進入點：app.py 裡的 handler 函式
       Description: Receives LINE webhook events and replies to users
       Layers:
-        - !Ref SharedPythonLayer
+        - !Ref SharedPythonLayer       # shared.privacy：查詢與推播送進 LLM 前先遮蔽個資
 
       # 僅將 AI 設定傳給 webhook；其餘環境變數沿用 Globals。
       Environment:

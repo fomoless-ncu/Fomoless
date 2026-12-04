@@ -30,8 +30,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Literal, get_args
 
-from shared import privacy
 from shared.models import TAG_CATALOG
+from shared.privacy import redact_contacts
 
 logger = logging.getLogger(__name__)
 
@@ -43,10 +43,6 @@ DEFAULT_JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone"
 DEFAULT_JEV_MODEL = "jev-latest"
 DEFAULT_TIMEOUT_SECONDS = 1.5   # 學生在等回覆，Jev 正常是幾百毫秒，超過就放棄改走活動查詢
 DEFAULT_MIN_CONFIDENCE = 0.6    # 低於這個信心值就不採用 Jev 的判斷
-
-# 學生查詢前先遮掉聯絡方式再送到外部服務。PR #27 合併後會有只遮聯絡方式的 redact_contacts()，
-# 避免把「專員培訓」這類正常字詞也遮掉；在那之前沿用 redact_pii()。
-_redact = getattr(privacy, "redact_contacts", privacy.redact_pii)
 
 
 @dataclass(frozen=True)
@@ -200,7 +196,7 @@ class JevIntentClassifier(IntentClassifier):
         """送出的內容只有遮蔽過的訊息，不含 LINE userId 等身分資料。"""
         return {
             "model": self.model,
-            "state": {"message": _redact(text) or ""},
+            "state": {"message": redact_contacts(text) or ""},   # 只遮信箱、電話、分機，同 LLM 解析
             "questions": {
                 "intent": {
                     "type": "choice",
