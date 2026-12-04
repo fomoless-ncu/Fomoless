@@ -39,6 +39,7 @@ from search import find_events_this_week, search_events
 
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_query_parser
+from shared.privacy import redact_contacts
 
 # ---------- 全域設定 ----------
 logger = logging.getLogger()
@@ -185,7 +186,11 @@ def respond_to_text(text: str) -> str | ActivityReply:
         try:
             query = fixed_activity_query(text)
             if query is None:
-                query = get_query_parser().parse(text)
+                parser = get_query_parser()     # 依設定取得 Azure 或 Gemini 解析器
+                # 送進模型前遮掉信箱、電話、分機（規則在 shared.privacy，與 Push 共用）。
+                # 不遮「王小姐」這類稱謂：那條規則會誤遮「有關專員培訓」等一般查詢，改變篩選語意。
+                # 原始 text 保留給本機關鍵字備援，不直接送進模型。
+                query = parser.parse(redact_contacts(text) or "")
         except Exception as error:
             logger.warning("Activity parsing failed: %s", type(error).__name__)
             # 只有 LLM 設定或解析失敗才備援；資料庫失敗由外層處理。

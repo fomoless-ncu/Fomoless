@@ -15,12 +15,15 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "webhook"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))  # shared.privacy；直接執行 pytest 時也能找到共用套件。
+sys.path.insert(0, str(ROOT / "backend" / "webhook"))
 
 import app
 import search
 from llm.activity_query import ActivityQuery
 from shared.adapters.portal import from_portal_crawler
+from shared.privacy import MASK, redact_contacts
 from week import week_range
 
 
@@ -29,14 +32,6 @@ SECRET = "local-test-channel-secret"
 # 固定「現在」為月中週三（台北 12:00），本週與下週都在同一個月，
 # 避免月底執行時跨月查兩次，讓 query 呼叫次數不受實際執行日期影響。
 FIXED_NOW = datetime(2026, 11, 11, 4, 0, tzinfo=timezone.utc)
-
-
-class FrozenDatetime(datetime):
-    """只覆寫 now()，其餘行為與 datetime 相同。"""
-
-    @classmethod
-    def now(cls, tz=None):
-        return FIXED_NOW if tz is None else FIXED_NOW.astimezone(tz)
 
 
 def signed_event(text: str, encoded: bool = False) -> dict:
@@ -66,7 +61,7 @@ def signed_event(text: str, encoded: bool = False) -> dict:
 
 
 @pytest.fixture
-def local_services(monkeypatch):
+def local_services(monkeypatch, request):
     """提供本機 Lambda 設定及三個外部服務的替身，每次測試重建快取。"""
     settings = {
         "AI_PROVIDER": "gemini",
@@ -85,8 +80,12 @@ def local_services(monkeypatch):
     for cached in caches:
         cached.cache_clear()
 
-    monkeypatch.setattr(search, "datetime", FrozenDatetime)
-    start, _ = week_range(FIXED_NOW)
+    # 一般案例使用固定日期，跨月／跨年案例可另外指定。
+    now = getattr(request, "param", FIXED_NOW)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = now
+    monkeypatch.setattr(search, "datetime", clock)
+    start, _ = week_range(now)
     next_monday = start + timedelta(days=7 - start.weekday())
     matching = {
         "title": "文學院講座", "host": "文學院", "perks": "提供便當",
@@ -139,6 +138,35 @@ def test_signed_lambda_query(local_services, monkeypatch, provider, encoded):
     print(f"\n供應商 {provider}，base64={encoded}，HTTP {response['statusCode']}\n{text}")
 
 
+@pytest.mark.parametrize("provider", ["gemini", "azure"])
+@pytest.mark.parametrize("text", [
+    "下週文學院主辦且提供便當的活動，聯絡王小姐 test@example.org 0912-345-678 分機12345",
+    "下週文學院主辦且提供便當的活動",
+    "下週文學院主辦的活動，網址 https://example.org/?id=0912345678",
+    "有關專員培訓的講座",  # 稱謂規則會誤遮這句，查詢只遮聯絡方式
+])
+def test_query_uses_shared_redaction_before_provider(local_services, monkeypatch, provider, text):
+    """從 LINE 入口檢查兩家 SDK 的實際輸入；全部 API 與資料庫仍使用 mock。"""
+    monkeypatch.setenv("AI_PROVIDER", provider)
+
+    assert app.handler(signed_event(text), None)["statusCode"] == 200
+    if provider == "gemini":
+        arguments = local_services["gemini_client"].models.generate_content.call_args.kwargs
+        model_input = arguments["contents"]
+    else:
+        client = local_services["azure"].return_value.__enter__.return_value
+        model_input = client.responses.parse.call_args.kwargs["input"]
+
+    assert model_input == redact_contacts(text)
+    assert "test@example.org" not in model_input
+    assert "0912-345-678" not in model_input
+    assert "分機12345" not in model_input
+    # 不含聯絡方式的查詢及網址參數應保留原值，不改變既有篩選語意。
+    if MASK not in model_input:
+        assert model_input == text
+    local_services["messaging"].return_value.reply_message.assert_called_once()
+
+
 def test_invalid_signature_is_rejected(local_services):
     """錯誤簽章回傳 400，服務替身均不應被呼叫。"""
     event = signed_event("下週活動")
@@ -162,6 +190,19 @@ def test_fixed_this_week_query_reports_no_matches_without_ai(local_services):
     local_services["messaging"].return_value.reply_message.assert_called_once()
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     assert request.messages[0].text == "接下來 7 天沒有符合查詢條件的活動。"
+
+
+@pytest.mark.parametrize("local_services", [
+    datetime(2026, 11, 25, 6, tzinfo=timezone.utc),
+    datetime(2026, 12, 29, 6, tzinfo=timezone.utc),
+], indirect=True)
+def test_week_query_reads_both_months(local_services):
+    """月底及年底的七天範圍都應查詢兩個月份，這不是重複查詢或備援重試。"""
+    local_services["table"].query.return_value = {"Items": []}
+
+    assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
+    assert local_services["table"].query.call_count == 2
+    local_services["messaging"].return_value.reply_message.assert_called_once()
 
 
 def test_this_week_tag_query_replies_with_matching_flex_card(local_services):

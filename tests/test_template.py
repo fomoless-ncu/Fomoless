@@ -135,6 +135,13 @@ def test_ingest_uses_shared_layer_built_by_makefile(resources):
     assert "build-SharedPythonLayer:" in makefile
 
 
+def test_webhook_uses_shared_layer_once(resources):
+    """webhook 要 import shared.privacy；Layer 掛在函式上，不放 Globals，避免匯入 Lambda 重複掛載。"""
+    webhook = resources["LineWebhookFunction"]["Properties"]
+    assert webhook["Layers"] == [{"Ref": "SharedPythonLayer"}]
+    assert sum(1 for r in resources.values() if r["Type"] == "AWS::Serverless::LayerVersion") == 1
+
+
 def test_ingest_failures_go_to_dlq(resources):
     config = _ingest(resources)["EventInvokeConfig"]
     assert config["DestinationConfig"]["OnFailure"] == {
