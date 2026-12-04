@@ -68,8 +68,11 @@ def find_events_this_week(
 
 
 def _as_datetime(value) -> datetime | None:
-    """把資料表裡的時間（ISO 字串）轉成 datetime；沒有時區的當成台灣時間，壞資料回傳 None。"""
-    if isinstance(value, datetime):
+    """把資料表裡的時間（ISO 字串）轉成 datetime；沒有時區的當成台灣時間，壞資料回傳 None。
+
+    不用 isinstance(value, datetime) 判斷：測試會把模組裡的 datetime 換成固定時間的替身。
+    """
+    if hasattr(value, "tzinfo") and hasattr(value, "replace"):    # 已經是 datetime
         moment = value
     elif isinstance(value, str) and value:
         try:
