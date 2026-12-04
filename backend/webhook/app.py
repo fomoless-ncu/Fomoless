@@ -63,6 +63,20 @@ FIXED_ACTIVITY_QUERIES = {
     ),
     "下週有什麼活動": ActivityQuery(period="next_week"),
     "這週有線上的活動嗎": ActivityQuery(period="this_week", mode="online"),
+    # #47：問卷反映查到的活動常已截止，也想看新上架的活動
+    "有開放報名的活動嗎": ActivityQuery(period="upcoming", registration_open=True),
+    "開放報名中的活動": ActivityQuery(period="upcoming", registration_open=True),
+    "還能報名的活動": ActivityQuery(period="upcoming", registration_open=True),
+    "新上架的活動": ActivityQuery(period="upcoming", newly_listed=True),
+    "最近新上架的活動": ActivityQuery(period="upcoming", newly_listed=True),
+    "有什麼新活動": ActivityQuery(period="upcoming", newly_listed=True),
+}
+
+# 回覆標題的期間文字
+PERIOD_LABELS = {
+    "this_week": "接下來 7 天",
+    "next_week": "下週",
+    "upcoming": "接下來 30 天",
 }
 WEEKLY_HOST_QUESTION = re.compile(
     r"(?:本週|這週)\s*(?P<host>[^\s的?？!！,，。；;][^的?？!！,，。；;\r\n]*?)"
@@ -164,6 +178,16 @@ def format_events(
 # =====================================================================
 # 三、回覆學生
 # =====================================================================
+def query_label(query: ActivityQuery) -> str:
+    """回覆標題：期間加上報名狀態與上架條件，例如「接下來 30 天開放報名中」。"""
+    conditions = []
+    if query.newly_listed:
+        conditions.append("新上架")
+    if query.registration_open:
+        conditions.append("開放報名中")
+    return PERIOD_LABELS.get(query.period, "接下來 7 天") + "且".join(conditions)
+
+
 def fixed_activity_query(text: str) -> ActivityQuery | None:
     """比對固定查詢與主辦單位問句，保留實際的主辦單位名稱。"""
     question = text.rstrip("?？").rstrip()
@@ -198,19 +222,19 @@ def respond_to_text(text: str) -> str | ActivityReply:
             return "暫時無法查詢活動，請稍後再試。"
 
         if query.period == "unsupported":
-            return "目前支援本週、下週及已定義的活動條件查詢，請換個方式詢問。"
+            return "目前支援本週、下週、開放報名中及新上架的活動查詢，請換個方式詢問。"
 
         # 依解析出的期間查詢資料，再套用其他條件
         matched = search_events(query)
 
-        label = "下週" if query.period == "next_week" else "接下來 7 天"
+        label = query_label(query)
 
         if not matched:
             return f"{label}沒有符合查詢條件的活動。"
 
         text_reply = format_events(matched, label=label)
-        # 本週以卡片呈現，下週沿用文字清單。
-        if query.period == "this_week":
+        # 本週與接下來 30 天以卡片呈現，下週沿用文字清單。
+        if query.period in ("this_week", "upcoming"):
             return ActivityReply(build_activity_reply(matched, label), text_reply)
         return text_reply
 

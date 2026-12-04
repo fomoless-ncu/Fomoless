@@ -13,18 +13,24 @@ from week import has_ended, months_between, query_bounds, week_range
 
 EVENTS_TABLE = os.environ.get("EVENTS_TABLE", "")
 
+UPCOMING_DAYS = 30      # period=upcoming：從今天起算的天數
+NEW_LISTING_DAYS = 7    # newly_listed：FomoLess 第一次收錄在幾天內算新上架
+
+# 報名狀態是這些值時，不管報名時間都不算開放報名（值同 shared.models.RegistrationStatus）
+CLOSED_REGISTRATION_STATUSES = ("closed", "full", "not_started")
+
 
 def find_events_this_week(
     now: datetime | None = None,
     *,
     period: str = "this_week",
 ) -> list[dict]:
-    """從 DynamoDB 查出本週或下週已發布的活動，依開始時間排序。
+    """從 DynamoDB 查出本週、下週或接下來 30 天已發布的活動，依開始時間排序。
 
     查詢方式：用 template.yaml 定義的索引 month-start_at-index
       - 先依「月份」（例如 2026-11）找到那個月的活動
-      - 再篩選開始時間在本週範圍內的
-      - 本週如果跨月（例如 11/28～12/4），就兩個月各查一次
+      - 再篩選開始時間在範圍內的
+      - 範圍如果跨月（例如 11/28～12/4，或接下來 30 天），就每個月各查一次
     這樣不用掃描整張表（Scan），資料再多也又快又便宜。
     今天稍早已經結束的活動（end_at 已過）不列出。
     """
@@ -37,20 +43,80 @@ def find_events_this_week(
         # 從今天零時移到下週一，再取完整七天。
         start += timedelta(days=7 - start.weekday())
         end = start + timedelta(days=7)
+    elif period == "upcoming":
+        end = start + timedelta(days=UPCOMING_DAYS)
 
-    low, high = query_bounds(start, end)  # BETWEEN 兩端都包含，上界取第 7 天 23:59:59
+    low, high = query_bounds(start, end)  # BETWEEN 兩端都包含，上界取最後一天 23:59:59
     table = boto3.resource("dynamodb").Table(EVENTS_TABLE)
     items: list[dict] = []
     for month in months_between(start, end):
-        resp = table.query(
-            IndexName="month-start_at-index",
-            # 月份相同，且開始時間介於本週起訖之間（時間是 +08:00 格式的字串，可直接比大小）
-            KeyConditionExpression=Key("month").eq(month) & Key("start_at").between(low, high),
-            FilterExpression=Attr("status").eq("published"),  # 草稿不給學生看
-        )
-        items.extend(resp.get("Items", []))
+        request = {
+            "IndexName": "month-start_at-index",
+            # 月份相同，且開始時間介於起訖之間（時間是 +08:00 格式的字串，可直接比大小）
+            "KeyConditionExpression": Key("month").eq(month) & Key("start_at").between(low, high),
+            "FilterExpression": Attr("status").eq("published"),  # 草稿不給學生看
+        }
+        # 一次最多回 1 MB，30 天的範圍可能分好幾頁，要接著讀完
+        while True:
+            resp = table.query(**request)
+            items.extend(resp.get("Items", []))
+            if not resp.get("LastEvaluatedKey"):
+                break
+            request["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
     upcoming = [e for e in items if not has_ended(e, now)]
     return sorted(upcoming, key=lambda e: e.get("start_at", ""))
+
+
+def _as_datetime(value) -> datetime | None:
+    """把資料表裡的時間（ISO 字串）轉成 datetime；沒有時區的當成台灣時間，壞資料回傳 None。"""
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, str) and value:
+        try:
+            moment = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    else:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone(timedelta(hours=8)))
+
+
+def is_registration_open(event: dict, now: datetime) -> bool:
+    """這個場次現在還能不能報名。
+
+    - 免報名（registration_method=none）：可以直接參加，算開放
+    - 報名狀態是截止、額滿、尚未開始：不算
+    - 名額已滿：不算（報名狀態是爬蟲當時的值，可能已經過時）
+    - 報名截止時間已過、或開始時間還沒到：不算（同上，用時間再確認一次）
+    - 剩下的情況，報名狀態是開放中，或報名期間明確包含現在，才算開放；資訊不足的不列出
+    """
+    if event.get("registration_method") == "none":
+        return True
+    status = event.get("registration_status")
+    if status in CLOSED_REGISTRATION_STATUSES:
+        return False
+
+    capacity, registered = event.get("capacity"), event.get("registered_count")
+    if capacity is not None and registered is not None and registered >= capacity:
+        return False
+
+    opens = _as_datetime(event.get("registration_start"))
+    closes = _as_datetime(event.get("registration_end"))
+    if closes is not None and closes <= now:
+        return False
+    if opens is not None and opens > now:
+        return False
+    return status == "open" or (opens is not None and closes is not None)
+
+
+def is_newly_listed(event: dict, now: datetime, days: int = NEW_LISTING_DAYS) -> bool:
+    """FomoLess 第一次收錄這個場次是不是在最近幾天內。
+
+    created_at 是第一次匯入的時間，之後重新匯入不會改變（upsert_events 會保留），
+    爬蟲每兩天跑一次，所以接近「Portal 上架時間」。
+    """
+    created = _as_datetime(event.get("created_at"))
+    return created is not None and now - timedelta(days=days) <= created
 
 
 # 學生的說法 → 福利標籤。#26 把「免費便當」「免費點心」合併成「餐點」，
@@ -105,9 +171,17 @@ def _event_has_tag(event: dict, tag: str) -> bool:
 def filter_events(
     events: list[dict],
     query: ActivityQuery,
+    now: datetime | None = None,
 ) -> list[dict]:
-    """依文字、代碼、福利及時數類別篩選，同一場次須符合所有條件。"""
+    """依文字、代碼、福利、時數類別、報名狀態及上架時間篩選，同一場次須符合所有條件。"""
     matched = events
+    now = now or datetime.now(timezone.utc)
+
+    # 報名狀態與上架時間（#47：問卷反映查到的活動常已截止，也想看新上架的活動）
+    if query.registration_open:
+        matched = [event for event in matched if is_registration_open(event, now)]
+    if query.newly_listed:
+        matched = [event for event in matched if is_newly_listed(event, now)]
 
     # 名稱、單位、講者與地點的文字包含條件
     for field in ("title", "host", "speaker", "location"):
@@ -169,4 +243,5 @@ def search_events(
     """查出指定期間的活動，再套用查詢條件。"""
     if query.period == "unsupported":
         return []
-    return filter_events(find_events_this_week(now, period=query.period), query)
+    now = now or datetime.now(timezone.utc)
+    return filter_events(find_events_this_week(now, period=query.period), query, now)

@@ -99,3 +99,113 @@ def test_perk_tag_matching(tag, event, expected):
     from search import _event_has_tag
 
     assert _event_has_tag(event, tag) is expected
+
+
+# ---------------------------------------------------------------------
+# #47 開放報名中與新上架
+# ---------------------------------------------------------------------
+NOW = datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc)   # 台北 12/4 12:00
+
+
+def open_event(**overrides):
+    """報名中、還有名額、報名期間包含現在的場次。"""
+    event = {
+        "title": "開放報名", "registration_method": "portal", "registration_status": "open",
+        "capacity": 50, "registered_count": 10,
+        "registration_start": "2026-11-20T12:00:00+08:00",
+        "registration_end": "2026-12-10T12:00:00+08:00",
+    }
+    event.update(overrides)
+    return event
+
+
+@pytest.mark.parametrize(
+    ("event", "expected"),
+    [
+        (open_event(), True),
+        (open_event(registration_status="closed"), False),
+        (open_event(registration_status="full"), False),
+        (open_event(registration_status="not_started"), False),
+        # 狀態是爬蟲當時的值：名額已滿或截止時間已過，就算還寫 open 也不算
+        (open_event(registered_count=50), False),
+        (open_event(registration_end="2026-12-04T11:59:00+08:00"), False),
+        (open_event(registration_start="2026-12-05T12:00:00+08:00"), False),
+        # 免報名可以直接參加
+        ({"title": "免報名", "registration_method": "none"}, True),
+        # 沒有狀態時，要有明確的報名期間才算
+        (open_event(registration_status=None), True),
+        (open_event(registration_status=None, registration_end=None), False),
+        ({"title": "資訊不足", "registration_method": "portal"}, False),
+        # 沒有時區的時間當成台灣時間；壞掉的時間當成沒有
+        (open_event(registration_end="2026-12-04T11:00:00"), False),
+        (open_event(registration_end="明天截止"), True),
+        # 名額未知不算額滿
+        (open_event(capacity=None), True),
+    ],
+)
+def test_is_registration_open(event, expected):
+    from search import is_registration_open
+
+    assert is_registration_open(event, NOW) is expected
+
+
+@pytest.mark.parametrize(
+    ("created_at", "expected"),
+    [
+        ("2026-12-03T09:00:00+08:00", True),
+        ("2026-11-27T12:00:00+08:00", True),    # 剛好 7 天
+        ("2026-11-27T11:59:00+08:00", False),   # 超過 7 天
+        (None, False),
+        ("壞掉的時間", False),
+    ],
+)
+def test_is_newly_listed(created_at, expected):
+    from search import is_newly_listed
+
+    assert is_newly_listed({"created_at": created_at}, NOW) is expected
+
+
+def test_filter_events_combines_registration_and_listing():
+    from search import filter_events
+
+    events = [
+        open_event(title="新且開放", created_at="2026-12-02T10:00:00+08:00"),
+        open_event(title="舊但開放", created_at="2026-11-01T10:00:00+08:00"),
+        open_event(title="新但截止", created_at="2026-12-02T10:00:00+08:00", registration_status="closed"),
+    ]
+
+    def titles(**conditions):
+        return [e["title"] for e in filter_events(events, ActivityQuery(period="upcoming", **conditions), NOW)]
+
+    assert titles(registration_open=True) == ["新且開放", "舊但開放"]
+    assert titles(newly_listed=True) == ["新且開放", "新但截止"]
+    assert titles(registration_open=True, newly_listed=True) == ["新且開放"]
+    assert titles() == ["新且開放", "舊但開放", "新但截止"]    # 沒指定就不限
+
+
+def test_upcoming_queries_30_days_across_months_and_all_pages(monkeypatch):
+    """接下來 30 天會跨月，每個月都要查；同一個月分頁時要接著讀完。"""
+    from unittest.mock import Mock
+
+    import search
+
+    now = datetime(2026, 12, 20, 4, 0, tzinfo=timezone.utc)   # 12/20～1/18
+    table = Mock()
+    table.query.side_effect = [
+        {"Items": [{"title": "十二月第一頁", "start_at": "2026-12-21T10:00:00+08:00"}], "LastEvaluatedKey": {"k": 1}},
+        {"Items": [{"title": "十二月第二頁", "start_at": "2026-12-22T10:00:00+08:00"}]},
+        {"Items": [{"title": "一月", "start_at": "2027-01-18T10:00:00+08:00"}]},
+    ]
+    monkeypatch.setattr(search, "EVENTS_TABLE", "test-events")
+    monkeypatch.setattr(search.boto3, "resource", lambda *_: Mock(Table=lambda name: table))
+
+    events = search.find_events_this_week(now, period="upcoming")
+
+    assert [e["title"] for e in events] == ["十二月第一頁", "十二月第二頁", "一月"]
+    calls = table.query.call_args_list
+    assert len(calls) == 3
+    assert calls[1].kwargs["ExclusiveStartKey"] == {"k": 1}
+    # 上界是第 30 天的最後一秒
+    condition = calls[2].kwargs["KeyConditionExpression"].get_expression()
+    low, high = condition["values"][1].get_expression()["values"][1:]
+    assert (low, high) == ("2026-12-20T00:00:00+08:00", "2027-01-18T23:59:59+08:00")
