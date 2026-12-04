@@ -10,7 +10,10 @@
 #   2. HTTP API：自動建立的 API Gateway 網址（POST /webhook），LINE 會把訊息送到這裡
 #   3. WebhookLogGroup：Lambda 的日誌，保留 14 天
 #   4. EventsTable：存活動資料的 DynamoDB 資料表
-#   5. IngestBucket：爬蟲上傳 JSON 的 S3 bucket（之後由 Lambda 轉換寫入 EventsTable）
+#   5. IngestBucket：爬蟲上傳 JSON 的 S3 bucket
+#   6. SharedPythonLayer：shared/ 的共用模組（Event 模型、個資遮蔽、Portal 轉換、upsert）
+#   7. IngestFunction：portal/*.json 一上傳就轉換並寫入 EventsTable（程式在 backend/ingest/app.py）
+#   8. 匯入失敗的 DLQ 與告警：IngestDLQ、AlarmTopic、IngestFailedAlarm、IngestStaleAlarm
 #
 # AI 查詢設定：
 #   透過部署參數選擇 Azure／Gemini 與模型；預設使用 Gemini 解析活動查詢。
@@ -95,6 +98,8 @@ Resources:
       CodeUri: backend/webhook/        # 程式碼所在資料夾，sam build 會把它和 requirements.txt 的套件一起打包
       Handler: app.handler             # 進入點：app.py 裡的 handler 函式
       Description: Receives LINE webhook events and replies to users
+      Layers:
+        - !Ref SharedPythonLayer
 
       # 僅將 AI 設定傳給 webhook；其餘環境變數沿用 Globals。
       Environment:
@@ -252,6 +257,140 @@ Resources:
               - !Sub ${IngestBucket.Arn}/posters/*.png
               - !Sub ${IngestBucket.Arn}/posters/*.webp
 
+  # -------------------------------------------------------------------
+  # 5. 共用程式 Layer：把 shared/ 的模組提供給 Lambda（/opt/python/shared）
+  #    shared/Makefile → build_layer.py 只複製白名單模組，不打包測試資料和腳本。
+  #    pydantic 有 C 擴充，由各函式的 requirements.txt 依 arm64 安裝。
+  # -------------------------------------------------------------------
+  SharedPythonLayer:
+    Type: AWS::Serverless::LayerVersion
+    Metadata:
+      BuildMethod: makefile
+      BuildArchitecture: arm64
+    Properties:
+      LayerName: !Sub fomoless-${Stage}-shared-python
+      Description: FomoLess shared modules (Event model, privacy, Portal adapter, upsert)
+      ContentUri: shared/
+      CompatibleRuntimes: [python3.12]
+      CompatibleArchitectures: [arm64]
+      RetentionPolicy: Delete          # 更新後舊版本自動刪除，不累積
+
+  # -------------------------------------------------------------------
+  # 6. 爬蟲 JSON 匯入 Lambda
+  #    S3 portal/*.json 上傳 → 轉換 → 遮蔽個資 → upsert 到 EventsTable
+  #    單筆轉換失敗會跳過；整份失敗會重試 2 次，再送到 IngestDLQ
+  # -------------------------------------------------------------------
+  IngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fomoless-${Stage}-ingest
+      CodeUri: backend/ingest/
+      Handler: app.handler
+      Description: Converts crawler JSON uploaded to the ingest bucket and upserts events
+      Timeout: 120                     # 一次匯入數百筆＋批次讀寫，比 webhook 的 15 秒長
+      Layers:
+        - !Ref SharedPythonLayer
+
+      Policies:
+        # bucket 名稱用 !Sub 組出來，不能用 !Ref IngestBucket：
+        # bucket 的事件通知依賴這個函式，這裡再依賴 bucket 會形成循環依賴
+        - S3ReadPolicy:
+            BucketName: !Sub fomoless-${Stage}-ingest-${AWS::AccountId}
+        - DynamoDBCrudPolicy:          # upsert 需要 BatchGetItem＋BatchWriteItem
+            TableName: !Ref EventsTable
+
+      # S3 觸發是非同步呼叫：失敗時 Lambda 自動重試，仍失敗就把事件送到 DLQ
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        MaximumEventAgeInSeconds: 21600  # 6 小時內沒處理完就放棄，送進 DLQ
+        DestinationConfig:
+          OnFailure:
+            Type: SQS                  # SAM 會自動加上 sqs:SendMessage 權限
+            Destination: !GetAtt IngestDLQ.Arn
+
+      Events:
+        PortalJsonUploaded:
+          Type: S3
+          Properties:
+            Bucket: !Ref IngestBucket
+            Events: s3:ObjectCreated:*
+            Filter:                    # 只處理 portal/*.json，海報（posters/）不會觸發
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: portal/
+                  - Name: suffix
+                    Value: .json
+
+  IngestLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-ingest   # 必須和 IngestFunction 的 FunctionName 對應
+      RetentionInDays: 14
+
+  # 匯入失敗的事件（只有 bucket／檔名和錯誤訊息，不含檔案內容），保留 14 天
+  IngestDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub fomoless-${Stage}-ingest-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  # -------------------------------------------------------------------
+  # 7. 告警：寄到 AlarmTopic 的訂閱者
+  #    repo 是公開的，信箱不寫進範本；部署後手動訂閱，步驟見 docs/ingest.md
+  # -------------------------------------------------------------------
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub fomoless-${Stage}-alarms
+      DisplayName: FomoLess Alarm
+
+  # DLQ 有訊息 = 有檔案重試後仍匯入失敗
+  # 訊息處理完要手動清掉（purge），否則告警會一直維持 ALARM、不會再寄信
+  IngestFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub fomoless-${Stage}-ingest-failed
+      AlarmDescription: Crawler JSON failed to ingest after retries; see IngestDLQ and the ingest Lambda logs
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt IngestDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+
+  # 連續 60 小時沒有任何上傳觸發匯入 = 爬蟲可能沒在跑（爬蟲每兩天跑一次，多留 12 小時緩衝）
+  # 沒呼叫時 Lambda 不會產生資料點，所以「沒資料」要當作超標（breaching）
+  # 只有設定了上傳帳號的環境才需要（prod 目前沒有爬蟲上傳，不建這個告警）
+  IngestStaleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasCrawlerUploaders
+    Properties:
+      AlarmName: !Sub fomoless-${Stage}-ingest-stale
+      AlarmDescription: No crawler upload for 60 hours; check the crawler schedule on the uploader's machine
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref IngestFunction
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 60
+      DatapointsToAlarm: 60
+      Threshold: 0
+      ComparisonOperator: LessThanOrEqualToThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+
 # ---------------------------------------------------------------------
 # 輸出：部署完成後印在終端機上的資訊
 # ---------------------------------------------------------------------
@@ -266,3 +405,9 @@ Outputs:
   IngestBucketName:
     Description: S3 bucket for crawler uploads (portal/*.json, posters/ images)
     Value: !Ref IngestBucket
+  IngestDLQUrl:
+    Description: Failed ingest events (check after an ingest-failed alarm)
+    Value: !Ref IngestDLQ
+  AlarmTopicArn:
+    Description: SNS topic for alarms; subscribe e-mails manually (see docs/ingest.md)
+    Value: !Ref AlarmTopic

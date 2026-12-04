@@ -81,15 +81,22 @@ def test_factory_rejects_unknown_provider(monkeypatch):
 
 
 def test_unspecified_filters_remain_unrestricted():
-    """只指定本週時，福利應為空清單，其他條件應為 None，避免意外限縮查詢。"""
+    """只指定本週時，查詢條件不會限制結果。"""
     query = ActivityQuery(period="this_week")
 
     assert query.perks == []
+    assert query.tags == []
+    assert query.tag_match == "all"
     assert all(
         value is None
         for name, value in query.model_dump().items()
-        if name not in ("period", "perks")
+        if name not in ("period", "perks", "tags", "tag_match")
     )
+
+
+def test_tag_match_schema_omits_literal_default():
+    # Azure 的 SDK 會保留非 null 的 default，避免送進結構化輸出的 schema。
+    assert "default" not in ActivityQuery.model_json_schema()["properties"]["tag_match"]
 
 
 @pytest.mark.parametrize(

@@ -6,3 +6,4 @@ output/
 seen_ids.json
 crawl.log
 __pycache__/
+upload.log

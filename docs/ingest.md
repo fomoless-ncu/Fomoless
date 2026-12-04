@@ -1,0 +1,108 @@
+# 爬蟲 JSON 自動匯入：Lambda、DLQ 與告警
+
+###### tags: `FomoLess` `S3` `Lambda` `CloudWatch`
+
+爬蟲把 JSON 上傳到 S3 的 `portal/` 後，幾秒內就會自動寫進 DynamoDB，不必再手動跑 `import_portal`。上傳端的設定見 [crawler-upload.md](crawler-upload.md)。
+
+```
+組員電腦（爬蟲）──PutObject portal/*.json──▶ S3 fomoless-{stage}-ingest-<帳號ID>
+                                              │ ObjectCreated（只限 portal/*.json）
+                                              ▼
+                              Lambda fomoless-{stage}-ingest（backend/ingest/app.py）
+                                from_portal_crawler() → 遮蔽個資 → upsert_events()
+                                              │                         │ 重試 2 次仍失敗
+                                              ▼                         ▼
+                                 DynamoDB fomoless-{stage}-events   SQS fomoless-{stage}-ingest-dlq
+                                                                        │
+                                              CloudWatch 告警 ──▶ SNS fomoless-{stage}-alarms ──▶ Email
+```
+
+## 處理規則
+
+| 狀況 | 結果 |
+| --- | --- |
+| 單筆轉換失敗（缺欄位、格式錯誤） | 記 warning（只記第幾筆和 pk），跳過，其他筆照常寫入 |
+| 同一個 `event_id` 出現多次 | 以後出現的為準 |
+| 活動已存在、內容沒變 | 不寫入（比對 `content_hash`） |
+| 活動已存在、內容有變 | 更新，保留原本的 `created_at` |
+| 整份檔案失敗：讀不到、JSON 壞掉、DynamoDB 錯誤、**每一筆都轉換失敗** | Lambda 丟出例外 → 自動重試 2 次 → 送進 DLQ → 寄告警信 |
+| `posters/` 或其他路徑、非 `.json` | 不會觸發 |
+
+「每一筆都轉換失敗」多半代表爬蟲輸出格式改了，所以當作整份失敗，讓告警通知。
+
+log 每份檔案印一行，例如：
+
+```
+匯入完成 portal/2026-12-01.json：共 120 筆，成功 118、跳過 2；新增 5、更新 3、沒變 110
+```
+
+log 不記活動內文（原始 JSON 還沒遮蔽個資）。
+
+## 告警
+
+| 告警 | 條件 | 建立在 | 收到信時要做什麼 |
+| --- | --- | --- | --- |
+| `fomoless-{stage}-ingest-failed` | DLQ 有訊息 | dev、prod | 見下方「處理 DLQ」 |
+| `fomoless-{stage}-ingest-stale` | 連續 **60 小時**沒有任何上傳 | 有設定 `CrawlerUploaders` 的環境（目前只有 dev） | 找負責爬蟲的組員確認排程（爬蟲每兩天跑一次，多留 12 小時緩衝） |
+
+- 兩個告警恢復正常時也會寄一封 OK 信。
+- prod 目前沒有爬蟲上傳，建了 stale 告警會一直響，所以 prod 不建；之後在 `samconfig.toml` 替 prod 加上 `CrawlerUploaders`，就會自動建立。
+- 剛部署、還沒有任何上傳時，60 小時後 stale 告警就會響，這是正常的。
+
+### 訂閱告警信（每個環境做一次）
+
+repo 是公開的，**信箱不寫進 `template.yaml` 或 `samconfig.toml`**，部署後用 CLI 手動訂閱。訂閱建在 topic 上，之後重新部署不會被刪掉。
+
+```sh
+# 用有 fomoless 帳號權限的 profile；dev、prod 各做一次
+aws sns subscribe --region ap-east-2 \
+  --topic-arn arn:aws:sns:ap-east-2:<帳號ID>:fomoless-dev-alarms \
+  --protocol email \
+  --notification-endpoint <你的信箱>
+```
+
+收件匣會收到 AWS Notification - Subscription Confirmation，按 **Confirm subscription** 才會生效。確認訂閱：
+
+```sh
+aws sns list-subscriptions-by-topic --region ap-east-2 \
+  --topic-arn arn:aws:sns:ap-east-2:<帳號ID>:fomoless-dev-alarms
+```
+
+## 處理 DLQ
+
+1. 看是哪個檔案、什麼錯誤（訊息只有 bucket、檔名和錯誤訊息，不含檔案內容）：
+
+   ```sh
+   aws sqs receive-message --region ap-east-2 --max-number-of-messages 10 \
+     --queue-url https://sqs.ap-east-2.amazonaws.com/<帳號ID>/fomoless-dev-ingest-dlq
+   ```
+
+2. 查完整錯誤：
+
+   ```sh
+   aws logs tail /aws/lambda/fomoless-dev-ingest --region ap-east-2 --since 1d
+   ```
+
+3. 修好之後重新觸發：原始 JSON 在 S3 保留 30 天，原地複製一次就會產生新的上傳事件：
+
+   ```sh
+   aws s3 cp s3://fomoless-dev-ingest-<帳號ID>/portal/<檔名>.json \
+             s3://fomoless-dev-ingest-<帳號ID>/portal/<檔名>.json --metadata-directive REPLACE
+   ```
+
+4. 清空 DLQ。**沒清的話告警會一直停在 ALARM，下次失敗不會再寄信**：
+
+   ```sh
+   aws sqs purge-queue --region ap-east-2 \
+     --queue-url https://sqs.ap-east-2.amazonaws.com/<帳號ID>/fomoless-dev-ingest-dlq
+   ```
+
+## 端到端測試
+
+1. 爬蟲上傳一份 JSON 到 `portal/`（或用上面的原地複製重新觸發）。
+2. `aws logs tail /aws/lambda/fomoless-dev-ingest --region ap-east-2 --follow` 應該在幾秒內看到「匯入完成」那一行。
+3. 在 LINE 問「本週活動」，查得到剛匯入的活動（`status` 是 `published`）。
+
+## 打包
+
+`backend/ingest/` 只放 `app.py` 和 `requirements.txt`（pydantic）。`shared/` 的程式透過 `SharedPythonLayer` 提供：`sam build` 時 `shared/Makefile` 呼叫 `shared/build_layer.py`，只複製 `LAYER_MODULES` 白名單裡的模組。ingest 新增 `import shared.xxx` 時，要把模組加進白名單，否則部署後會 `ModuleNotFoundError`（`tests/test_ingest.py` 會檢查）。

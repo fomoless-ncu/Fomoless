@@ -10,7 +10,7 @@ API Gateway 收到後交給這支 Lambda 處理：
       3. 用 Reply API 回覆學生（免費，不計入 LINE 訊息額度）
 
 【建議閱讀順序】
-從檔案最下面的 handler() 開始往上看：handler → handle_event → respond_to_text → filter_events
+從檔案最下面的 handler() 開始往上看：handler → handle_event → respond_to_text → search_events
 """
 
 # ---------- 匯入套件 ----------
@@ -19,11 +19,9 @@ import json
 import logging      # 寫日誌，可用 `sam logs` 或 CloudWatch 查看
 import os           # 讀取環境變數（template.yaml 裡設定的 EVENTS_TABLE 等）
 import re
-from datetime import datetime, timedelta, timezone
 from functools import lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
 
 import boto3        # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
-from boto3.dynamodb.conditions import Attr, Key
 from linebot.v3 import WebhookParser                      # LINE SDK：驗證簽章並解析事件
 from linebot.v3.exceptions import InvalidSignatureError
 from linebot.v3.messaging import (                        # LINE SDK：送出回覆訊息
@@ -37,7 +35,7 @@ from linebot.v3.messaging import (                        # LINE SDK：送出回
 from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
 
 from activity_flex import ActivityReply, build_activity_reply
-from week import has_ended, months_between, query_bounds, week_range  # 同資料夾的 week.py：計算「本週」範圍（台灣時間）
+from search import find_events_this_week, search_events
 
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_query_parser
@@ -47,12 +45,29 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 # 這兩個值由 template.yaml 的 Environment.Variables 傳進來，dev 和 prod 會不同
-EVENTS_TABLE = os.environ.get("EVENTS_TABLE", "")              # 活動資料表名稱，例如 fomoless-dev-events
 SSM_PREFIX = os.environ.get("SSM_PREFIX", "/fomoless/dev")     # 金鑰在 Parameter Store 的路徑前綴
 
 # LLM 無法解析時，用既有關鍵字提供接下來 7 天的活動清單。
 LINE_TEXT_LIMIT = 5000  # LINE 文字訊息字數上限
 WEEK_KEYWORDS = ("本週", "這週", "本周", "這周", "活動")
+
+# 完整比對固定問句，讓其他說法與複合條件沿用 AI 解析。
+FIXED_ACTIVITY_QUERIES = {
+    "本週活動": ActivityQuery(period="this_week"),
+    "這週有什麼活動": ActivityQuery(period="this_week"),
+    "這週有自我探索與生涯規劃時數的活動嗎": ActivityQuery(
+        period="this_week", learning_passport_category="自我探索與生涯規劃"
+    ),
+    "這週有人文藝術時數的活動嗎": ActivityQuery(
+        period="this_week", learning_passport_category="人文藝術"
+    ),
+    "下週有什麼活動": ActivityQuery(period="next_week"),
+    "這週有線上的活動嗎": ActivityQuery(period="this_week", mode="online"),
+}
+WEEKLY_HOST_QUESTION = re.compile(
+    r"(?:本週|這週)\s*(?P<host>[^\s的?？!！,，。；;][^的?？!！,，。；;\r\n]*?)"
+    r"\s*(?:主辦|舉辦|辦)的活動"
+)
 
 # 固定的回覆文字
 WELCOME_TEXT = (
@@ -99,49 +114,7 @@ def get_query_parser() -> ActivityQueryParser:
     return create_query_parser(get_secret)
 
 # =====================================================================
-# 二、查詢活動
-# =====================================================================
-def find_events_this_week(
-    now: datetime | None = None,
-    *,
-    period: str = "this_week",
-) -> list[dict]:
-    """從 DynamoDB 查出本週或下週已發布的活動，依開始時間排序。
-
-    查詢方式：用 template.yaml 定義的索引 month-start_at-index
-      - 先依「月份」（例如 2026-11）找到那個月的活動
-      - 再篩選開始時間在本週範圍內的
-      - 本週如果跨月（例如 11/28～12/4），就兩個月各查一次
-    這樣不用掃描整張表（Scan），資料再多也又快又便宜。
-    今天稍早已經結束的活動（end_at 已過）不列出。
-    """
-    if not EVENTS_TABLE:  # 本機測試沒設定資料表時，直接回傳空清單
-        return []
-    now = now or datetime.now(timezone.utc)
-    start, end = week_range(now)
-
-    if period == "next_week":
-        # 從今天零時移到下週一，再取完整七天。
-        start += timedelta(days=7 - start.weekday())
-        end = start + timedelta(days=7)
-
-    low, high = query_bounds(start, end)  # BETWEEN 兩端都包含，上界取第 7 天 23:59:59
-    table = boto3.resource("dynamodb").Table(EVENTS_TABLE)
-    items: list[dict] = []
-    for month in months_between(start, end):
-        resp = table.query(
-            IndexName="month-start_at-index",
-            # 月份相同，且開始時間介於本週起訖之間（時間是 +08:00 格式的字串，可直接比大小）
-            KeyConditionExpression=Key("month").eq(month) & Key("start_at").between(low, high),
-            FilterExpression=Attr("status").eq("published"),  # 草稿不給學生看
-        )
-        items.extend(resp.get("Items", []))
-    upcoming = [e for e in items if not has_ended(e, now)]
-    return sorted(upcoming, key=lambda e: e.get("start_at", ""))
-
-
-# =====================================================================
-# 三、把活動整理成 LINE 訊息文字
+# 二、把活動整理成 LINE 訊息文字
 # =====================================================================
 def _num(v) -> str:
     """把數字轉成好看的字串：2 → "2"、Decimal("0.66") → "0.66"。
@@ -189,87 +162,20 @@ def format_events(
 
 
 # =====================================================================
-# 四、回覆學生
+# 三、回覆學生
 # =====================================================================
-def activity_has_perk(event: dict, perk: str) -> bool:
-    """從福利說明與既有標籤比對福利，排除明確否定該福利的文字。"""
-    perk = perk.strip()
-    if not perk:
-        return False
+def fixed_activity_query(text: str) -> ActivityQuery | None:
+    """比對固定查詢與主辦單位問句，保留實際的主辦單位名稱。"""
+    question = text.rstrip("?？").rstrip()
+    if query := FIXED_ACTIVITY_QUERIES.get(question):
+        return query
+    if match := WEEKLY_HOST_QUESTION.fullmatch(question):
+        return ActivityQuery(period="this_week", host=match["host"].strip())
+    return None
 
-    description = event.get("perks") or ""
-    denied_perk = perk.removeprefix("免費") or perk
-    negative = (
-        rf"(?:不(?:會)?(?:提供|供應|含|附贈)|未(?:提供|供應)|沒有|無)"
-        rf"\s*(?:免費)?{re.escape(denied_perk)}"
-    )
-    if re.search(negative, description, flags=re.IGNORECASE):
-        return False
-
-    expected = perk.casefold()
-    return expected in description.casefold() or any(
-        expected in tag.casefold() for tag in (event.get("tags") or [])
-    )
-
-
-def filter_events(
-    events: list[dict],
-    query: ActivityQuery,
-) -> list[dict]:
-    """依文字、代碼、福利及時數類別篩選，同一場次須符合所有條件。"""
-    matched = events
-
-    # 名稱、單位、講者與地點的文字包含條件
-    for field in ("title", "host", "speaker", "location"):
-        expected = getattr(query, field)    # 依欄位名稱取得查詢值
-        # 使用者有指定這個條件時才篩選
-        if expected:
-            expected = expected.strip().casefold()
-
-            matched = [
-                event
-                for event in matched
-                if expected in (event.get(field) or "").casefold()
-            ]
-    # 活動形式、報名方式與護照認證方式
-    for field in (
-        "mode",
-        "registration_method",
-        "learning_passport_condition",
-    ):
-        expected = getattr(query, field)
-
-        if expected is not None:
-            matched = [
-                event
-                for event in matched
-                if event.get(field) == expected
-            ]
-
-    # 福利條件，同一場次必須提供清單中所有福利
-    for perk in query.perks:
-        matched = [event for event in matched if activity_has_perk(event, perk)]
-
-    # 分別檢查學習護照與軟實力時數，類別須相同且時數大於零。
-    for query_field, hours_field in (
-        ("learning_passport_category", "learning_passport_hours"),
-        ("soft_skill_category", "soft_skill_hours"),
-    ):
-        category = getattr(query, query_field)
-        if category:
-            matched = [
-                event
-                for event in matched
-                if any(
-                    hour.get("category") == category and (hour.get("hours") or 0) > 0
-                    for hour in (event.get(hours_field) or [])
-                )
-            ]
-
-    return matched
 
 def respond_to_text(text: str) -> str | ActivityReply:
-    """優先用 LLM 解析及篩選活動，解析失敗時嘗試關鍵字備援。"""
+    """直接處理固定查詢，其餘問句由 LLM 解析，失敗時嘗試關鍵字備援。"""
     text = text.strip()
 
     if not text:
@@ -277,8 +183,9 @@ def respond_to_text(text: str) -> str | ActivityReply:
 
     try:
         try:
-            parser = get_query_parser()     # 依設定取得 Azure 或 Gemini 解析器
-            query = parser.parse(text)      # 將使用者文字解析成 ActivityQuery
+            query = fixed_activity_query(text)
+            if query is None:
+                query = get_query_parser().parse(text)
         except Exception as error:
             logger.warning("Activity parsing failed: %s", type(error).__name__)
             # 只有 LLM 設定或解析失敗才備援；資料庫失敗由外層處理。
@@ -294,8 +201,7 @@ def respond_to_text(text: str) -> str | ActivityReply:
             return "目前支援本週、下週及已定義的活動條件查詢，請換個方式詢問。"
 
         # 依解析出的期間查詢資料，再套用其他條件
-        events = find_events_this_week(period=query.period)
-        matched = filter_events(events, query)
+        matched = search_events(query)
 
         label = "下週" if query.period == "next_week" else "接下來 7 天"
 
@@ -303,7 +209,7 @@ def respond_to_text(text: str) -> str | ActivityReply:
             return f"{label}沒有符合查詢條件的活動。"
 
         text_reply = format_events(matched, label=label)
-        # 依解析結果判斷，「這週活動」「本週有什麼活動」等說法都會拿到卡片。
+        # 本週以卡片呈現，下週沿用文字清單。
         if query.period == "this_week":
             return ActivityReply(build_activity_reply(matched, label), text_reply)
         return text_reply
@@ -346,7 +252,7 @@ def handle_event(event) -> None:
 
 
 # =====================================================================
-# 五、Lambda 進入點：API Gateway 收到請求後，會呼叫這個函式
+# 四、Lambda 進入點：API Gateway 收到請求後，會呼叫這個函式
 # （template.yaml 裡的 Handler: app.handler 指的就是這裡）
 # =====================================================================
 def _response(status: int, body: str) -> dict:

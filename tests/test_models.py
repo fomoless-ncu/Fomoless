@@ -9,6 +9,10 @@ from pydantic import ValidationError
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from shared.models import (  # noqa: E402
+    CATEGORY_LABELS,
+    LEARNING_PASSPORT_CATEGORIES,
+    LEARNING_PASSPORT_GROUPS,
+    TAG_CATALOG,
     Category,
     Event,
     PosterExtraction,
@@ -38,7 +42,7 @@ def test_sample_events_are_valid():
     events = load_sample_events()
     assert len(events) >= 10
     assert len({e.event_id for e in events}) == len(events)
-    assert {c for e in events for c in e.categories} == set(Category)  # 涵蓋四大類型
+    assert {c for e in events for c in e.categories} == set(Category)  # 涵蓋所有後端類別
 
 
 def test_naive_datetime_rejected():
@@ -62,6 +66,36 @@ def test_passport_category_becomes_tag():
     e = Event(**base(tags=[], learning_passport_hours=[{"category": "人文藝術", "hours": 3}]))
     assert e.tags == ["人文藝術"]
     assert Category.CREDIT_HOURS in e.categories
+
+
+def test_tag_catalog_v1_counts():
+    """訂閱標籤 v1（#26）：33 個標籤、6 個後端類別，改清單時要一起更新這裡。"""
+    counts = {c: sum(1 for v in TAG_CATALOG.values() if v == c) for c in Category}
+    assert counts == {
+        Category.CREDIT_HOURS: 9,
+        Category.FREE_PERKS: 4,
+        Category.CAREER: 4,
+        Category.ENTERTAINMENT_OTHER: 2,
+        Category.FORMAT: 8,
+        Category.CLUB: 6,
+    }
+    assert set(CATEGORY_LABELS) == set(Category)
+
+
+@pytest.mark.parametrize("old", ["免費便當", "免費點心", "職涯講座", "企業參訪", "展覽", "校外服務學習"])
+def test_removed_tags_rejected(old):
+    """v1 刪掉或改名的標籤不能再使用。"""
+    with pytest.raises(ValidationError, match="未知標籤"):
+        Event(**base(tags=[old]))
+
+
+def test_passport_groups_cover_all_categories_once():
+    """學習護照 4 大類底下的細類，要剛好涵蓋 LEARNING_PASSPORT_CATEGORIES，不重複、不遺漏。"""
+    children = [c for cs in LEARNING_PASSPORT_GROUPS.values() for c in cs]
+    assert sorted(children) == sorted(LEARNING_PASSPORT_CATEGORIES)
+    assert len(children) == len(set(children))
+    # 大類只是顯示用的標題，不是標籤（「人文藝術」「國際視野」剛好和細類同名）
+    assert "生活知能" not in TAG_CATALOG and "服務學習" not in TAG_CATALOG
 
 
 def test_end_before_start_rejected():

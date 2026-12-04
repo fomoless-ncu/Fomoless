@@ -5,8 +5,10 @@
 Portal 要登入才看得到活動，所以爬蟲在組員電腦上跑（cookie 不離開本機），只把結果上傳到 S3，後續由 Lambda 處理。設計理由見開發日誌 #02 第 9-3 節。
 
 ```
-組員電腦（爬蟲）──PutObject──▶ S3 fomoless-dev-ingest-<帳號ID> ──事件──▶ Lambda（規劃中）──▶ DynamoDB
+組員電腦（爬蟲）──PutObject──▶ S3 fomoless-dev-ingest-<帳號ID> ──事件──▶ Lambda fomoless-dev-ingest ──▶ DynamoDB
 ```
+
+上傳後的自動匯入、失敗處理與告警見 [ingest.md](ingest.md)。
 
 ## Bucket
 
