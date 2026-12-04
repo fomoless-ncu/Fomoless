@@ -22,7 +22,7 @@ backend/webhook/
 
 | 檔案                                                         | 類型 | 修改內容與目的                                                                                                                                                |
 | ------------------------------------------------------------ | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [activity_push.py](../backend/webhook/llm/activity_push.py)   | 新增 | 定義精簡輸入、文案輸出、共用抽象介面及提示詞；要求為所有選定活動撰寫文案，限制最多 5 筆，拒絕重複 ID、空白理由及額外欄位                                      |
+| [activity_push.py](../backend/webhook/llm/activity_push.py)   | 新增 | 定義精簡輸入、文案輸出、`ActivityPushWriter`（持有 `LLMClient`）及提示詞；要求為所有選定活動撰寫文案，限制最多 5 筆，拒絕重複 ID、空白理由及額外欄位          |
 | [push_candidates.py](../backend/webhook/push_candidates.py)   | 新增 | 正規化傳入標籤，篩選有效活動、檢查報名與名額、場次去重、排序並限制候選筆數；不讀寫訂閱資料庫                                                                  |
 | [push_service.py](../backend/webhook/push_service.py)         | 新增 | Python 選定最多 5 筆、建立 writer、精簡模型輸入、驗證回傳 ID 完整一致、從原始資料回填事實、固定模板備援及完整訊息 500 字元檢查；個資規則用 `shared.privacy` |
 | [gemini_client.py](../backend/webhook/llm/gemini_client.py) | 共用 | Gemini 的 `LLMClient`：傳送 JSON Schema、驗證 JSON 回應、設定逾時及單次嘗試（查詢、補標籤、推播共用，見 ADR 0003） |
@@ -102,7 +102,7 @@ def generate_push(
 | `events`          | 由呼叫端提供的活動 dict 清單；欄位沿用共用 `Event` 模型。此函式不查詢 DynamoDB，也不完整驗證整份 `Event` Schema |
 | `user_tags`       | 使用者已訂閱的標籤，必須為 `list[str]`。移除前後空白、空字串及重複值後配對                                        |
 | `now`             | 必須帶時區；同時作為七天範圍、活動結束與報名期限的判斷依據                                                          |
-| `writer`          | 實作 `ActivityPushWriter` 的模型介面；預設 `None` 表示固定模板模式                                              |
+| `writer`          | 持有 `LLMClient` 的 `ActivityPushWriter` 實例；預設 `None` 表示固定模板模式                                                                         |
 | `candidate_limit` | 候選活動上限，預設 5，必須是正整數；即使調高此值，送給 LLM 的選定活動仍最多 5 筆                                    |
 
 以下活動欄位由 Python 使用，並非全部送進模型：
