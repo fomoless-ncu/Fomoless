@@ -81,7 +81,11 @@ def local_services(monkeypatch):
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(search, "EVENTS_TABLE", "local-test-events")
-    caches = (app.get_secret, app.get_parser, app.get_line_config, app.get_query_parser)
+    monkeypatch.delenv("INTENT_CLASSIFIER", raising=False)   # Jev 輸入路由只用規則，不連外部服務
+    caches = (
+        app.get_secret, app.get_parser, app.get_line_config, app.get_query_parser,
+        app.get_intent_classifier,
+    )
     for cached in caches:
         cached.cache_clear()
 
@@ -400,10 +404,78 @@ def test_ai_failure_without_keyword_sends_retry_message(local_services):
     """AI 失效且沒有活動關鍵字時，不查詢資料庫，回覆稍後再試。"""
     local_services["gemini_client"].models.generate_content.side_effect = TimeoutError()
 
-    assert app.handler(signed_event("你好"), None)["statusCode"] == 200
+    # 「你好」現在由 Jev 輸入路由直接回歡迎詞，改用規則判斷不出來、會走到 AI 的句子
+    assert app.handler(signed_event("推薦我一些好玩的"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     assert "暫時無法查詢" in request.messages[0].text
     local_services["dynamodb"].assert_not_called()
+
+
+# ---------------------------------------------------------------------
+# Jev 輸入路由（#19）
+# ---------------------------------------------------------------------
+@pytest.mark.parametrize("text, expected", [
+    ("你好", app.WELCOME_TEXT),
+    ("哈囉～", app.WELCOME_TEXT),
+    ("怎麼用？", app.HELP_TEXT),
+    ("你好，可以做什麼？", app.HELP_TEXT),
+])
+def test_greeting_and_help_reply_without_ai_or_database(local_services, text, expected):
+    """打招呼、問用法由規則判斷，直接回固定文字，不呼叫 LLM、不查資料庫。"""
+    assert app.handler(signed_event(text), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    assert request.messages[0].text == expected
+    local_services["gemini"].assert_not_called()
+    local_services["dynamodb"].assert_not_called()
+
+
+class StubClassifier:
+    """代替 Jev 的分類器。"""
+
+    def __init__(self, intent=None, error=None):
+        self.intent, self.error = intent, error
+
+    def classify(self, text):
+        if self.error:
+            raise self.error
+        return self.intent, 0.9
+
+
+def test_jev_unrelated_reply_without_ai_or_database(local_services, monkeypatch):
+    """規則判斷不出來、Jev 判斷為無關請求時，婉拒並提示可以問什麼。"""
+    monkeypatch.setattr(app, "get_intent_classifier", lambda: StubClassifier(intent="unrelated"))
+
+    assert app.handler(signed_event("幫我寫作業"), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    assert request.messages[0].text == app.UNRELATED_TEXT
+    local_services["gemini"].assert_not_called()
+    local_services["dynamodb"].assert_not_called()
+
+
+def test_jev_failure_still_answers_as_activity_query(local_services, monkeypatch):
+    """Jev 逾時時退回活動查詢，學生照樣收到 LLM 解析後的結果。"""
+    monkeypatch.setattr(app, "get_intent_classifier", lambda: StubClassifier(error=TimeoutError()))
+
+    assert app.handler(signed_event("推薦我一些好玩的"), None)["statusCode"] == 200
+    local_services["gemini"].assert_called()
+    local_services["table"].query.assert_called()
+
+
+def test_jev_without_api_key_routes_with_rules_only(local_services, monkeypatch):
+    """jev 模式但 Parameter Store 沒有金鑰時，不讓 webhook 壞掉，改用規則判斷。"""
+    monkeypatch.setenv("INTENT_CLASSIFIER", "jev")
+    monkeypatch.delenv("JEV_API_KEY", raising=False)
+    real_get_secret = app.get_secret
+
+    def get_secret_without_jev(name):
+        if name == "jev-api-key":
+            raise KeyError(name)       # 模擬 Parameter Store 找不到這個金鑰
+        return real_get_secret(name)
+
+    monkeypatch.setattr(app, "get_secret", get_secret_without_jev)
+
+    assert app.get_intent_classifier() is None
+    assert app.handler(signed_event("你好"), None)["statusCode"] == 200
 
 
 def test_database_failure_does_not_retry_as_keyword_query(local_services):
