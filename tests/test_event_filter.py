@@ -6,9 +6,10 @@ from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "webhook"))
 
-from app import activity_has_perk, filter_events
+from search import activity_has_perk, filter_events
 from llm.activity_query import ActivityQuery
 
 
