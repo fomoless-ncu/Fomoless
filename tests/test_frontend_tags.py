@@ -1,13 +1,11 @@
 """frontend/subscription/tags.js 的標籤要跟 shared/models.py 的 TAG_CATALOG 一致（#23 FE-1）。"""
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 from shared import models  # noqa: E402
 

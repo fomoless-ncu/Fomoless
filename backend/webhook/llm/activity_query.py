@@ -10,6 +10,7 @@ from shared.models import TAG_CATALOG
 
 logger = logging.getLogger(__name__)
 
+
 # 查詢條件對應 shared/models.py 已定義的活動資料。
 class ActivityQuery(BaseModel):
     """從使用者自然語言解析出的活動查詢條件。"""
@@ -55,7 +56,7 @@ class ActivityQuery(BaseModel):
         只看到錯誤訊息，所以先把半形斜線轉全形，其餘目錄外的標籤記 log 後略過。
         """
         if not isinstance(tags, list):
-            return tags     # 型別錯誤交給 Pydantic 的嚴格檢查
+            return tags  # 型別錯誤交給 Pydantic 的嚴格檢查
         known: list[str] = []
         for tag in tags:
             if not isinstance(tag, str):
@@ -68,12 +69,14 @@ class ActivityQuery(BaseModel):
                 logger.warning("Ignored tag outside TAG_CATALOG: %s", tag)
         return known
 
+
 # 定義 AI provider 共同的抽象化界面
 class ActivityQueryParser(ABC):
     @abstractmethod
     def parse(self, text: str) -> ActivityQuery:
         """將使用者文字轉成活動查詢條件。"""
         ...
+
 
 QUERY_PROMPT = """
 你是 FomoLess 校內活動查詢的條件解析器。

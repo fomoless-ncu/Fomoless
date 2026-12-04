@@ -9,3 +9,5 @@ pytest
 requests          # crawler/portal_activity_crawler.py（iNCU 爬蟲）的測試需要
 beautifulsoup4    # 同上
 cfn-lint==1.60.1   # tests/test_template.py 用到 cfnlint.decode 內部函式，升級前先確認測試沒壞
+ruff==0.17.6       # lint＋格式化，設定在 pyproject.toml
+mypy==2.4.1        # 型別檢查，設定在 pyproject.toml

@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from shared.models import Category, TAG_CATALOG
+from shared.models import TAG_CATALOG, Category
 from shared.privacy import MASK, redact_pii
 
 MAX_TAGS = 10
@@ -60,10 +60,7 @@ def normalize_text(text: str | None) -> str:
 
 def has_type_tag(tags: Iterable[str]) -> bool:
     """判斷標籤清單是否已包含任一個「非學習護照」的類型標籤。"""
-    return any(
-        tag in TAG_CATALOG and TAG_CATALOG[tag] != Category.CREDIT_HOURS
-        for tag in tags
-    )
+    return any(tag in TAG_CATALOG and TAG_CATALOG[tag] != Category.CREDIT_HOURS for tag in tags)
 
 
 class TaggingInput(BaseModel):
@@ -222,10 +219,7 @@ def evidence_exists_in_source(evidence: str, source_texts: Iterable[str]) -> boo
     if not _MEANINGFUL_CHAR_RE.search(normalized):
         return False
 
-    for text in source_texts:
-        if normalized in normalize_text(text):
-            return True
-    return False
+    return any(normalized in normalize_text(text) for text in source_texts)
 
 
 def merge_and_validate_tags(
@@ -252,9 +246,7 @@ def merge_and_validate_tags(
             continue
 
         if tag not in LLM_ALLOWED_TAG_SET:
-            dropped.append(
-                DroppedSuggestion(tag=tag, evidence=evidence, reason="credit_hours_not_allowed")
-            )
+            dropped.append(DroppedSuggestion(tag=tag, evidence=evidence, reason="credit_hours_not_allowed"))
             continue
 
         if tag in rule_tags:
@@ -266,9 +258,7 @@ def merge_and_validate_tags(
             continue
 
         if not evidence_exists_in_source(evidence, sources):
-            dropped.append(
-                DroppedSuggestion(tag=tag, evidence=evidence, reason="evidence_not_found")
-            )
+            dropped.append(DroppedSuggestion(tag=tag, evidence=evidence, reason="evidence_not_found"))
             continue
 
         if len(final_tags) >= max_tags:

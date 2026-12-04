@@ -112,7 +112,7 @@ def convert_items(items: Iterable[Any], convert: Converter) -> tuple[list[Event]
 # ---------------------------------------------------------------------------
 # DynamoDB
 # ---------------------------------------------------------------------------
-def write_events(table: "TableResource", events: Iterable[Event]) -> int:
+def write_events(table: TableResource, events: Iterable[Event]) -> int:
     """批次寫入；同 event_id 直接覆寫。回傳寫入筆數。"""
     count = 0
     with table.batch_writer(overwrite_by_pkeys=["event_id"]) as batch:
@@ -123,7 +123,7 @@ def write_events(table: "TableResource", events: Iterable[Event]) -> int:
     return count
 
 
-def _batch_get_existing(table: "TableResource", event_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+def _batch_get_existing(table: TableResource, event_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
     """用 batch_get_item（每批最多 100 筆）取得現有活動的 event_id、created_at 與 content_hash。"""
     client = table.meta.client
     existing: dict[str, dict[str, Any]] = {}
@@ -152,7 +152,7 @@ def _batch_get_existing(table: "TableResource", event_ids: Iterable[str]) -> dic
     return existing
 
 
-def upsert_events(table: "TableResource", events: Iterable[Event]) -> UpsertResult:
+def upsert_events(table: TableResource, events: Iterable[Event]) -> UpsertResult:
     """批次 upsert 活動：新增寫入、內容變更保留 created_at 後更新、內容未變則跳過。"""
     by_id = {event.event_id: event for event in events}
     if not by_id:
@@ -214,8 +214,11 @@ def delete_events(table, event_ids: Iterable[str]) -> int:
 def _dynamodb_resource(local: bool):
     if local:
         return boto3.resource(
-            "dynamodb", endpoint_url="http://localhost:8000", region_name=REGION,
-            aws_access_key_id="local", aws_secret_access_key="local",
+            "dynamodb",
+            endpoint_url="http://localhost:8000",
+            region_name=REGION,
+            aws_access_key_id="local",
+            aws_secret_access_key="local",
         )
     return boto3.resource("dynamodb", region_name=REGION)
 

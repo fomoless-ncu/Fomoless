@@ -2,17 +2,14 @@
 
 import json
 import logging
-import sys
 from pathlib import Path
 
 import boto3
 import pytest
 from moto import mock_aws
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from shared import import_portal  # noqa: E402
-from shared.import_portal import (  # noqa: E402
+from shared import import_portal
+from shared.import_portal import (
     convert_items,
     delete_events,
     load_items,
@@ -20,8 +17,8 @@ from shared.import_portal import (  # noqa: E402
     sample_event_ids,
     write_events,
 )
-from shared.models import Event, Source, Status, load_sample_events, make_event_id  # noqa: E402
-from shared.seed import create_local_table  # noqa: E402
+from shared.models import Event, Source, Status, load_sample_events, make_event_id
+from shared.seed import create_local_table
 
 TABLE = "fomoless-test-events"
 REPO = Path(__file__).resolve().parent.parent

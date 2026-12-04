@@ -1,0 +1,33 @@
+# 專案的工具設定（不是可安裝的套件）。規則與理由見 AGENTS.md。
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+# 這些資料夾裡的模組用「資料夾內的名稱」互相 import（Lambda 的 CodeUri 就是資料夾本身）
+src = [".", "backend/webhook", "crawler"]
+
+[tool.ruff.lint]
+# E/F：基本錯誤；B：常見 bug；I：import 排序；UP：Python 3.12 寫法；SIM：可簡化的寫法；RUF100：多餘的 noqa
+select = ["E", "F", "B", "I", "UP", "SIM", "RUF100"]
+ignore = [
+    "UP042",  # (str, Enum) 改成 StrEnum 會改變 str() 的結果，不自動改
+    "E501",   # 行長交給 ruff format；LLM 提示詞字串若硬斷行會改變送給模型的內容
+]
+
+[tool.ruff.lint.per-file-ignores]
+# scripts/ 直接用 python 執行，要自己把 repo 加進匯入路徑
+"scripts/*" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# 統一匯入路徑，測試檔不用再各自 sys.path.insert（#5、#44、#48 都踩過這個坑）。
+# backend/ingest 也有 app.py，不放進來；它的測試用檔案路徑載入（tests/test_ingest.py）。
+pythonpath = [".", "backend/webhook", "crawler"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["backend/webhook", "shared"]
+mypy_path = ["backend/webhook", "."]
+explicit_package_bases = true
+ignore_missing_imports = true
+check_untyped_defs = true

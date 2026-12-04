@@ -5,22 +5,16 @@ parametrize 會讓同一個測試套用多組資料，每一組都算一個測�
 patch 會暫時替換 SDK 用戶端，讓測試能指定 API 回應及重現錯誤情況。
 """
 
-import sys
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 from pydantic import ValidationError
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))  # shared.models
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))  # llm.*，和 app.py 相同的匯入方式
-
-from llm.activity_query import ActivityQuery, QUERY_PROMPT  # noqa: E402
-from llm.azure_query import AzureActivityQueryParser  # noqa: E402
-from llm.gemini_query import GeminiActivityQueryParser  # noqa: E402
-from llm.factory import create_query_parser  # noqa: E402
-from shared.models import Mode, PassportCondition, RegistrationMethod  # noqa: E402
+from llm.activity_query import QUERY_PROMPT, ActivityQuery
+from llm.azure_query import AzureActivityQueryParser
+from llm.factory import create_query_parser
+from llm.gemini_query import GeminiActivityQueryParser
+from shared.models import Mode, PassportCondition, RegistrationMethod
 
 
 def test_factory_requires_provider(monkeypatch):

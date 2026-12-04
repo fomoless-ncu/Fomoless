@@ -14,17 +14,17 @@ API Gateway 收到後交給這支 Lambda 處理：
 """
 
 # ---------- 匯入套件 ----------
-import base64       # 解碼 API Gateway 可能用 base64 包裝的請求內容
+import base64  # 解碼 API Gateway 可能用 base64 包裝的請求內容
 import json
-import logging      # 寫日誌，可用 `sam logs` 或 CloudWatch 查看
-import os           # 讀取環境變數（template.yaml 裡設定的 EVENTS_TABLE 等）
+import logging  # 寫日誌，可用 `sam logs` 或 CloudWatch 查看
+import os  # 讀取環境變數（template.yaml 裡設定的 EVENTS_TABLE 等）
 import re
-from functools import lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
+from functools import cache, lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
 
-import boto3        # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
-from linebot.v3 import WebhookParser                      # LINE SDK：驗證簽章並解析事件
+import boto3  # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
+from linebot.v3 import WebhookParser  # LINE SDK：驗證簽章並解析事件
 from linebot.v3.exceptions import InvalidSignatureError
-from linebot.v3.messaging import (                        # LINE SDK：送出回覆訊息
+from linebot.v3.messaging import (  # LINE SDK：送出回覆訊息
     ApiClient,
     Configuration,
     FlexMessage,
@@ -35,17 +35,16 @@ from linebot.v3.messaging import (                        # LINE SDK：送出回
 from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
 
 from activity_flex import ActivityReply, build_activity_reply
-from search import find_events_this_week, search_events
-
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_query_parser
+from search import find_events_this_week, search_events
 
 # ---------- 全域設定 ----------
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 # 這兩個值由 template.yaml 的 Environment.Variables 傳進來，dev 和 prod 會不同
-SSM_PREFIX = os.environ.get("SSM_PREFIX", "/fomoless/dev")     # 金鑰在 Parameter Store 的路徑前綴
+SSM_PREFIX = os.environ.get("SSM_PREFIX", "/fomoless/dev")  # 金鑰在 Parameter Store 的路徑前綴
 
 # LLM 無法解析時，用既有關鍵字提供接下來 7 天的活動清單。
 LINE_TEXT_LIMIT = 5000  # LINE 文字訊息字數上限
@@ -58,9 +57,7 @@ FIXED_ACTIVITY_QUERIES = {
     "這週有自我探索與生涯規劃時數的活動嗎": ActivityQuery(
         period="this_week", learning_passport_category="自我探索與生涯規劃"
     ),
-    "這週有人文藝術時數的活動嗎": ActivityQuery(
-        period="this_week", learning_passport_category="人文藝術"
-    ),
+    "這週有人文藝術時數的活動嗎": ActivityQuery(period="this_week", learning_passport_category="人文藝術"),
     "下週有什麼活動": ActivityQuery(period="next_week"),
     "這週有線上的活動嗎": ActivityQuery(period="this_week", mode="online"),
 }
@@ -70,10 +67,7 @@ WEEKLY_HOST_QUESTION = re.compile(
 )
 
 # 固定的回覆文字
-WELCOME_TEXT = (
-    "歡迎加入 FomoLess！\n"
-    "輸入「本週活動」看看接下來 7 天有哪些校內活動。"
-)
+WELCOME_TEXT = "歡迎加入 FomoLess！\n輸入「本週活動」看看接下來 7 天有哪些校內活動。"
 HELP_TEXT = "Hello FomoLess！👋\n可以詢問「本週活動」或「下週文學院有便當的活動嗎？」查詢校內活動。"
 
 
@@ -81,7 +75,7 @@ HELP_TEXT = "Hello FomoLess！👋\n可以詢問「本週活動」或「下週�
 # 一、讀取金鑰
 # LINE 的金鑰不寫在程式碼裡（會被 commit 到 GitHub），而是存在 AWS Parameter Store。
 # =====================================================================
-@lru_cache(maxsize=None)
+@cache
 def get_secret(name: str) -> str:
     """讀取金鑰：本機測試時優先讀環境變數，部署到 AWS 後讀 Parameter Store。
 
@@ -97,21 +91,23 @@ def get_secret(name: str) -> str:
     return resp["Parameter"]["Value"]
 
 
-@lru_cache(maxsize=None)
+@cache
 def get_parser() -> WebhookParser:
     """簽章驗證器：用 Channel secret 檢查請求是否真的來自 LINE。"""
     return WebhookParser(get_secret("line-channel-secret"))
 
 
-@lru_cache(maxsize=None)
+@cache
 def get_line_config() -> Configuration:
     """回覆訊息用的設定：用 Channel access token 呼叫 LINE API。"""
     return Configuration(access_token=get_secret("line-channel-access-token"))
+
 
 @lru_cache(maxsize=1)
 def get_query_parser() -> ActivityQueryParser:
     """依供應商設定建立並快取活動查詢解析器。"""
     return create_query_parser(get_secret)
+
 
 # =====================================================================
 # 二、把活動整理成 LINE 訊息文字
@@ -191,9 +187,8 @@ def respond_to_text(text: str) -> str | ActivityReply:
             # 只有 LLM 設定或解析失敗才備援；資料庫失敗由外層處理。
             if any(keyword in text for keyword in WEEK_KEYWORDS):
                 events = find_events_this_week()
-                return (
-                    "暫時無法解析查詢條件，先提供接下來 7 天的活動清單"
-                    "（未套用其他篩選條件）：\n" + format_events(events)
+                return "暫時無法解析查詢條件，先提供接下來 7 天的活動清單（未套用其他篩選條件）：\n" + format_events(
+                    events
                 )
             return "暫時無法查詢活動，請稍後再試。"
 
@@ -218,6 +213,7 @@ def respond_to_text(text: str) -> str | ActivityReply:
         logger.warning("Activity query failed: %s", type(error).__name__)
         return "暫時無法查詢活動，請稍後再試。"
 
+
 def reply(reply_token: str, content: str | list[FlexMessage | TextMessage]) -> None:
     """用 Reply API 回覆文字或活動卡片。
 
@@ -226,9 +222,7 @@ def reply(reply_token: str, content: str | list[FlexMessage | TextMessage]) -> N
     """
     messages = [TextMessage(text=content)] if isinstance(content, str) else content
     with ApiClient(get_line_config()) as api_client:
-        MessagingApi(api_client).reply_message(
-            ReplyMessageRequest(reply_token=reply_token, messages=messages)
-        )
+        MessagingApi(api_client).reply_message(ReplyMessageRequest(reply_token=reply_token, messages=messages))
 
 
 def handle_event(event) -> None:

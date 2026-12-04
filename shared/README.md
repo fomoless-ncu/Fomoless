@@ -20,16 +20,17 @@ from shared.models import Event, HourEntry, RegistrationMethod, Source, make_eve
 
 event = Event(
     event_id=make_event_id(Source.CRAWLER_PORTAL, session_url),  # 同一場次永遠同 id，可去重
-    activity_id="A0001",                       # 同一活動的場次共用
+    activity_id="A0001",  # 同一活動的場次共用
     title="115-1學期客家學院週會",
     host="客家學院",
-    start_at=datetime.fromisoformat("2026-11-10T10:00:00+08:00"),      # 一定要帶時區
+    start_at=datetime.fromisoformat("2026-11-10T10:00:00+08:00"),  # 一定要帶時區
     location="客家學院1樓國際會議廳",
     registration_method=RegistrationMethod.PORTAL,
-    capacity=120, registered_count=120,
+    capacity=120,
+    registered_count=120,
     learning_passport_hours=[HourEntry(category="院週會", hours=2)],  # 會自動加入「院週會」標籤
     soft_skill_hours=[HourEntry(category="批判思考", hours=0.66)],
-    tags=["講座"],                              # 只能從 TAG_CATALOG 選
+    tags=["講座"],  # 只能從 TAG_CATALOG 選
     source=Source.CRAWLER_PORTAL,
     source_url=session_url,
 )
@@ -43,7 +44,7 @@ print(event.is_full)  # True
 ```python
 from shared.models import PosterExtraction, TAG_CATALOG
 
-schema = PosterExtraction.model_json_schema()   # 當作 Gemini 的 response schema
+schema = PosterExtraction.model_json_schema()  # 當作 Gemini 的 response schema
 result = PosterExtraction.model_validate_json(gemini_response_text)
 ```
 
@@ -52,8 +53,8 @@ Prompt 裡要列出 `TAG_CATALOG` 的標籤，請 Gemini 只能從中選。結�
 **資料庫組：存取 DynamoDB**
 
 ```python
-table.put_item(Item=event.to_dynamo_item())          # 寫入
-event = Event.from_dynamo_item(resp["Item"])          # 讀出
+table.put_item(Item=event.to_dynamo_item())  # 寫入
+event = Event.from_dynamo_item(resp["Item"])  # 讀出
 ```
 
 `to_dynamo_item()` 會自動處理時間格式、Decimal 轉換、省略空值，並帶上 `month`、`categories`。

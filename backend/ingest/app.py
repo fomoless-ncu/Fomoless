@@ -74,8 +74,13 @@ def process_object(s3, table, bucket: str, key: str) -> dict[str, Any]:
     }
     logger.info(
         "匯入完成 %s：共 %d 筆，成功 %d、跳過 %d；新增 %d、更新 %d、沒變 %d",
-        key, summary["total"], summary["converted"], summary["skipped"],
-        summary["created"], summary["updated"], summary["unchanged"],
+        key,
+        summary["total"],
+        summary["converted"],
+        summary["skipped"],
+        summary["created"],
+        summary["updated"],
+        summary["unchanged"],
         extra={"ingest": summary},
     )
     return summary

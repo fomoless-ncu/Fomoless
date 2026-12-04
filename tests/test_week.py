@@ -1,15 +1,11 @@
-import sys
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import UTC, datetime
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "webhook"))
-
-from week import TAIPEI, has_ended, months_between, query_bounds, week_range  # noqa: E402
+from week import TAIPEI, has_ended, months_between, query_bounds, week_range
 
 
 def test_week_starts_at_taipei_midnight():
     # 2026-11-04 20:00 UTC is 2026-11-05 04:00 in Taipei
-    start, end = week_range(datetime(2026, 11, 4, 20, 0, tzinfo=timezone.utc))
+    start, end = week_range(datetime(2026, 11, 4, 20, 0, tzinfo=UTC))
     assert start == datetime(2026, 11, 5, 0, 0, tzinfo=TAIPEI)
     assert end == datetime(2026, 11, 12, 0, 0, tzinfo=TAIPEI)
 
@@ -40,7 +36,7 @@ def test_query_bounds_exclude_day_8_midnight():
 
 
 def test_has_ended():
-    now = datetime(2026, 11, 4, 6, 0, tzinfo=timezone.utc)  # 台北 14:00
+    now = datetime(2026, 11, 4, 6, 0, tzinfo=UTC)  # 台北 14:00
     assert has_ended({"end_at": "2026-11-04T12:00:00+08:00"}, now)
     assert has_ended({"end_at": "2026-11-04T14:00:00+08:00"}, now)  # 剛好結束
     assert not has_ended({"end_at": "2026-11-04T16:00:00+08:00"}, now)

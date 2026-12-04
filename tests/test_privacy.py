@@ -1,19 +1,17 @@
 """shared/privacy.py 的測試。範例改寫自 Portal 活動內文的常見寫法（值皆為假資料）。"""
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from shared.privacy import MASK, redact_pii  # noqa: E402
+from shared.privacy import MASK, redact_pii
 
 
 @pytest.mark.parametrize(
     "text, leaked",
     [
-        ("聯絡資訊：電話：03-422-7151 分機 12345 陳小姐 Email： someone2026@g.ncu.edu.tw", ["7151", "12345", "陳小姐", "someone2026"]),
+        (
+            "聯絡資訊：電話：03-422-7151 分機 12345 陳小姐 Email： someone2026@g.ncu.edu.tw",
+            ["7151", "12345", "陳小姐", "someone2026"],
+        ),
         ("※活動聯絡人：系辦公室 林專員 分機65000", ["林專員", "65000"]),
         ("歡迎來信test@ncu.edu.tw或電洽事務組張小姐03-4227151分機：50000", ["test@", "張小姐", "4227151", "50000"]),
         ("聯絡資訊： 研發處 (03)4227151#20000", ["4227151", "20000"]),

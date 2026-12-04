@@ -42,6 +42,16 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
+      # 規則見 pyproject.toml 與 AGENTS.md；本機先跑 ruff check --fix . && ruff format .
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Format check (ruff)
+        run: ruff format --check .
+
+      - name: Type check (mypy)
+        run: mypy
+
       - name: Unit tests
         run: pytest -q
 

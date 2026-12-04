@@ -1,19 +1,16 @@
 """爬蟲上傳 S3（crawler/s3_upload.py）的測試：用 moto 模擬 S3，不連真的 AWS。"""
+
 import json
 import logging
-import sys
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import boto3
 import pytest
 from moto import mock_aws
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "crawler"))
-
-import portal_activity_crawler as pac  # noqa: E402
-import s3_upload  # noqa: E402
+import portal_activity_crawler as pac
+import s3_upload
 
 BUCKET = "fomoless-dev-ingest-123456789012"
 TAIPEI = timezone(timedelta(hours=8))
@@ -58,7 +55,7 @@ def test_build_key_format():
 
 def test_build_key_converts_utc_to_taipei():
     # UTC 23:30 = 台灣隔天 07:30，日期要跟著換
-    assert s3_upload.build_key(datetime(2026, 11, 30, 23, 30, tzinfo=timezone.utc)) == "portal/2026-12-01T0730.json"
+    assert s3_upload.build_key(datetime(2026, 11, 30, 23, 30, tzinfo=UTC)) == "portal/2026-12-01T0730.json"
 
 
 def test_build_key_rejects_naive_datetime():
@@ -97,9 +94,8 @@ def test_retries_then_succeeds(s3, output_json):
 
 def test_gives_up_after_three_retries_and_logs(s3, output_json, caplog):
     flaky = FlakyClient(s3, fail_times=99)
-    with caplog.at_level(logging.WARNING, logger="fomoless.upload"):
-        with pytest.raises(s3_upload.UploadError):
-            s3_upload.upload_json(flaky, output_json, BUCKET, "portal/2026-12-01T0800.json", sleep=lambda _: None)
+    with caplog.at_level(logging.WARNING, logger="fomoless.upload"), pytest.raises(s3_upload.UploadError):
+        s3_upload.upload_json(flaky, output_json, BUCKET, "portal/2026-12-01T0800.json", sleep=lambda _: None)
 
     assert flaky.calls == 4  # 第一次 + 重試 3 次
     assert "重試 3 次仍失敗" in caplog.text

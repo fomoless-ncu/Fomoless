@@ -21,11 +21,18 @@ def test_webhook_layer_makes_tag_catalog_importable(resources, tmp_path):
     layer_source = TEMPLATE.parent / resources[layer_ref]["Properties"]["ContentUri"]
     subprocess.run([sys.executable, str(layer_source / "build_layer.py"), str(tmp_path)], check=True)
     subprocess.run(
-        [sys.executable, "-I", "-c", (
-            "import sys; sys.path[:0] = sys.argv[1:]; "
-            "from app import handler; from llm.activity_query import ActivityQuery; "
-            "assert callable(handler); ActivityQuery(period='this_week', tags=['講座'])"
-        ), str(TEMPLATE.parent / webhook["CodeUri"]), str(tmp_path / "python")],
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            (
+                "import sys; sys.path[:0] = sys.argv[1:]; "
+                "from app import handler; from llm.activity_query import ActivityQuery; "
+                "assert callable(handler); ActivityQuery(period='this_week', tags=['講座'])"
+            ),
+            str(TEMPLATE.parent / webhook["CodeUri"]),
+            str(tmp_path / "python"),
+        ],
         check=True,
     )
 
@@ -163,6 +170,6 @@ def test_stale_alarm_fires_after_60_hours_without_upload(resources):
     assert props["MetricName"] == "Invocations"
     assert props["Period"] * props["EvaluationPeriods"] == 60 * 3600
     assert props["DatapointsToAlarm"] == props["EvaluationPeriods"]
-    assert props["TreatMissingData"] == "breaching"   # 沒呼叫就沒有資料點
+    assert props["TreatMissingData"] == "breaching"  # 沒呼叫就沒有資料點
     # prod 沒有爬蟲上傳，不建這個告警，否則會一直響
     assert alarm["Condition"] == "HasCrawlerUploaders"

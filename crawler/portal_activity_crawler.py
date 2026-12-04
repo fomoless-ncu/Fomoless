@@ -30,6 +30,7 @@ FomoLess 爬蟲組：中央大學 iNCU「活動報名系統」爬蟲（用自己
   from portal_activity_crawler import crawl
   activities = crawl()   # list[dict]，所有還沒結束的活動
 """
+
 import argparse
 import json
 import logging
@@ -37,7 +38,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from http.cookiejar import MozillaCookieJar
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -55,7 +56,9 @@ TZ = "+08:00"
 TAIPEI = timezone(timedelta(hours=8))
 COOKIE_STATUS_FILE = Path("output/cookie_status.txt")  # 每次 crawl 都覆寫：沒過期／過期／無法確認
 PORTAL_BTN_RE = re.compile(r"報名|截止|額滿|未開放|備取|候補")  # 場次的 Portal 報名按鈕（含已截止、額滿等停用狀態）
-FORM_RE = re.compile(r"https?://(?:docs\.google\.com/forms|forms\.gle|forms\.office\.com|www\.surveycake\.com)[^\s\"'<>]*")
+FORM_RE = re.compile(
+    r"https?://(?:docs\.google\.com/forms|forms\.gle|forms\.office\.com|www\.surveycake\.com)[^\s\"'<>]*"
+)
 
 
 class SessionExpired(RuntimeError):
@@ -90,7 +93,9 @@ def fetch(s: requests.Session, url: str) -> requests.Response:
             break
         nxt = urljoin(resp.url, resp.headers.get("Location", ""))
         if any(h in nxt.lower() for h in LOGIN_HINTS) or urlparse(nxt).netloc != urlparse(url).netloc:
-            raise SessionExpired(f"被轉址到登入頁或其他網域（{nxt}），為了不外洩 cookie 先停止 → cookie 可能過期，請重新複製")
+            raise SessionExpired(
+                f"被轉址到登入頁或其他網域（{nxt}），為了不外洩 cookie 先停止 → cookie 可能過期，請重新複製"
+            )
         resp = s.get(nxt, timeout=20, allow_redirects=False)
         time.sleep(DELAY_SEC)
     if any(h in resp.url.lower() for h in LOGIN_HINTS) or resp.status_code in (401, 403):
@@ -137,8 +142,10 @@ def parse_hours(value: str | None) -> list[dict]:
     if not value or "不提供" in value:
         return []
     value = re.sub(r"[（(]※.*?[)）]", "", value)
-    return [{"category": c.strip(), "hours": float(h)}
-            for c, h in re.findall(r"([^:：、,，]+?)\s*[:：]\s*([\d.]+)\s*小時", value)]
+    return [
+        {"category": c.strip(), "hours": float(h)}
+        for c, h in re.findall(r"([^:：、,，]+?)\s*[:：]\s*([\d.]+)\s*小時", value)
+    ]
 
 
 def dl_pairs(dl) -> dict:
@@ -152,7 +159,11 @@ def dl_pairs(dl) -> dict:
 
 
 def images_in(el, base: str) -> list[str]:
-    return [urljoin(base, i["src"]) for i in el.find_all("img", src=True) if not i["src"].startswith("data:")] if el else []
+    return (
+        [urljoin(base, i["src"]) for i in el.find_all("img", src=True) if not i["src"].startswith("data:")]
+        if el
+        else []
+    )
 
 
 # ---- 活動列表 ---------------------------------------------------------------
@@ -161,7 +172,9 @@ def parse_card(card, base: str) -> dict:
     blob = card.get_text(" ", strip=True)
 
     def badges(label):
-        div = next((d for d in card.find_all("div", class_="card-text") if d.get_text(strip=True).startswith(label)), None)
+        div = next(
+            (d for d in card.find_all("div", class_="card-text") if d.get_text(strip=True).startswith(label)), None
+        )
         return [b.get_text(strip=True) for b in div.find_all("span")] if div else []
 
     views = re.search(r"瀏覽次數\s*[:：]\s*([\d,]+)", blob)
@@ -266,30 +279,36 @@ def scrape_detail(s: requests.Session, url: str) -> list[dict]:
         if button:
             raw["報名按鈕"] = text(button)
 
-        sessions.append({
-            "session_id": pane_id.removeprefix("event") or f"{i + 1}",  # 例：115A02237
-            "session_name": text(title_h3),
-            "raw_fields": raw,
-            "title": text(info.get("活動名稱")),
-            "organizer": text(info.get("承辦單位")),
-            "audience": audience,
-            "button_status": text(button),
-            "has_portal_button": bool(button and PORTAL_BTN_RE.search(text(button) or "")),
-            "speaker": text(sess.get("講師")) or None,
-            "location": text(sess.get("地點")),
-            "start_at": start_at, "end_at": end_at,
-            "registration_start": reg_start, "registration_end": reg_end,
-            "registration_url": forms[0] if forms else None,
-            "capacity": to_int(text(sess.get("報名人數上限"))) or capacity_shown,
-            "registered_count": registered,
-            "waitlist_capacity": to_int(text(sess.get("備取人數上限"))) if sess.get("備取人數上限") else waitlist_shown,
-            "waitlist_count": waitlisted,
-            "hour_tags": parse_hours(text(sess.get("時數標籤"))),
-            "learning_passport_hours": parse_hours(text(sess.get("學習護照時數標籤"))),
-            "learning_passport_condition": text(sess.get("學習護照認證條件")),
-            "soft_skill_hours": parse_hours(text(sess.get("軟實力時數標籤"))),
-            "images": images_in(desc_dd, url) + images_in(session_desc, url),
-        })
+        sessions.append(
+            {
+                "session_id": pane_id.removeprefix("event") or f"{i + 1}",  # 例：115A02237
+                "session_name": text(title_h3),
+                "raw_fields": raw,
+                "title": text(info.get("活動名稱")),
+                "organizer": text(info.get("承辦單位")),
+                "audience": audience,
+                "button_status": text(button),
+                "has_portal_button": bool(button and PORTAL_BTN_RE.search(text(button) or "")),
+                "speaker": text(sess.get("講師")) or None,
+                "location": text(sess.get("地點")),
+                "start_at": start_at,
+                "end_at": end_at,
+                "registration_start": reg_start,
+                "registration_end": reg_end,
+                "registration_url": forms[0] if forms else None,
+                "capacity": to_int(text(sess.get("報名人數上限"))) or capacity_shown,
+                "registered_count": registered,
+                "waitlist_capacity": to_int(text(sess.get("備取人數上限")))
+                if sess.get("備取人數上限")
+                else waitlist_shown,
+                "waitlist_count": waitlisted,
+                "hour_tags": parse_hours(text(sess.get("時數標籤"))),
+                "learning_passport_hours": parse_hours(text(sess.get("學習護照時數標籤"))),
+                "learning_passport_condition": text(sess.get("學習護照認證條件")),
+                "soft_skill_hours": parse_hours(text(sess.get("軟實力時數標籤"))),
+                "images": images_in(desc_dd, url) + images_in(session_desc, url),
+            }
+        )
     return sessions
 
 
@@ -347,13 +366,19 @@ def build_record(item: dict, d: dict) -> dict:
         "speaker": d["speaker"],
         "location": d["location"],
         "location_code": None,  # 網頁上沒有
-        "start_at": d["start_at"], "end_at": d["end_at"],
-        "registration_start": d["registration_start"], "registration_end": d["registration_end"],
+        "start_at": d["start_at"],
+        "end_at": d["end_at"],
+        "registration_start": d["registration_start"],
+        "registration_end": d["registration_end"],
         "registration_method": method,  # portal／external／none
         "registration_url": reg_url,
-        "register_button": d["button_status"],  # 場次報名按鈕上的原文（例：報名、已截止）；看不到按鈕就是 null，方便追 none 的原因
-        "capacity": d["capacity"], "registered_count": d["registered_count"],
-        "waitlist_capacity": d["waitlist_capacity"], "waitlist_count": d["waitlist_count"],
+        "register_button": d[
+            "button_status"
+        ],  # 場次報名按鈕上的原文（例：報名、已截止）；看不到按鈕就是 null，方便追 none 的原因
+        "capacity": d["capacity"],
+        "registered_count": d["registered_count"],
+        "waitlist_capacity": d["waitlist_capacity"],
+        "waitlist_count": d["waitlist_count"],
         "registration_status": registration_status(status, d["registered_count"], d["capacity"]),
         "hour_tags": d["hour_tags"],
         "learning_passport_hours": d["learning_passport_hours"],
@@ -361,7 +386,7 @@ def build_record(item: dict, d: dict) -> dict:
         "soft_skill_hours": d["soft_skill_hours"],
         "sdgs_tag": item["sdgs_tag"],
         "raw_fields": d["raw_fields"],  # 內頁畫面上顯示的原始資料（含活動內容）
-        "scraped_at": datetime.now(timezone.utc).isoformat(),  # 這筆資料是什麼時候爬的（UTC）
+        "scraped_at": datetime.now(UTC).isoformat(),  # 這筆資料是什麼時候爬的（UTC）
     }
 
 
@@ -394,7 +419,7 @@ def crawl(limit: int | None = None, max_pages: int = 50, store=None, include_end
     s = load_session()
     items = collect_new(s, max_pages, store)
     print(f"[list] 這次要抓 {len(items)} 則活動內頁")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     results = []
     for it in items[:limit] if limit else items:
         it["url"] = f"{LIST_URL}/{it['activity_id']}"
@@ -424,8 +449,9 @@ def pick_samples(input_path: str, out_dir: str = "samples"):
     Path(out_dir).mkdir(parents=True, exist_ok=True)
     used = set()
     for name, rule in rules:  # 盡量挑不同的活動
-        rec = next((r for r in data if rule(r) and r["activity_id"] not in used), None) \
-            or next((r for r in data if rule(r)), None)
+        rec = next((r for r in data if rule(r) and r["activity_id"] not in used), None) or next(
+            (r for r in data if rule(r)), None
+        )
         if rec is None:
             print(f"  [沒找到] {name}：這次資料裡沒有符合的活動")
             continue
@@ -476,15 +502,23 @@ if __name__ == "__main__":
     pc = sub.add_parser("crawl", help="抓活動列表＋內頁")
     pc.add_argument("-n", "--limit", type=int, help="最多抓幾則（測試用）")
     pc.add_argument("--pages", type=int, default=50, help="最多翻幾頁")
-    pc.add_argument("--new-only", action="store_true", help="測試用：只抓 seen_ids.json 裡沒有的活動（每天上傳請跑完整 crawl）")
+    pc.add_argument(
+        "--new-only", action="store_true", help="測試用：只抓 seen_ids.json 裡沒有的活動（每天上傳請跑完整 crawl）"
+    )
     pc.add_argument("--include-ended", action="store_true", help="已結束的活動也輸出")
     pc.add_argument("--state", default="seen_ids.json")
     pc.add_argument("-o", "--output", help="預設 output/portal_activities_YYYY-MM-DD.json")
     pc.add_argument("--upload", action="store_true", help="完整 crawl 後上傳到 S3（不能和 -n、--new-only 一起用）")
-    pc.add_argument("--bucket", default=os.getenv("FOMOLESS_INGEST_BUCKET"),
-                    help="S3 bucket，例如 fomoless-dev-ingest-<帳號ID>（預設讀環境變數 FOMOLESS_INGEST_BUCKET）")
-    pc.add_argument("--aws-profile", default=os.getenv("FOMOLESS_AWS_PROFILE", "fomoless-crawler"),
-                    help="~/.aws/credentials 裡的 profile 名稱（預設 fomoless-crawler，或環境變數 FOMOLESS_AWS_PROFILE）")
+    pc.add_argument(
+        "--bucket",
+        default=os.getenv("FOMOLESS_INGEST_BUCKET"),
+        help="S3 bucket，例如 fomoless-dev-ingest-<帳號ID>（預設讀環境變數 FOMOLESS_INGEST_BUCKET）",
+    )
+    pc.add_argument(
+        "--aws-profile",
+        default=os.getenv("FOMOLESS_AWS_PROFILE", "fomoless-crawler"),
+        help="~/.aws/credentials 裡的 profile 名稱（預設 fomoless-crawler，或環境變數 FOMOLESS_AWS_PROFILE）",
+    )
     pc.add_argument("--region", default="ap-east-2")
     pc.add_argument("--upload-log", default="upload.log", help="上傳結果記錄檔")
     ps = sub.add_parser("samples", help="從輸出檔挑 3 筆範例到 samples/")

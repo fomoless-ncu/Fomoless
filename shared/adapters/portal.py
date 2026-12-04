@@ -4,16 +4,16 @@ import logging
 from pydantic import ValidationError
 
 from shared.models import (
-    Event,
-    HourEntry,
-    Source,
-    RegistrationMethod,
-    RegistrationStatus,
-    PassportCondition,
-    Status,
-    Mode,
     LEARNING_PASSPORT_CATEGORIES,
     TAG_CATALOG,
+    Event,
+    HourEntry,
+    Mode,
+    PassportCondition,
+    RegistrationMethod,
+    RegistrationStatus,
+    Source,
+    Status,
     make_event_id,
 )
 
@@ -75,9 +75,7 @@ def _hour_entries(
             logger.warning("Invalid hour entry: %s; skipping", item)
             continue
         if allowed_categories is not None and entry.category not in allowed_categories:
-            logger.warning(
-                "Hour entry has invalid category: %s; skipping", entry.category
-            )
+            logger.warning("Hour entry has invalid category: %s; skipping", entry.category)
             continue
         if max_hours is not None and entry.hours > max_hours:
             logger.warning(
@@ -117,38 +115,24 @@ def from_portal_crawler(item: dict) -> Event:
 
     reg_method = REGISTRATION_METHOD_MAPPING.get(item.get("registration_method", ""))
     if reg_method is None:
-        logger.warning(
-            '"registration_method" is not a valid value; using `RegistrationMethod.NONE` instead'
-        )
+        logger.warning('"registration_method" is not a valid value; using `RegistrationMethod.NONE` instead')
         reg_method = RegistrationMethod.NONE
 
     reg_status = REGISTRATION_STATUS_MAPPING.get(item.get("registration_status", ""))
     if reg_status is None:
-        logger.warning(
-            '"registration_status" is not a valid value; using `None` instead'
-        )
+        logger.warning('"registration_status" is not a valid value; using `None` instead')
         reg_status = None
 
     reg_count = item.get("registered_count")
     capacity = item.get("capacity")
-    if (
-        isinstance(reg_count, int)
-        and isinstance(capacity, int)
-        and reg_count > capacity
-    ):
-        logger.warning(
-            '"registered_count" is greater than "capacity"; using `None` in "capacity" instead'
-        )
+    if isinstance(reg_count, int) and isinstance(capacity, int) and reg_count > capacity:
+        logger.warning('"registered_count" is greater than "capacity"; using `None` in "capacity" instead')
         capacity = None
 
     # event start and end time as datetime objects; end_at may be empty
     event_start = _to_dt(item.get("start_at"))
     event_end = _to_dt(item.get("end_at"))
-    max_hours = (
-        (event_end - event_start).total_seconds() / 3600
-        if event_start and event_end
-        else None
-    )
+    max_hours = (event_end - event_start).total_seconds() / 3600 if event_start and event_end else None
 
     learning_passport_hours = _hour_entries(
         item.get("learning_passport_hours"),
@@ -158,15 +142,13 @@ def from_portal_crawler(item: dict) -> Event:
     soft_skill_hours = _hour_entries(item.get("soft_skill_hours"), max_hours)
     hour_tags = _hour_entries(item.get("hour_tags"), max_hours)
 
-    passport_cond_str = item.get("learning_passport_condition", None)
+    passport_cond_str = item.get("learning_passport_condition")
     need_sign_in, need_sign_out, need_other = False, False, False
     if isinstance(passport_cond_str, str):
         passport_cond_str = passport_cond_str.replace("、", "")
         need_sign_in = "簽到" in passport_cond_str
         need_sign_out = "簽退" in passport_cond_str
-        passport_cond_str = (
-            passport_cond_str.replace("簽到", "").replace("簽退", "").strip()
-        )
+        passport_cond_str = passport_cond_str.replace("簽到", "").replace("簽退", "").strip()
         need_other = len(passport_cond_str) > 0
 
     if passport_cond_str is None or not (need_sign_in or need_sign_out or need_other):
@@ -184,7 +166,7 @@ def from_portal_crawler(item: dict) -> Event:
     tags: list[str] = []
     combined_title = f"{activity_title or ''}；{session_title or ''}"
     # 1. check by catalog name
-    for catalog in TAG_CATALOG.keys():
+    for catalog in TAG_CATALOG:
         if catalog in combined_title:
             tags.append(catalog)
     # 2. check more examples
@@ -198,9 +180,10 @@ def from_portal_crawler(item: dict) -> Event:
         # use square brackets to raise error if pk is missing
         activity_id=item.get("activity_id"),
         session_id=item.get("session_id"),
-        title=session_title,
+        # title、host、start_at 可能是 None：刻意交給 Event 驗證，缺資料的場次整筆拒絕（匯入時跳過並記 warning）
+        title=session_title,  # type: ignore[arg-type]
         activity_title=item.get("title"),
-        host=_truncate(host, 60),
+        host=_truncate(host, 60),  # type: ignore[arg-type]
         contact_email=None,
         speaker=item.get("speaker"),
         location=item.get("location"),
@@ -210,7 +193,7 @@ def from_portal_crawler(item: dict) -> Event:
         info_url=item.get("url"),
         source_url=item.get("url"),
         image_urls=item.get("image_url") or item.get("image_urls") or [],
-        start_at=event_start,
+        start_at=event_start,  # type: ignore[arg-type]
         end_at=event_end,
         registration_method=reg_method,
         registration_url=item.get("registration_url"),
@@ -236,4 +219,3 @@ def from_portal_crawler(item: dict) -> Event:
     )
 
     return event
-

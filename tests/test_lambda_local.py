@@ -8,14 +8,11 @@ import base64
 import hashlib
 import hmac
 import json
-import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "webhook"))
 
 import app
 import search
@@ -23,12 +20,11 @@ from llm.activity_query import ActivityQuery
 from shared.adapters.portal import from_portal_crawler
 from week import week_range
 
-
 SECRET = "local-test-channel-secret"
 
 # 固定「現在」為月中週三（台北 12:00），本週與下週都在同一個月，
 # 避免月底執行時跨月查兩次，讓 query 呼叫次數不受實際執行日期影響。
-FIXED_NOW = datetime(2026, 11, 11, 4, 0, tzinfo=timezone.utc)
+FIXED_NOW = datetime(2026, 11, 11, 4, 0, tzinfo=UTC)
 
 
 class FrozenDatetime(datetime):
@@ -41,22 +37,25 @@ class FrozenDatetime(datetime):
 
 def signed_event(text: str, encoded: bool = False) -> dict:
     """產生和 API Gateway 相同形狀的事件，使用測試 channel secret 計算簽章。"""
-    body = json.dumps({
-        "destination": "Udeadbeefdeadbeefdeadbeefdeadbeef",
-        "events": [{
-            "type": "message",
-            "mode": "active",
-            "timestamp": int(datetime.now(timezone.utc).timestamp() * 1000),
-            "webhookEventId": "01LOCALTEST0000000000000000",
-            "deliveryContext": {"isRedelivery": False},
-            "replyToken": "00000000000000000000000000000000",
-            "source": {"type": "user", "userId": "U00000000000000000000000000000000"},
-            "message": {"id": "1", "type": "text", "quoteToken": "q", "text": text},
-        }],
-    }, ensure_ascii=False)
-    signature = base64.b64encode(
-        hmac.new(SECRET.encode(), body.encode(), hashlib.sha256).digest()
-    ).decode()
+    body = json.dumps(
+        {
+            "destination": "Udeadbeefdeadbeefdeadbeefdeadbeef",
+            "events": [
+                {
+                    "type": "message",
+                    "mode": "active",
+                    "timestamp": int(datetime.now(UTC).timestamp() * 1000),
+                    "webhookEventId": "01LOCALTEST0000000000000000",
+                    "deliveryContext": {"isRedelivery": False},
+                    "replyToken": "00000000000000000000000000000000",
+                    "source": {"type": "user", "userId": "U00000000000000000000000000000000"},
+                    "message": {"id": "1", "type": "text", "quoteToken": "q", "text": text},
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+    signature = base64.b64encode(hmac.new(SECRET.encode(), body.encode(), hashlib.sha256).digest()).decode()
     return {
         "version": "2.0",
         "headers": {"X-Line-Signature": signature},
@@ -89,7 +88,9 @@ def local_services(monkeypatch):
     start, _ = week_range(FIXED_NOW)
     next_monday = start + timedelta(days=7 - start.weekday())
     matching = {
-        "title": "文學院講座", "host": "文學院", "perks": "提供便當",
+        "title": "文學院講座",
+        "host": "文學院",
+        "perks": "提供便當",
         "start_at": (next_monday + timedelta(days=1, hours=12)).isoformat(),
         "status": "published",
     }
@@ -97,19 +98,26 @@ def local_services(monkeypatch):
     table.query.return_value = {"Items": [matching, {**matching, "title": "管理學院講座", "host": "管理學院"}]}
     query = ActivityQuery(period="next_week", host="文學院", perks=["便當"])
 
-    with patch.object(search.boto3, "resource") as dynamodb, \
-         patch.object(app, "MessagingApi") as messaging, \
-         patch("llm.gemini_query.genai.Client") as gemini, \
-         patch("llm.azure_query.OpenAI") as azure, \
-         patch.object(search, "query_bounds", wraps=search.query_bounds) as bounds:
+    with (
+        patch.object(search.boto3, "resource") as dynamodb,
+        patch.object(app, "MessagingApi") as messaging,
+        patch("llm.gemini_query.genai.Client") as gemini,
+        patch("llm.azure_query.OpenAI") as azure,
+        patch.object(search, "query_bounds", wraps=search.query_bounds) as bounds,
+    ):
         dynamodb.return_value.Table.return_value = table
         gemini_client = gemini.return_value.__enter__.return_value
         gemini_client.models.generate_content.return_value.text = query.model_dump_json()
         azure.return_value.__enter__.return_value.responses.parse.return_value.output_parsed = query
         yield {
-            "table": table, "dynamodb": dynamodb, "messaging": messaging,
-            "gemini": gemini, "gemini_client": gemini_client, "azure": azure,
-            "bounds": bounds, "next_monday": next_monday,
+            "table": table,
+            "dynamodb": dynamodb,
+            "messaging": messaging,
+            "gemini": gemini,
+            "gemini_client": gemini_client,
+            "azure": azure,
+            "bounds": bounds,
+            "next_monday": next_monday,
         }
 
     for cached in caches:
@@ -132,7 +140,8 @@ def test_signed_lambda_query(local_services, monkeypatch, provider, encoded):
     assert "管理學院講座" not in text
     local_services["dynamodb"].assert_called_once_with("dynamodb")
     assert local_services["bounds"].call_args.args == (
-        local_services["next_monday"], local_services["next_monday"] + timedelta(days=7),
+        local_services["next_monday"],
+        local_services["next_monday"] + timedelta(days=7),
     )
     expression = local_services["table"].query.call_args.kwargs["FilterExpression"]
     assert expression.get_expression()["values"][1] == "published"
@@ -167,15 +176,20 @@ def test_fixed_this_week_query_reports_no_matches_without_ai(local_services):
 def test_this_week_tag_query_replies_with_matching_flex_card(local_services):
     tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
     matching = {
-        "title": "職涯分享", "tags": ["講座", "抽獎"],
-        "start_at": (tomorrow + timedelta(hours=13)).isoformat(), "status": "published",
+        "title": "職涯分享",
+        "tags": ["講座", "抽獎"],
+        "start_at": (tomorrow + timedelta(hours=13)).isoformat(),
+        "status": "published",
     }
     local_services["table"].query.return_value = {
         "Items": [matching, {**matching, "title": "國際交流", "tags": ["講座"]}],
     }
-    local_services["gemini_client"].models.generate_content.return_value.text = json.dumps({
-        "period": "this_week", "tags": ["講座", "抽獎"],
-    })
+    local_services["gemini_client"].models.generate_content.return_value.text = json.dumps(
+        {
+            "period": "this_week",
+            "tags": ["講座", "抽獎"],
+        }
+    )
 
     response = app.handler(signed_event("這週有抽獎的講座嗎？"), None)
 
@@ -253,12 +267,27 @@ def test_demo_filtered_query_returns_only_matching_flex_without_ai(local_service
     tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
     start_at = (tomorrow + timedelta(hours=9)).isoformat()
     events = [
-        {"title": "生涯實體工作坊", "start_at": start_at, "host": "學務處職涯發展中心", "mode": "onsite",
-         "learning_passport_hours": [{"category": "自我探索與生涯規劃", "hours": 1}]},
-        {"title": "線上藝術講座", "start_at": start_at, "host": "文學院", "mode": "online",
-         "learning_passport_hours": [{"category": "人文藝術", "hours": 2}]},
-        {"title": "混合藝術活動", "start_at": start_at, "host": "外語中心", "mode": "hybrid",
-         "learning_passport_hours": [{"category": "人文藝術", "hours": 0}]},
+        {
+            "title": "生涯實體工作坊",
+            "start_at": start_at,
+            "host": "學務處職涯發展中心",
+            "mode": "onsite",
+            "learning_passport_hours": [{"category": "自我探索與生涯規劃", "hours": 1}],
+        },
+        {
+            "title": "線上藝術講座",
+            "start_at": start_at,
+            "host": "文學院",
+            "mode": "online",
+            "learning_passport_hours": [{"category": "人文藝術", "hours": 2}],
+        },
+        {
+            "title": "混合藝術活動",
+            "start_at": start_at,
+            "host": "外語中心",
+            "mode": "hybrid",
+            "learning_passport_hours": [{"category": "人文藝術", "hours": 0}],
+        },
     ]
     local_services["table"].query.return_value = {"Items": events}
     local_services["gemini_client"].models.generate_content.side_effect = TimeoutError()
@@ -277,24 +306,35 @@ def test_this_week_groups_matching_sessions_in_one_card(local_services):
     """同活動的多場次合併成一張卡，逐場列出時間與地點。"""
     tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
     session = {
-        "event_id": "portal-1", "activity_id": "100", "source": "crawler_portal",
-        "activity_title": "CPR 急救訓練", "title": "CPR 第一場",
+        "event_id": "portal-1",
+        "activity_id": "100",
+        "source": "crawler_portal",
+        "activity_title": "CPR 急救訓練",
+        "title": "CPR 第一場",
         "start_at": (tomorrow + timedelta(hours=9)).isoformat(),
-        "location": "第一教室", "status": "published",
+        "location": "第一教室",
+        "status": "published",
     }
     second = {
-        **session, "event_id": "portal-2", "title": "CPR 第二場",
-        "start_at": (tomorrow + timedelta(hours=14)).isoformat(), "location": "第二教室",
+        **session,
+        "event_id": "portal-2",
+        "title": "CPR 第二場",
+        "start_at": (tomorrow + timedelta(hours=14)).isoformat(),
+        "location": "第二教室",
     }
     other = {
-        **session, "event_id": "manual-1", "activity_id": None, "activity_title": None,
-        "title": "職涯分享", "start_at": (tomorrow + timedelta(days=1, hours=9)).isoformat(),
+        **session,
+        "event_id": "manual-1",
+        "activity_id": None,
+        "activity_title": None,
+        "title": "職涯分享",
+        "start_at": (tomorrow + timedelta(days=1, hours=9)).isoformat(),
         "location": None,
     }
     local_services["table"].query.return_value = {"Items": [second, other, session]}
-    local_services["gemini_client"].models.generate_content.return_value.text = (
-        ActivityQuery(period="this_week").model_dump_json()
-    )
+    local_services["gemini_client"].models.generate_content.return_value.text = ActivityQuery(
+        period="this_week"
+    ).model_dump_json()
 
     assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
@@ -323,9 +363,9 @@ def test_this_week_counts_hidden_activities_after_grouping(local_services):
     ]
     extra_session = {**events[0], "event_id": "extra-session"}
     local_services["table"].query.return_value = {"Items": [extra_session, *events]}
-    local_services["gemini_client"].models.generate_content.return_value.text = (
-        ActivityQuery(period="this_week").model_dump_json()
-    )
+    local_services["gemini_client"].models.generate_content.return_value.text = ActivityQuery(
+        period="this_week"
+    ).model_dump_json()
 
     assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
@@ -338,13 +378,17 @@ def test_this_week_counts_hidden_activities_after_grouping(local_services):
 def test_this_week_paraphrase_also_gets_flex(local_services):
     """一般活動問句由 AI 解析，篩選後用卡片呈現。"""
     tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
-    event = {"title": "線上職涯分享", "start_at": (tomorrow + timedelta(hours=9)).isoformat(),
-             "status": "published", "mode": "online"}
+    event = {
+        "title": "線上職涯分享",
+        "start_at": (tomorrow + timedelta(hours=9)).isoformat(),
+        "status": "published",
+        "mode": "online",
+    }
     onsite = {**event, "title": "實體職涯分享", "mode": "onsite"}
     local_services["table"].query.return_value = {"Items": [event, onsite]}
-    local_services["gemini_client"].models.generate_content.return_value.text = (
-        ActivityQuery(period="this_week", mode="online").model_dump_json()
-    )
+    local_services["gemini_client"].models.generate_content.return_value.text = ActivityQuery(
+        period="this_week", mode="online"
+    ).model_dump_json()
 
     assert app.handler(signed_event("我想找這週能線上參加的活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
@@ -359,9 +403,9 @@ def test_flex_rejected_falls_back_to_text(local_services):
     tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
     event = {"title": "職涯分享", "start_at": (tomorrow + timedelta(hours=9)).isoformat(), "status": "published"}
     local_services["table"].query.return_value = {"Items": [event]}
-    local_services["gemini_client"].models.generate_content.return_value.text = (
-        ActivityQuery(period="this_week").model_dump_json()
-    )
+    local_services["gemini_client"].models.generate_content.return_value.text = ActivityQuery(
+        period="this_week"
+    ).model_dump_json()
     reply_message = local_services["messaging"].return_value.reply_message
     reply_message.side_effect = [RuntimeError("400 Bad Request"), None]
 

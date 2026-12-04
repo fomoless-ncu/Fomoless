@@ -5,8 +5,8 @@ from __future__ import annotations
 from openai import OpenAI
 
 from .activity_tagging import (
-    ActivityTagger,
     TAGGING_PROMPT,
+    ActivityTagger,
     TaggingInput,
     TaggingOutput,
     TokenUsage,
@@ -59,9 +59,7 @@ class AzureActivityTagger(ActivityTagger):
         if usage is not None:
             input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
             output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
-            total_tokens = int(
-                getattr(usage, "total_tokens", 0) or (input_tokens + output_tokens)
-            )
+            total_tokens = int(getattr(usage, "total_tokens", 0) or (input_tokens + output_tokens))
             self.last_usage = TokenUsage(
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,

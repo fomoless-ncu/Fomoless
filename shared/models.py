@@ -37,12 +37,12 @@ def now_taipei() -> datetime:
 class Category(str, Enum):
     """標籤的後端類別（訂閱標籤 v1，#26）。用於統計與判斷活動屬於哪個區塊，訂閱配對只比對標籤。"""
 
-    CREDIT_HOURS = "credit_hours"                  # 學習護照時數
-    FREE_PERKS = "free_perks"                      # 免費福利
-    CAREER = "career"                              # 職涯成長（主題）
-    ENTERTAINMENT_OTHER = "entertainment_other"    # 娛樂與其他（主題）
-    FORMAT = "format"                              # 活動形式：講座、工作坊…，兩個區塊共用
-    CLUB = "club"                                  # 社團活動（6 大性質）
+    CREDIT_HOURS = "credit_hours"  # 學習護照時數
+    FREE_PERKS = "free_perks"  # 免費福利
+    CAREER = "career"  # 職涯成長（主題）
+    ENTERTAINMENT_OTHER = "entertainment_other"  # 娛樂與其他（主題）
+    FORMAT = "format"  # 活動形式：講座、工作坊…，兩個區塊共用
+    CLUB = "club"  # 社團活動（6 大性質）
 
 
 CATEGORY_LABELS: dict[Category, str] = {
@@ -56,31 +56,31 @@ CATEGORY_LABELS: dict[Category, str] = {
 
 
 class Mode(str, Enum):
-    ONSITE = "onsite"    # 實體
-    ONLINE = "online"    # 線上
-    HYBRID = "hybrid"    # 實體 + 線上
+    ONSITE = "onsite"  # 實體
+    ONLINE = "online"  # 線上
+    HYBRID = "hybrid"  # 實體 + 線上
 
 
 class Source(str, Enum):
-    NCU_API = "ncu_api"                    # 電算中心活動 API（最終資料來源）
-    CRAWLER_OSA = "crawler_osa"            # 課外組網站爬蟲（過渡期）
-    CRAWLER_PORTAL = "crawler_portal"      # Portal 活動頁爬蟲（過渡期）
-    HOST_SUBMISSION = "host_submission"    # 主辦方投稿
+    NCU_API = "ncu_api"  # 電算中心活動 API（最終資料來源）
+    CRAWLER_OSA = "crawler_osa"  # 課外組網站爬蟲（過渡期）
+    CRAWLER_PORTAL = "crawler_portal"  # Portal 活動頁爬蟲（過渡期）
+    HOST_SUBMISSION = "host_submission"  # 主辦方投稿
     EXTENSION_NCUTALK = "extension_ncutalk"  # NCU TALK 擴充功能
-    MANUAL = "manual"                      # 團隊手動登錄
+    MANUAL = "manual"  # 團隊手動登錄
 
 
 class Status(str, Enum):
-    DRAFT = "draft"          # 草稿，待人工確認（AI 預填、擴充功能擷取）
+    DRAFT = "draft"  # 草稿，待人工確認（AI 預填、擴充功能擷取）
     PUBLISHED = "published"  # 已發布，學生看得到、會被推播
     CANCELLED = "cancelled"  # 已取消
     POSTPONED = "postponed"  # 延期
 
 
 class RegistrationMethod(str, Enum):
-    PORTAL = "portal"        # Portal 活動報名系統
-    EXTERNAL = "external"    # 外部連結（例如 Google 表單）
-    NONE = "none"            # 免報名，可逕行參加
+    PORTAL = "portal"  # Portal 活動報名系統
+    EXTERNAL = "external"  # 外部連結（例如 Google 表單）
+    NONE = "none"  # 免報名，可逕行參加
 
 
 class RegistrationStatus(str, Enum):
@@ -100,9 +100,9 @@ class RegistrationStatus(str, Enum):
 class PassportCondition(str, Enum):
     """學習護照認證條件。"""
 
-    SIGN_IN = "sign_in"      # 簽到
-    SIGN_OUT = "sign_out"    # 簽退
-    BOTH = "both"            # 簽到 + 簽退
+    SIGN_IN = "sign_in"  # 簽到
+    SIGN_OUT = "sign_out"  # 簽退
+    BOTH = "both"  # 簽到 + 簽退
     OTHER = "other"
 
 
@@ -116,7 +116,7 @@ LEARNING_PASSPORT_CATEGORIES: list[str] = [
     "大一CPR",
     "其他生活知能",
     "服務學習課程",
-    "校外服務",      # Portal 的名稱；原本寫成「校外服務學習」，時數會被丟掉（#25）
+    "校外服務",  # Portal 的名稱；原本寫成「校外服務學習」，時數會被丟掉（#25）
     "人文藝術",
     "國際視野",
 ]
@@ -153,7 +153,7 @@ TAG_CATALOG: dict[str, Category] = {
     "餐點": Category.FREE_PERKS,
     "抽獎": Category.FREE_PERKS,
     "贈品": Category.FREE_PERKS,
-    "證書": Category.FREE_PERKS,       # 參加或完成後拿得到的證明文件（研習證明、結業證書、認證資格）
+    "證書": Category.FREE_PERKS,  # 參加或完成後拿得到的證明文件（研習證明、結業證書、認證資格）
     # 職涯成長（主題）
     "職涯": Category.CAREER,
     "AI／科技": Category.CAREER,
@@ -194,7 +194,14 @@ class HourEntry(BaseModel):
 
 
 CONTENT_HASH_EXCLUDE_FIELDS = {
-    "created_at", "updated_at", "scraped_at", "views", "content_hash", "month", "categories", "is_full"
+    "created_at",
+    "updated_at",
+    "scraped_at",
+    "views",
+    "content_hash",
+    "month",
+    "categories",
+    "is_full",
 }
 
 
@@ -272,13 +279,7 @@ class Event(BaseModel):
         return data
 
     @field_validator(
-        "start_at",
-        "end_at",
-        "registration_start",
-        "registration_end",
-        "created_at",
-        "updated_at",
-        "scraped_at"
+        "start_at", "end_at", "registration_start", "registration_end", "created_at", "updated_at", "scraped_at"
     )
     @classmethod
     def _to_taipei(cls, v: datetime | None) -> datetime | None:
@@ -297,7 +298,7 @@ class Event(BaseModel):
         return list(dict.fromkeys(v))
 
     @model_validator(mode="after")
-    def _check_and_derive(self) -> "Event":
+    def _check_and_derive(self) -> Event:
         if self.end_at and self.end_at < self.start_at:
             raise ValueError("end_at 不能早於 start_at")
         if self.registration_start and self.registration_end and self.registration_end < self.registration_start:
@@ -328,7 +329,9 @@ class Event(BaseModel):
     @property
     def is_full(self) -> bool:
         """是否已額滿。"""
-        return self.capacity is not None and self.registered_count is not None and self.registered_count >= self.capacity
+        return (
+            self.capacity is not None and self.registered_count is not None and self.registered_count >= self.capacity
+        )
 
     # ---- DynamoDB 轉換 ----
     def to_dynamo_item(self) -> dict[str, Any]:
@@ -336,7 +339,7 @@ class Event(BaseModel):
         return _floats_to_decimal(self.model_dump(mode="json", exclude_none=True))
 
     @classmethod
-    def from_dynamo_item(cls, item: dict[str, Any]) -> "Event":
+    def from_dynamo_item(cls, item: dict[str, Any]) -> Event:
         return cls.model_validate(_decimals_to_float(item))
 
     def compute_content_hash(self) -> str:
@@ -374,7 +377,7 @@ class PosterExtraction(BaseModel):
 # ---------------------------------------------------------------------------
 def make_event_id(source: Source, unique_key: str) -> str:
     """產生穩定的 event_id。同一來源、同一 key（例如場次編號或原始網址）永遠得到同一個 id，可用來去重。"""
-    digest = hashlib.sha1(f"{source.value}|{unique_key}".encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha1(f"{source.value}|{unique_key}".encode()).hexdigest()[:12]
     return f"{source.value}-{digest}"
 
 

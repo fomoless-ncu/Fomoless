@@ -20,9 +20,9 @@ LAYER_MODULES = (
     "__init__.py",
     "models.py",
     "privacy.py",
-    "import_portal.py",       # convert_items()、upsert_events()
+    "import_portal.py",  # convert_items()、upsert_events()
     "adapters/__init__.py",
-    "adapters/portal.py",     # from_portal_crawler()
+    "adapters/portal.py",  # from_portal_crawler()
 )
 
 

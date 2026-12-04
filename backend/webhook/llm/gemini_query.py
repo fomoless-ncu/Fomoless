@@ -3,10 +3,10 @@
 from google import genai
 from google.genai import types
 
-from .activity_query import (       # 繼承 ActivityQueryParser
+from .activity_query import (  # 繼承 ActivityQueryParser
+    QUERY_PROMPT,
     ActivityQuery,
     ActivityQueryParser,
-    QUERY_PROMPT,
 )
 
 

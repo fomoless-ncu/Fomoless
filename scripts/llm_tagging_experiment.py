@@ -38,7 +38,7 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "backend" / "webhook") not in sys.path:
     sys.path.insert(0, str(ROOT / "backend" / "webhook"))
 
-from llm.activity_tagging import (  # noqa: E402
+from llm.activity_tagging import (
     ActivityTagger,
     MergedTaggingResult,
     build_tagging_input_from_event,
@@ -46,11 +46,11 @@ from llm.activity_tagging import (  # noqa: E402
     merge_and_validate_tags,
     normalize_text,
 )
-from llm.factory import create_activity_tagger  # noqa: E402
-from shared.adapters.portal import from_portal_crawler  # noqa: E402
-from shared.import_portal import load_items  # noqa: E402
-from shared.models import Category, Event, TAG_CATALOG  # noqa: E402
-from shared.privacy import redact_pii  # noqa: E402
+from llm.factory import create_activity_tagger
+from shared.adapters.portal import from_portal_crawler
+from shared.import_portal import load_items
+from shared.models import TAG_CATALOG, Category, Event
+from shared.privacy import redact_pii
 
 logger = logging.getLogger(__name__)
 
@@ -166,9 +166,7 @@ def format_evidences(merged: MergedTaggingResult) -> str:
 
 
 def format_dropped(merged: MergedTaggingResult) -> str:
-    return " | ".join(
-        f"{item.tag}({item.reason}):「{item.evidence}」" for item in merged.dropped
-    )
+    return " | ".join(f"{item.tag}({item.reason}):「{item.evidence}」" for item in merged.dropped)
 
 
 @dataclass

@@ -2,7 +2,6 @@
 
 import json
 import socket
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -10,19 +9,15 @@ from unittest.mock import Mock, patch
 import pytest
 from pydantic import ValidationError
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
-
-from llm.activity_tagging import (  # noqa: E402
-    ActivityTagger,
-    LLM_ALLOWED_TAGS,
+from llm.activity_tagging import (
     LLM_ALLOWED_TAG_SET,
+    LLM_ALLOWED_TAGS,
     MAX_TAGS,
     TAGGING_PROMPT,
-    TagSuggestion,
+    ActivityTagger,
     TaggingInput,
     TaggingOutput,
+    TagSuggestion,
     TokenUsage,
     build_tagging_input,
     build_tagging_input_from_event,
@@ -30,12 +25,12 @@ from llm.activity_tagging import (  # noqa: E402
     has_type_tag,
     merge_and_validate_tags,
 )
-from llm.azure_tagging import AzureActivityTagger  # noqa: E402
-from llm.factory import create_activity_tagger  # noqa: E402
-from llm.gemini_tagging import GeminiActivityTagger  # noqa: E402
-from shared.adapters.portal import from_portal_crawler  # noqa: E402
-from shared.models import Category, TAG_CATALOG  # noqa: E402
-from shared.privacy import MASK  # noqa: E402
+from llm.azure_tagging import AzureActivityTagger
+from llm.factory import create_activity_tagger
+from llm.gemini_tagging import GeminiActivityTagger
+from shared.adapters.portal import from_portal_crawler
+from shared.models import TAG_CATALOG, Category
+from shared.privacy import MASK
 
 
 @pytest.fixture(autouse=True)
@@ -65,7 +60,7 @@ def sample_input(**overrides) -> TaggingInput:
 
 def test_allowed_tags_match_tag_catalog_excluding_credit_hours():
     expected = {t for t, c in TAG_CATALOG.items() if c != Category.CREDIT_HOURS}
-    assert LLM_ALLOWED_TAG_SET == expected
+    assert expected == LLM_ALLOWED_TAG_SET
     assert len(LLM_ALLOWED_TAGS) == len(expected)
     assert "人文藝術" not in LLM_ALLOWED_TAG_SET
     assert "AI／科技" in LLM_ALLOWED_TAG_SET
@@ -346,7 +341,13 @@ def test_experiment_runner_only_calls_llm_for_untagged_and_evaluates():
 
     # 模擬人工標註評估
     annotated = [
-        {"event_id": "1", "title": "A", "llm_called": "yes", "final_tags": "身心健康、餐點、人文藝術", "manual_tags": "身心健康、講座"},
+        {
+            "event_id": "1",
+            "title": "A",
+            "llm_called": "yes",
+            "final_tags": "身心健康、餐點、人文藝術",
+            "manual_tags": "身心健康、講座",
+        },
         {"event_id": "2", "title": "B", "llm_called": "yes", "final_tags": "", "manual_tags": "無"},
         {"event_id": "3", "title": "C", "llm_called": "yes", "final_tags": "電影", "manual_tags": ""},  # 空白略過
     ]
@@ -356,4 +357,3 @@ def test_experiment_runner_only_calls_llm_for_untagged_and_evaluates():
     assert metrics.micro_precision == pytest.approx(0.5)
     assert metrics.micro_recall == pytest.approx(0.5)
     assert metrics.exact_match_rate == pytest.approx(0.5)
-

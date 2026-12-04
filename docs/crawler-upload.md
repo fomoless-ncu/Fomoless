@@ -114,12 +114,18 @@ aws s3 cp output.json s3://fomoless-dev-ingest-697438195832/portal/2026-11-24-09
 import boto3
 
 s3 = boto3.Session(profile_name="fomoless-crawler").client("s3")
-s3.upload_file("output.json", "fomoless-dev-ingest-697438195832",
-               "portal/2026-11-24-0900.json",
-               ExtraArgs={"ContentType": "application/json"})
-s3.upload_file("2590.webp", "fomoless-dev-ingest-697438195832",
-               "posters/2026/11/2590.webp",
-               ExtraArgs={"ContentType": "image/webp"})
+s3.upload_file(
+    "output.json",
+    "fomoless-dev-ingest-697438195832",
+    "portal/2026-11-24-0900.json",
+    ExtraArgs={"ContentType": "application/json"},
+)
+s3.upload_file(
+    "2590.webp",
+    "fomoless-dev-ingest-697438195832",
+    "posters/2026/11/2590.webp",
+    ExtraArgs={"ContentType": "image/webp"},
+)
 ```
 
 ## 變更紀錄

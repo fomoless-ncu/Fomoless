@@ -1,11 +1,8 @@
 import json
 import logging
-import sys
 from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from shared.adapters.portal import from_portal_crawler
 from shared.models import Event, RegistrationMethod, RegistrationStatus
@@ -14,7 +11,7 @@ SAMPLES_DIR = Path(__file__).resolve().parent / "fixtures" / "portal"
 
 
 def _load_sample(filename: str) -> dict:
-    with open(SAMPLES_DIR / filename, "r", encoding="utf-8") as f:
+    with open(SAMPLES_DIR / filename, encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -173,7 +170,6 @@ def test_audience_and_raw_fields_none_handled_gracefully():
     event = from_portal_crawler(data)
     assert event.audience == ""
     assert event.description is None
-
 
 
 # 12. 時數逐項容錯：不合理的那一項丟掉並記 warning，活動照常建立

@@ -2,11 +2,12 @@
 
 from openai import OpenAI
 
-from .activity_query import (       # 繼承 ActivityQueryParser
+from .activity_query import (  # 繼承 ActivityQueryParser
+    QUERY_PROMPT,
     ActivityQuery,
     ActivityQueryParser,
-    QUERY_PROMPT,
 )
+
 
 class AzureActivityQueryParser(ActivityQueryParser):
     """ActivityQueryParser 的 Azure 實作。"""
@@ -26,13 +27,13 @@ class AzureActivityQueryParser(ActivityQueryParser):
     def parse(self, text: str) -> ActivityQuery:
         """呼叫 Azure，取得經驗證的活動查詢條件。"""
 
-        with OpenAI(        # 建立 API 用戶端，離開 with 區塊時關閉連線資源
+        with OpenAI(  # 建立 API 用戶端，離開 with 區塊時關閉連線資源
             base_url=self.base_url,
             api_key=self.api_key,
-            timeout=8.0,        # 逾時設為 8 秒
+            timeout=8.0,  # 逾時設為 8 秒
             max_retries=0,
         ) as client:
-            response = client.responses.parse(      # 傳入使用者文字與共用提示詞
+            response = client.responses.parse(  # 傳入使用者文字與共用提示詞
                 model=self.deployment,
                 instructions=QUERY_PROMPT,
                 input=text,

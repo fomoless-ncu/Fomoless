@@ -6,8 +6,8 @@ from google import genai
 from google.genai import types
 
 from .activity_tagging import (
-    ActivityTagger,
     TAGGING_PROMPT,
+    ActivityTagger,
     TaggingInput,
     TaggingOutput,
     TokenUsage,
@@ -48,9 +48,7 @@ class GeminiActivityTagger(ActivityTagger):
         if usage is not None:
             input_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
             output_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
-            total_tokens = int(
-                getattr(usage, "total_token_count", 0) or (input_tokens + output_tokens)
-            )
+            total_tokens = int(getattr(usage, "total_token_count", 0) or (input_tokens + output_tokens))
             self.last_usage = TokenUsage(
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,

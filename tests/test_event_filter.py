@@ -1,16 +1,11 @@
 """使用模擬場次驗證活動條件篩選，無須連線資料庫或 AI。"""
 
-import sys
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "webhook"))
-
-from search import activity_has_perk, filter_events
 from llm.activity_query import ActivityQuery
+from search import activity_has_perk, filter_events
 
 
 @pytest.mark.parametrize(
@@ -85,8 +80,11 @@ def test_hour_category_matching(query_field, hours_field, category, entries, exp
 def test_combined_filters_preserve_order_and_input():
     """文字、代碼、福利與兩種時數同時生效，並保留符合場次的排序及原始清單。"""
     first = {
-        "title": "AI 講座", "host": "文學院", "mode": "online",
-        "registration_method": "none", "learning_passport_condition": "both",
+        "title": "AI 講座",
+        "host": "文學院",
+        "mode": "online",
+        "registration_method": "none",
+        "learning_passport_condition": "both",
         "perks": "提供便當",
         "learning_passport_hours": [{"category": "人文藝術", "hours": 3}],
         "soft_skill_hours": [{"category": "跨域整合", "hours": 1}],
@@ -95,9 +93,14 @@ def test_combined_filters_preserve_order_and_input():
     excluded = {**first, "mode": "onsite"}
     events = [second, excluded, first]
     query = ActivityQuery(
-        period="next_week", title="ai", host="文學", mode="online",
-        registration_method="none", learning_passport_condition="both",
-        perks=["便當"], learning_passport_category="人文藝術",
+        period="next_week",
+        title="ai",
+        host="文學",
+        mode="online",
+        registration_method="none",
+        learning_passport_condition="both",
+        perks=["便當"],
+        learning_passport_category="人文藝術",
         soft_skill_category="跨域整合",
     )
 

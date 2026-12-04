@@ -6,16 +6,15 @@ from urllib.parse import urlsplit
 
 from linebot.v3.messaging import FlexContainer, FlexMessage, TextMessage
 
-
 BURGUNDY = "#800020"
 WHITE = "#FFFFFF"
 INK = "#271E23"
 MUTED = "#8C7F86"
-MAX_ACTIVITY_CARDS = 8   # carousel 最多 12 張，留餘裕
-MAX_SESSIONS_SHOWN = 3   # 一張卡最多列幾個場次，太多會讓整排卡片一起變高
-MAX_TITLE_CHARS = 30     # 標題超過就截斷加「…」
-MAX_FIELD_CHARS = 60     # 地點、福利等欄位上限，避免單張卡片超過 LINE 的 10 KB
-MAX_URI_CHARS = 1000     # LINE uri action 上限
+MAX_ACTIVITY_CARDS = 8  # carousel 最多 12 張，留餘裕
+MAX_SESSIONS_SHOWN = 3  # 一張卡最多列幾個場次，太多會讓整排卡片一起變高
+MAX_TITLE_CHARS = 30  # 標題超過就截斷加「…」
+MAX_FIELD_CHARS = 60  # 地點、福利等欄位上限，避免單張卡片超過 LINE 的 10 KB
+MAX_URI_CHARS = 1000  # LINE uri action 上限
 
 REGISTRATION_LABELS = {
     "open": "開放報名",
@@ -74,22 +73,18 @@ def _activity_url(sessions: list[dict]) -> str | None:
 def _registration(session: dict) -> str | None:
     """報名狀態；名額已滿時一律顯示「已額滿」，不採信可能過時的 registration_status。"""
     cap, cnt = session.get("capacity"), session.get("registered_count")
-    has_count = cap is not None and cnt is not None
-    if has_count and cnt >= cap:
+    status = REGISTRATION_LABELS.get(session.get("registration_status") or "")
+    if cap is None or cnt is None:
+        return status
+    if cnt >= cap:
         return "已額滿"
-    status = REGISTRATION_LABELS.get(session.get("registration_status"))
-    if has_count:
-        seats = f"{float(cnt):g}/{float(cap):g} 人"
-        return f"{status}（{seats}）" if status else seats
-    return status
+    seats = f"{float(cnt):g}/{float(cap):g} 人"
+    return f"{status}（{seats}）" if status else seats
 
 
 def _passport_credits(session: dict) -> str | None:
     """學習護照時數，略過 0 小時的類別。"""
-    entries = [
-        entry for entry in session.get("learning_passport_hours") or []
-        if float(entry.get("hours") or 0) > 0
-    ]
+    entries = [entry for entry in session.get("learning_passport_hours") or [] if float(entry.get("hours") or 0) > 0]
     if not entries:
         return None
     return "、".join(f"{entry['category']} {float(entry['hours']):g} 小時" for entry in entries)
@@ -150,13 +145,15 @@ def _activity_card(sessions: list[dict], label: str) -> dict:
             "type": "box",
             "layout": "vertical",
             "backgroundColor": WHITE,
-            "contents": [{
-                "type": "button",
-                "style": "primary",
-                "height": "sm",
-                "color": BURGUNDY,
-                "action": {"type": "uri", "label": "查看活動", "uri": url},
-            }],
+            "contents": [
+                {
+                    "type": "button",
+                    "style": "primary",
+                    "height": "sm",
+                    "color": BURGUNDY,
+                    "action": {"type": "uri", "label": "查看活動", "uri": url},
+                }
+            ],
         }
     return card
 

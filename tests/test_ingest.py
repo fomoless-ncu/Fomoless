@@ -16,7 +16,6 @@ import pytest
 from moto import mock_aws
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO))
 
 from shared.build_layer import LAYER_MODULES, build_layer  # noqa: E402
 from shared.seed import create_local_table  # noqa: E402
@@ -138,7 +137,7 @@ def test_single_dict_file_is_accepted(aws):
 
 def test_utf8_bom_is_accepted(aws):
     s3, table = aws
-    body = "﻿".encode("utf-8") + json.dumps(portal_items(), ensure_ascii=False).encode("utf-8")
+    body = "﻿".encode() + json.dumps(portal_items(), ensure_ascii=False).encode("utf-8")
     upload(s3, "portal/bom.json", body)
     assert ingest.handler(s3_event("portal/bom.json"), None)["files"][0]["created"] == 3
 

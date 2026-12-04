@@ -1,19 +1,15 @@
 """shared/import_portal.py 的 upsert_events() 測試：用 moto 模擬 DynamoDB，不連真的 AWS。"""
 
-import sys
-from pathlib import Path
 from unittest.mock import patch
 
 import boto3
 import pytest
 from moto import mock_aws
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from shared import import_portal  # noqa: E402
-from shared.import_portal import UpsertResult, upsert_events  # noqa: E402
-from shared.models import Event, Source, Status, make_event_id  # noqa: E402
-from shared.seed import create_local_table  # noqa: E402
+from shared import import_portal
+from shared.import_portal import UpsertResult, upsert_events
+from shared.models import Event, Source, Status, make_event_id
+from shared.seed import create_local_table
 
 TABLE = "fomoless-test-events"
 
@@ -152,9 +148,7 @@ def test_upsert_handles_legacy_item_without_content_hash(table):
 def test_upsert_over_100_events_batches_batch_get_item(table):
     events = [make_event(n) for n in range(1, 251)]
 
-    with patch.object(
-        table.meta.client, "batch_get_item", wraps=table.meta.client.batch_get_item
-    ) as spy_get:
+    with patch.object(table.meta.client, "batch_get_item", wraps=table.meta.client.batch_get_item) as spy_get:
         first_result = upsert_events(table, events)
 
     assert first_result == UpsertResult(created=250, updated=0, skipped=0)
@@ -192,8 +186,10 @@ def test_upsert_retries_unprocessed_keys(table):
             resp["UnprocessedKeys"] = {TABLE: {"Keys": [{"event_id": held_back["event_id"]}]}}
         return resp
 
-    with patch.object(table.meta.client, "batch_get_item", side_effect=flaky_batch_get), \
-            patch.object(import_portal.time, "sleep") as fake_sleep:
+    with (
+        patch.object(table.meta.client, "batch_get_item", side_effect=flaky_batch_get),
+        patch.object(import_portal.time, "sleep") as fake_sleep,
+    ):
         result = upsert_events(
             table,
             [
@@ -214,9 +210,11 @@ def test_upsert_gives_up_after_max_retries_with_backoff(table):
     def always_unprocessed(**kwargs):
         return {"Responses": {TABLE: []}, "UnprocessedKeys": kwargs["RequestItems"]}
 
-    with patch.object(table.meta.client, "batch_get_item", side_effect=always_unprocessed) as spy_get, \
-            patch.object(import_portal.time, "sleep") as fake_sleep, \
-            pytest.raises(RuntimeError, match="重試"):
+    with (
+        patch.object(table.meta.client, "batch_get_item", side_effect=always_unprocessed) as spy_get,
+        patch.object(import_portal.time, "sleep") as fake_sleep,
+        pytest.raises(RuntimeError, match="重試"),
+    ):
         upsert_events(table, [make_event(1, title="新標題")])
 
     retries = import_portal.BATCH_GET_MAX_RETRIES
