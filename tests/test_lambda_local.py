@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))  # shared.privacy；直接執行 pytest 時也能�
 sys.path.insert(0, str(ROOT / "backend" / "webhook"))
 
 import app
+import search
 from llm.activity_query import ActivityQuery
 from shared.adapters.portal import from_portal_crawler
 from shared.privacy import MASK, redact_contacts
@@ -31,14 +32,6 @@ SECRET = "local-test-channel-secret"
 # 固定「現在」為月中週三（台北 12:00），本週與下週都在同一個月，
 # 避免月底執行時跨月查兩次，讓 query 呼叫次數不受實際執行日期影響。
 FIXED_NOW = datetime(2026, 11, 11, 4, 0, tzinfo=timezone.utc)
-
-
-class FrozenDatetime(datetime):
-    """只覆寫 now()，其餘行為與 datetime 相同。"""
-
-    @classmethod
-    def now(cls, tz=None):
-        return FIXED_NOW if tz is None else FIXED_NOW.astimezone(tz)
 
 
 def signed_event(text: str, encoded: bool = False) -> dict:
@@ -82,7 +75,7 @@ def local_services(monkeypatch, request):
     }
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setattr(app, "EVENTS_TABLE", "local-test-events")
+    monkeypatch.setattr(search, "EVENTS_TABLE", "local-test-events")
     caches = (app.get_secret, app.get_parser, app.get_line_config, app.get_query_parser)
     for cached in caches:
         cached.cache_clear()
@@ -91,7 +84,7 @@ def local_services(monkeypatch, request):
     now = getattr(request, "param", FIXED_NOW)
     clock = Mock(wraps=datetime)
     clock.now.return_value = now
-    monkeypatch.setattr(app, "datetime", clock)
+    monkeypatch.setattr(search, "datetime", clock)
     start, _ = week_range(now)
     next_monday = start + timedelta(days=7 - start.weekday())
     matching = {
@@ -103,11 +96,11 @@ def local_services(monkeypatch, request):
     table.query.return_value = {"Items": [matching, {**matching, "title": "管理學院講座", "host": "管理學院"}]}
     query = ActivityQuery(period="next_week", host="文學院", perks=["便當"])
 
-    with patch.object(app.boto3, "resource") as dynamodb, \
+    with patch.object(search.boto3, "resource") as dynamodb, \
          patch.object(app, "MessagingApi") as messaging, \
          patch("llm.gemini_query.genai.Client") as gemini, \
          patch("llm.azure_query.OpenAI") as azure, \
-         patch.object(app, "query_bounds", wraps=app.query_bounds) as bounds:
+         patch.object(search, "query_bounds", wraps=search.query_bounds) as bounds:
         dynamodb.return_value.Table.return_value = table
         gemini_client = gemini.return_value.__enter__.return_value
         gemini_client.models.generate_content.return_value.text = query.model_dump_json()
@@ -210,6 +203,28 @@ def test_week_query_reads_both_months(local_services):
     assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
     assert local_services["table"].query.call_count == 2
     local_services["messaging"].return_value.reply_message.assert_called_once()
+
+
+def test_this_week_tag_query_replies_with_matching_flex_card(local_services):
+    tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
+    matching = {
+        "title": "職涯分享", "tags": ["講座", "抽獎"],
+        "start_at": (tomorrow + timedelta(hours=13)).isoformat(), "status": "published",
+    }
+    local_services["table"].query.return_value = {
+        "Items": [matching, {**matching, "title": "國際交流", "tags": ["講座"]}],
+    }
+    local_services["gemini_client"].models.generate_content.return_value.text = json.dumps({
+        "period": "this_week", "tags": ["講座", "抽獎"],
+    })
+
+    response = app.handler(signed_event("這週有抽獎的講座嗎？"), None)
+
+    assert response["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    message = request.messages[0].to_dict()
+    assert message["type"] == "flex"
+    assert any(part.get("text") == "職涯分享" for part in message["contents"]["body"]["contents"])
 
 
 @pytest.mark.parametrize("text", ["本週活動", "這週有什麼活動", " 這週有什麼活動？ "])

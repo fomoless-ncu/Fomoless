@@ -1,5 +1,7 @@
 """檢查 template.yaml 的 S3 ingest bucket 與匯入 Lambda 設定（不連 AWS，只解析範本）。"""
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,21 @@ TEMPLATE = Path(__file__).resolve().parent.parent / "template.yaml"
 @pytest.fixture(scope="module")
 def resources():
     return load(str(TEMPLATE))["Resources"]
+
+
+def test_webhook_layer_makes_tag_catalog_importable(resources, tmp_path):
+    webhook = resources["LineWebhookFunction"]["Properties"]
+    layer_ref = webhook["Layers"][0]["Ref"]
+    layer_source = TEMPLATE.parent / resources[layer_ref]["Properties"]["ContentUri"]
+    subprocess.run([sys.executable, str(layer_source / "build_layer.py"), str(tmp_path)], check=True)
+    subprocess.run(
+        [sys.executable, "-I", "-c", (
+            "import sys; sys.path[:0] = sys.argv[1:]; "
+            "from app import handler; from llm.activity_query import ActivityQuery; "
+            "assert callable(handler); ActivityQuery(period='this_week', tags=['講座'])"
+        ), str(TEMPLATE.parent / webhook["CodeUri"]), str(tmp_path / "python")],
+        check=True,
+    )
 
 
 def test_ingest_bucket_name_matches_crawler_upload_policy(resources):
