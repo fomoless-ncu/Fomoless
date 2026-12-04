@@ -1,5 +1,6 @@
 import datetime
 import logging
+import re
 
 from pydantic import ValidationError
 
@@ -16,6 +17,30 @@ from shared.models import (
     TAG_CATALOG,
     make_event_id,
 )
+
+# Portal 沒有「實體／線上」欄位，從地點欄判斷（#41）。比對前會先轉小寫。
+ONLINE_LOCATION_KEYWORDS: tuple[str, ...] = (
+    "線上", "webex", "google meet", "meet.google", "teams", "zoom", "youtube", "直播", "online",
+)
+# 含線上字樣但其實不是在說「線上進行」的名稱，比對前先拿掉
+ONLINE_FALSE_POSITIVES: tuple[str, ...] = ("線上學習中心",)
+# 線上會議的虛擬空間名稱，不算實體地點（否則「Zoom 線上會議室」會被判成混合）
+VIRTUAL_ROOM_PHRASES: tuple[str, ...] = ("線上會議室", "線上教室", "線上會議", "會議室連結")
+# 實體地點的特徵：建築、教室、教室代號（例如 E1-101、A-107）
+PHYSICAL_PLACE_PATTERN = re.compile(r"館|樓|教室|室|廳|堂|中心|大樓|操場|[A-Za-z]\d*-?\d{3}")
+
+
+def infer_mode(location: str | None) -> Mode:
+    """依地點欄判斷實體、線上或混合。沒有線上字樣一律當實體（Portal 大多是實體活動）。"""
+    text = (location or "").casefold()
+    for phrase in ONLINE_FALSE_POSITIVES:
+        text = text.replace(phrase, "")
+    if not any(keyword in text for keyword in ONLINE_LOCATION_KEYWORDS):
+        return Mode.ONSITE
+    for phrase in VIRTUAL_ROOM_PHRASES:
+        text = text.replace(phrase, "")
+    return Mode.HYBRID if PHYSICAL_PLACE_PATTERN.search(text) else Mode.ONLINE
+
 
 AUDIENCE_MAPPING: dict[str, str] = {
     "students": "學生",
@@ -230,8 +255,7 @@ def from_portal_crawler(item: dict) -> Event:
         views=item.get("views"),
         source=Source.CRAWLER_PORTAL,
         status=Status.PUBLISHED,
-        mode=Mode.ONSITE,
-        # there's no possible ways to detect if an event is held online; using ONSTIE as default for now
+        mode=infer_mode(item.get("location")),
         tags=tags,
     )
 
