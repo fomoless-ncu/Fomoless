@@ -74,7 +74,7 @@ cfn-lint template.yaml      # 有改 template.yaml 才需要
 1. 每個任務一張 issue（範本「開發任務」），指派負責人。
 2. 從最新的 `develop` 開分支：`feature/`、`fix/`、`chore/`、`docs/`、`refactor/`。
 3. commit 用 Conventional Commits，一行英文：`feat: add open-registration query`。
-4. PR 發到 `develop`，說明第一行寫 `Closes #issue`，照範本填。PR 盡量在 400 行以內，大功能拆小。
+4. PR 發到 `develop`，照範本填。說明第一行：完成整張 issue 寫 `Closes #issue`，只做一部分（例如追蹤 issue 拆成多個 PR）寫 `Refs #issue`，避免第一個 PR 合併就提早關掉 issue。PR 盡量在 400 行以內，大功能拆小。
 5. PR 說明要寫：做了什麼、為什麼、**怎麼驗證的**（跑了哪些指令、結果是什麼）、跟其他 PR 或 issue 的關係。
 6. 1 人 approve 後 squash merge；合併到 `develop` 會自動部署 dev。
 
