@@ -464,3 +464,83 @@ def test_empty_database_result(local_services):
     assert app.handler(signed_event("下週文學院的活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     assert request.messages[0].text == "下週沒有符合查詢條件的活動。"
+
+
+# ---------------------------------------------------------------------
+# #47 開放報名中與新上架
+# ---------------------------------------------------------------------
+def upcoming_items(local_services, *events):
+    """接下來 30 天會跨兩個月查兩次：第一個月回傳活動，第二個月回傳空的。"""
+    local_services["table"].query.side_effect = [{"Items": list(events)}, {"Items": []}]
+    local_services["table"].query.return_value = None
+
+
+def session(title, days, **fields):
+    start, _ = week_range(FIXED_NOW + timedelta(days=days))
+    return {"title": title, "status": "published", "start_at": (start + timedelta(hours=13)).isoformat(), **fields}
+
+
+def reply_text(local_services) -> str:
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    return json.dumps(request.messages[0].to_dict(), ensure_ascii=False)
+
+
+@pytest.mark.parametrize("text", ["有開放報名的活動嗎？", "還能報名的活動", "開放報名中的活動"])
+def test_open_registration_query_lists_only_open_sessions_without_ai(local_services, text):
+    """問卷：「問這週有什麼活動可能已經截止」→ 只列還能報名的，下個月的也查得到。"""
+    upcoming_items(
+        local_services,
+        session("下個月工作坊", 20, registration_status="open",
+                registration_start="2026-11-01T12:00:00+08:00", registration_end="2026-12-01T12:00:00+08:00"),
+        session("已截止講座", 2, registration_status="closed"),
+        session("額滿說明會", 3, registration_status="open", capacity=30, registered_count=30),
+    )
+
+    assert app.handler(signed_event(text), None)["statusCode"] == 200
+    reply = reply_text(local_services)
+    assert "下個月工作坊" in reply
+    assert "已截止講座" not in reply and "額滿說明會" not in reply
+    assert "接下來 30 天開放報名中" in reply
+    local_services["gemini"].assert_not_called()
+    assert local_services["table"].query.call_count == 2    # 11 月與 12 月
+
+
+def test_newly_listed_query_without_ai(local_services):
+    """問卷：「改成新上架的活動可能比較適合」→ 7 天內第一次收錄的活動。"""
+    upcoming_items(
+        local_services,
+        session("剛上架", 10, created_at="2026-11-10T09:00:00+08:00"),
+        session("上個月上架", 5, created_at="2026-10-20T09:00:00+08:00"),
+    )
+
+    assert app.handler(signed_event("新上架的活動"), None)["statusCode"] == 200
+    reply = reply_text(local_services)
+    assert "剛上架" in reply and "上個月上架" not in reply
+    assert "接下來 30 天新上架" in reply
+    local_services["gemini"].assert_not_called()
+
+
+def test_open_registration_with_no_match_says_so(local_services):
+    upcoming_items(local_services, session("已截止講座", 2, registration_status="closed"))
+
+    assert app.handler(signed_event("有開放報名的活動嗎"), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    assert request.messages[0].text == "接下來 30 天開放報名中沒有符合查詢條件的活動。"
+
+
+def test_llm_parsed_registration_condition_is_applied(local_services):
+    """LLM 解析出「這週」＋「還能報名」時，只查本週並套用報名狀態。"""
+    local_services["table"].query.return_value = {"Items": [
+        session("本週開放", 1, registration_status="open", registration_end="2026-11-20T12:00:00+08:00"),
+        session("本週截止", 2, registration_status="closed"),
+    ]}
+    local_services["gemini_client"].models.generate_content.return_value.text = json.dumps({
+        "period": "this_week", "tags": ["講座"], "registration_open": True,
+    })
+    for item in local_services["table"].query.return_value["Items"]:
+        item["tags"] = ["講座"]
+
+    assert app.handler(signed_event("這週還能報名的講座"), None)["statusCode"] == 200
+    reply = reply_text(local_services)
+    assert "本週開放" in reply and "本週截止" not in reply
+    assert "接下來 7 天開放報名中" in reply
