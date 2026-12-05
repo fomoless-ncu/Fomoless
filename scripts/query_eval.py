@@ -52,9 +52,12 @@ def score(cases: list[dict], results: list[dict[str, Any] | Exception]) -> dict[
     """計算完全符合率、各欄位正確率與答錯清單。
 
     欄位正確率只算「答案或實際結果其中一邊不是預設值」的欄位，避免一堆 null 對 null 把分數灌高。
+    逾時或解析失敗的題目，答案裡有指定的欄位也算進分母、記為答錯：
+    學生在這些題目一樣拿不到正確條件，跳過會高估正確率。
     """
     defaults = normalize({"period": "this_week"})
     exact = 0
+    parsed = 0
     field_total: Counter[str] = Counter()
     field_correct: Counter[str] = Counter()
     misses: list[dict[str, Any]] = []
@@ -63,7 +66,11 @@ def score(cases: list[dict], results: list[dict[str, Any] | Exception]) -> dict[
         options = alternatives(case)
         if isinstance(result, Exception):
             misses.append({"text": case["text"], "error": type(result).__name__})
+            for key, value in options[0].items():
+                if key == "period" or value != defaults[key]:
+                    field_total[key] += 1
             continue
+        parsed += 1
         if result in options:
             exact += 1
         else:
@@ -79,6 +86,7 @@ def score(cases: list[dict], results: list[dict[str, Any] | Exception]) -> dict[
     return {
         "total": len(cases),
         "exact": exact,
+        "parsed": parsed,
         "fields": {key: (field_correct[key], field_total[key]) for key in sorted(field_total)},
         "misses": misses,
     }
@@ -115,7 +123,8 @@ def main() -> int:
 
     report = score(cases, results)
     print(f"\n## 完全符合：{report['exact']}/{report['total']}（{report['exact'] / report['total']:.0%}）")
-    print("\n## 各欄位正確率")
+    print(f"## 解析成功：{report['parsed']}/{report['total']}（逾時、API 錯誤、不符合 schema 算失敗）")
+    print("\n## 各欄位正確率（解析失敗的題目，答案有指定的欄位算答錯）")
     for key, (correct, total) in report["fields"].items():
         print(f"  {key:<28} {correct}/{total}")
     print("\n## 答錯的題目")

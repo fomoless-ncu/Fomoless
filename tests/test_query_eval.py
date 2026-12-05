@@ -66,6 +66,23 @@ def test_score_reports_field_differences_and_errors():
     assert report["misses"][0] == {"text": "錯一欄", "diff": {"host": ("文學院", "管理學院")}}
     assert report["misses"][1] == {"text": "逾時", "error": "TimeoutError"}
     assert report["fields"]["host"] == (0, 1)
+    assert report["parsed"] == 1
+
+
+def test_failed_cases_count_against_field_accuracy():
+    """兩題都指定 host，一題答對、一題逾時：host 是 1/2，不是 1/1。"""
+    cases = [
+        {"text": "答對", "expected": {"period": "this_week", "host": "文學院"}},
+        {"text": "逾時", "expected": {"period": "next_week", "host": "文學院"}},
+    ]
+    results = [normalize({"period": "this_week", "host": "文學院"}), TimeoutError()]
+
+    report = score(cases, results)
+
+    assert report["fields"]["host"] == (1, 2)
+    assert report["fields"]["period"] == (1, 2)
+    assert "tags" not in report["fields"]          # 答案沒指定的欄位，失敗時也不計
+    assert (report["parsed"], report["exact"]) == (1, 1)
 
 
 def test_field_accuracy_ignores_fields_both_left_empty():
