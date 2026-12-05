@@ -29,5 +29,6 @@ updates:
     commit-message:
       prefix: "ci"
     groups:
-      actions:
+      actions-minor-patch:
         patterns: ["*"]
+        update-types: [minor, patch]   # major 和 pip 一樣各自一個 PR
