@@ -14,8 +14,8 @@ MUTED = "#8C7F86"
 MAX_ACTIVITY_CARDS = 8   # carousel 最多 12 張，留餘裕
 MAX_SESSIONS_SHOWN = 3   # 一張卡最多列幾個場次，太多會讓整排卡片一起變高
 MAX_TITLE_CHARS = 30     # 標題超過就截斷加「…」
-MAX_FIELD_CHARS = 60     # 地點、福利等欄位上限，避免單張卡片超過 LINE 的 10 KB
-MAX_URI_CHARS = 1000     # LINE uri action 上限
+MAX_FIELD_CHARS = 60     # 地點、福利等欄位上限，控制卡片大小（LINE 官方：單張 30 KB、輪播 50 KB）
+MAX_URI_CHARS = 1000     # 按鈕網址上限，比 LINE 官方 uri action 的 10,000 字保守
 GOOGLE_CALENDAR_URL = "https://calendar.google.com/calendar/render"
 DEFAULT_EVENT_MINUTES = 60   # 沒有結束時間的場次，加進行事曆時預設 1 小時
 
@@ -44,11 +44,17 @@ def _text(value: str, **style: str) -> dict:
 
 
 def _session_time(session: dict) -> str:
-    start = datetime.fromisoformat(session["start_at"])
-    end_at = session.get("end_at")
-    if not end_at:
+    """場次時間文字；時間格式損壞時顯示「時間待確認」，不讓整張卡片組不出來。"""
+    try:
+        start = datetime.fromisoformat(session["start_at"])
+    except (KeyError, TypeError, ValueError):
+        return "時間待確認"
+    try:
+        end = datetime.fromisoformat(session["end_at"]) if session.get("end_at") else None
+    except (TypeError, ValueError):
+        end = None
+    if end is None:
         return f"{start:%m/%d %H:%M}"
-    end = datetime.fromisoformat(end_at)
     end_format = "%H:%M" if end.date() == start.date() else "%m/%d %H:%M"
     return f"{start:%m/%d %H:%M}–{end:{end_format}}"
 
@@ -200,8 +206,9 @@ def _activity_card(sessions: list[dict], label: str) -> dict:
             "color": BURGUNDY,
             "action": {"type": "uri", "label": "查看活動", "uri": url},
         })
-    # 多場次時加的是最近一場，和上面「以下資訊以最近一場為準」一致
-    if calendar_url := google_calendar_url(first, url):
+    # 多場次時加的是最近一場，和上面「以下資訊以最近一場為準」一致；
+    # 說明裡的活動連結也只用這一場自己的，不借用其他場次的網址
+    if calendar_url := google_calendar_url(first, _activity_url([first])):
         buttons.append({
             "type": "button",
             "style": "secondary",

@@ -88,3 +88,24 @@ def test_multi_session_card_uses_earliest_session():
     uri = card["footer"]["contents"][-1]["action"]["uri"]
 
     assert query_of(uri)["text"] == "CPR 第一場"
+
+
+def test_broken_start_time_still_shows_activity_button():
+    """開始時間損壞時卡片照樣組得出來：保留「查看活動」，不顯示行事曆。"""
+    card = _activity_card([session(start_at="下週三下午", info_url="https://example.org/activity/1")], "接下來 7 天")
+
+    assert [b["action"]["label"] for b in card["footer"]["contents"]] == ["查看活動"]
+    assert "時間待確認" in str(card["body"])
+
+
+def test_calendar_does_not_borrow_link_from_another_session():
+    """只有第二場有網址時，第一場的行事曆說明不帶第二場的連結。"""
+    first = session(title="CPR 第一場")
+    second = session(title="CPR 第二場", start_at="2026-12-11T14:00:00+08:00",
+                     info_url="https://example.org/activity/2")
+
+    buttons = _activity_card([first, second], "接下來 7 天")["footer"]["contents"]
+
+    assert [b["action"]["label"] for b in buttons] == ["查看活動", "加入行事曆"]
+    query = query_of(buttons[1]["action"]["uri"])
+    assert query["text"] == "CPR 第一場" and "details" not in query
