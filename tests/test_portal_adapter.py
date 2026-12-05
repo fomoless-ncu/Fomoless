@@ -267,10 +267,14 @@ def test_list_fields_none_become_empty():
         ("線上授課", "online"),
         ("YouTube 直播", "online"),
         ("Zoom 線上會議室", "online"),  # 「會議室」是虛擬空間，不算實體地點
+        ("Zoom 會議室", "online"),      # 平台名稱後的「會議室」也是虛擬空間，不能因為「室」判成混合
+        ("Teams 會議", "online"),
         # 實體地點加線上
         ("國際會議廳＋線上直播", "hybrid"),
         ("工程五館 E1-101 / Teams 同步", "hybrid"),
         ("大禮堂（同步直播）", "hybrid"),
+        ("線上學習中心＋Zoom 同步", "hybrid"),   # 名稱含「線上」的實體地點，加上真的線上
+        ("工程五館 E1-101（Zoom 會議室同步）", "hybrid"),
         # 實體
         ("文學一館A-107文學院學士班巢映電影空間", "onsite"),
         ("線上學習中心", "onsite"),  # 名稱含「線上」的實體地點

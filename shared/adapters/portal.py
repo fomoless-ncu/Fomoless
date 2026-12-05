@@ -22,24 +22,31 @@ from shared.models import (
 ONLINE_LOCATION_KEYWORDS: tuple[str, ...] = (
     "線上", "webex", "google meet", "meet.google", "teams", "zoom", "youtube", "直播", "online",
 )
-# 含線上字樣但其實不是在說「線上進行」的名稱，比對前先拿掉
+# 含線上字樣但其實是實體地點的名稱：判斷線上訊號時拿掉，判斷實體地點時保留
 ONLINE_FALSE_POSITIVES: tuple[str, ...] = ("線上學習中心",)
-# 線上會議的虛擬空間名稱，不算實體地點（否則「Zoom 線上會議室」會被判成混合）
-VIRTUAL_ROOM_PHRASES: tuple[str, ...] = ("線上會議室", "線上教室", "線上會議", "會議室連結")
+# 線上平台的虛擬空間（Zoom 會議室、Teams 會議、線上教室），不算實體地點
+VIRTUAL_ROOM_PATTERN = re.compile(
+    r"(?:線上|視訊|zoom|webex|teams|google meet|meet)\s*(?:會議室|教室|會議|直播間)|會議室連結"
+)
 # 實體地點的特徵：建築、教室、教室代號（例如 E1-101、A-107）
 PHYSICAL_PLACE_PATTERN = re.compile(r"館|樓|教室|室|廳|堂|中心|大樓|操場|[A-Za-z]\d*-?\d{3}")
 
 
 def infer_mode(location: str | None) -> Mode:
-    """依地點欄判斷實體、線上或混合。沒有線上字樣一律當實體（Portal 大多是實體活動）。"""
+    """依地點欄判斷實體、線上或混合。沒有線上字樣一律當實體（Portal 大多是實體活動）。
+
+    線上訊號和實體地點分開判斷，各自只拿掉會誤判的部分：
+      - 線上訊號：拿掉「線上學習中心」這類名稱含「線上」的實體地點
+      - 實體地點：拿掉「Zoom 會議室」這類虛擬空間，但保留「線上學習中心」
+    """
     text = (location or "").casefold()
+    online_text = text
     for phrase in ONLINE_FALSE_POSITIVES:
-        text = text.replace(phrase, "")
-    if not any(keyword in text for keyword in ONLINE_LOCATION_KEYWORDS):
+        online_text = online_text.replace(phrase, "")
+    if not any(keyword in online_text for keyword in ONLINE_LOCATION_KEYWORDS):
         return Mode.ONSITE
-    for phrase in VIRTUAL_ROOM_PHRASES:
-        text = text.replace(phrase, "")
-    return Mode.HYBRID if PHYSICAL_PLACE_PATTERN.search(text) else Mode.ONLINE
+    physical_text = VIRTUAL_ROOM_PATTERN.sub("", text)
+    return Mode.HYBRID if PHYSICAL_PLACE_PATTERN.search(physical_text) else Mode.ONLINE
 
 
 AUDIENCE_MAPPING: dict[str, str] = {
