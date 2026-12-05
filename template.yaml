@@ -14,6 +14,7 @@
 #   6. SharedPythonLayer：shared/ 的共用模組（Event 模型、個資遮蔽、Portal 轉換、upsert）
 #   7. IngestFunction：portal/*.json 一上傳就轉換並寫入 EventsTable（程式在 backend/ingest/app.py）
 #   8. 匯入失敗的 DLQ 與告警：IngestDLQ、AlarmTopic、IngestFailedAlarm、IngestStaleAlarm
+#   9. Dashboard：Lambda／DLQ 指標與 LLM 失敗、Jev 路由、匯入結果的 Logs Insights 統計
 #
 # AI 查詢設定：
 #   透過部署參數選擇 Azure／Gemini 與模型；預設使用 Gemini 解析活動查詢。
@@ -391,6 +392,102 @@ Resources:
       AlarmActions: [!Ref AlarmTopic]
       OKActions: [!Ref AlarmTopic]
 
+  # -------------------------------------------------------------------
+  # 8. 儀表板（#57）：CloudWatch → Dashboards → fomoless-{Stage}
+  #    上半部是 Lambda／SQS 內建指標；下半部用 Logs Insights 直接統計現有 log，不用另外送自訂指標。
+  #    Lambda 的 log 是 JSON 格式（Globals.LoggingConfig），程式的 log 文字在 message 欄位。
+  # -------------------------------------------------------------------
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub fomoless-${Stage}
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric", "x": 0, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "LINE webhook：呼叫、錯誤、限流（每 5 分鐘）",
+                "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 300,
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "${LineWebhookFunction}"],
+                  [".", "Errors", ".", "."],
+                  [".", "Throttles", ".", "."]
+                ]
+              }
+            },
+            {
+              "type": "metric", "x": 12, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "LINE webhook：處理時間（毫秒）",
+                "region": "${AWS::Region}", "view": "timeSeries", "period": 300,
+                "metrics": [
+                  ["AWS/Lambda", "Duration", "FunctionName", "${LineWebhookFunction}", {"stat": "p50", "label": "p50"}],
+                  [".", ".", ".", ".", {"stat": "p95", "label": "p95"}],
+                  [".", ".", ".", ".", {"stat": "Maximum", "label": "最大"}]
+                ]
+              }
+            },
+            {
+              "type": "metric", "x": 0, "y": 6, "width": 8, "height": 6,
+              "properties": {
+                "title": "爬蟲匯入：呼叫、錯誤（每小時）",
+                "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 3600,
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "${IngestFunction}"],
+                  [".", "Errors", ".", "."]
+                ]
+              }
+            },
+            {
+              "type": "metric", "x": 8, "y": 6, "width": 8, "height": 6,
+              "properties": {
+                "title": "爬蟲匯入：處理時間（毫秒），接近紅線代表快逾時",
+                "region": "${AWS::Region}", "view": "timeSeries", "period": 3600,
+                "metrics": [
+                  ["AWS/Lambda", "Duration", "FunctionName", "${IngestFunction}", {"stat": "p95", "label": "p95"}],
+                  [".", ".", ".", ".", {"stat": "Maximum", "label": "最大"}]
+                ],
+                "annotations": {"horizontal": [{"label": "timeout 120 秒", "value": 120000, "color": "#d62728"}]}
+              }
+            },
+            {
+              "type": "metric", "x": 16, "y": 6, "width": 8, "height": 6,
+              "properties": {
+                "title": "匯入失敗佇列（DLQ）積壓：大於 0 代表有檔案重試後仍失敗",
+                "region": "${AWS::Region}", "view": "timeSeries", "stat": "Maximum", "period": 300,
+                "metrics": [
+                  ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${IngestDLQ.QueueName}"]
+                ]
+              }
+            },
+            {
+              "type": "log", "x": 0, "y": 12, "width": 12, "height": 6,
+              "properties": {
+                "title": "查詢處理問題（每天）：LLM 解析失敗、查詢失敗、Flex 退回文字、簽章錯誤",
+                "region": "${AWS::Region}", "view": "table",
+                "query": "SOURCE '${WebhookLogGroup}' | fields @timestamp, message | filter message like /Activity parsing failed|Activity query failed|Flex reply failed|Invalid LINE signature/ | parse message /(?<problem>Activity parsing failed|Activity query failed|Flex reply failed|Invalid LINE signature)/ | stats count() as times by problem, bin(1d) as day | sort day desc"
+              }
+            },
+            {
+              "type": "log", "x": 12, "y": 12, "width": 12, "height": 6,
+              "properties": {
+                "title": "Jev 輸入路由：意圖 × 判斷來源（rule 規則／jev 模型／fallback 退回查詢）",
+                "region": "${AWS::Region}", "view": "table",
+                "query": "SOURCE '${WebhookLogGroup}' | fields @timestamp, message | filter message like /Jev route/ | parse message \"Jev route: intent=* source=*\" as intent, source | stats count() as times by intent, source | sort times desc"
+              }
+            },
+            {
+              "type": "log", "x": 0, "y": 18, "width": 24, "height": 6,
+              "properties": {
+                "title": "最近 20 次爬蟲匯入結果",
+                "region": "${AWS::Region}", "view": "table",
+                "query": "SOURCE '${IngestLogGroup}' | fields @timestamp, message | filter message like /匯入完成/ | parse message \"匯入完成 *：共 * 筆，成功 *、跳過 *；新增 *、更新 *、沒變 *\" as file, total, converted, skipped, created, updated, unchanged | display @timestamp, file, total, converted, skipped, created, updated, unchanged | sort @timestamp desc | limit 20"
+              }
+            }
+          ]
+        }
+
 # ---------------------------------------------------------------------
 # 輸出：部署完成後印在終端機上的資訊
 # ---------------------------------------------------------------------
@@ -411,3 +508,6 @@ Outputs:
   AlarmTopicArn:
     Description: SNS topic for alarms; subscribe e-mails manually (see docs/ingest.md)
     Value: !Ref AlarmTopic
+  DashboardUrl:
+    Description: CloudWatch dashboard for the webhook, ingest and LLM health
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/fomoless-${Stage}
