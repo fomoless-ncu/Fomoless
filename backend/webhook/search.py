@@ -87,14 +87,13 @@ def _as_datetime(value) -> datetime | None:
 def is_registration_open(event: dict, now: datetime) -> bool:
     """這個場次現在還能不能報名。
 
-    - 免報名（registration_method=none）：可以直接參加，算開放
     - 報名狀態是截止、額滿、尚未開始：不算
     - 名額已滿：不算（報名狀態是爬蟲當時的值，可能已經過時）
     - 報名截止時間已過、或開始時間還沒到：不算（同上，用時間再確認一次）
+    - 免報名（registration_method=none）：通過上面的排除條件就算開放。
+      爬蟲找不到報名按鈕或表單時也會標成 none，所以不能跳過排除條件直接放行
     - 剩下的情況，報名狀態是開放中，或報名期間明確包含現在，才算開放；資訊不足的不列出
     """
-    if event.get("registration_method") == "none":
-        return True
     status = event.get("registration_status")
     if status in CLOSED_REGISTRATION_STATUSES:
         return False
@@ -109,6 +108,8 @@ def is_registration_open(event: dict, now: datetime) -> bool:
         return False
     if opens is not None and opens > now:
         return False
+    if event.get("registration_method") == "none":
+        return True
     return status == "open" or (opens is not None and closes is not None)
 
 

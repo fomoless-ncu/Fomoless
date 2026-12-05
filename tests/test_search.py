@@ -132,6 +132,11 @@ def open_event(**overrides):
         (open_event(registration_start="2026-12-05T12:00:00+08:00"), False),
         # 免報名可以直接參加
         ({"title": "免報名", "registration_method": "none"}, True),
+        # 爬蟲找不到報名按鈕時也標 none：明確截止或額滿的仍要排除
+        ({"title": "免報名但已截止", "registration_method": "none", "registration_status": "closed"}, False),
+        ({"title": "免報名但已額滿", "registration_method": "none", "capacity": 50, "registered_count": 50}, False),
+        ({"title": "免報名但截止時間已過", "registration_method": "none",
+          "registration_end": "2026-12-04T11:59:00+08:00"}, False),
         # 沒有狀態時，要有明確的報名期間才算
         (open_event(registration_status=None), True),
         (open_event(registration_status=None, registration_end=None), False),
