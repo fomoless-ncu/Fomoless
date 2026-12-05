@@ -1,0 +1,27 @@
+# 依路徑自動指派 reviewer。同一個檔案符合多條規則時，寫在後面的優先。
+# 只會自動送出審查請求；要不要「必須由 code owner 核准」由 branch protection 決定。
+# 分工有變動時直接改這個檔案（發 PR）。
+
+# 預設：組長
+*                                   @Jimmychuyucheng
+
+# LINE Webhook 與 AI
+/backend/webhook/                   @ShiYu0318 @Jimmychuyucheng
+/backend/webhook/llm/               @ShiYu0318 @Ariel-hub-121
+/backend/webhook/activity_flex.py   @GabrielChentw @ShiYu0318
+
+# 匯入流程
+/backend/ingest/                    @Jimmychuyucheng @ShiYu0318
+/shared/                            @Alllen95Wei @Jimmychuyucheng
+/shared/models.py                   @Alllen95Wei @Jimmychuyucheng @ShiYu0318
+
+# 爬蟲與前端
+/crawler/                           @guoundhog @JenYang891009
+/frontend/                          @JenYang891009
+
+# 基礎設施與規範
+/template.yaml                      @Jimmychuyucheng @ShiYu0318
+/samconfig.toml                     @Jimmychuyucheng
+/.github/                           @Jimmychuyucheng @ShiYu0318
+/AGENTS.md                          @ShiYu0318 @Jimmychuyucheng
+/docs/adr/                          @ShiYu0318 @Jimmychuyucheng
