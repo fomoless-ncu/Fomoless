@@ -27,6 +27,7 @@ import re
 import unicodedata
 import urllib.request
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, get_args
 
@@ -86,10 +87,10 @@ HELP_PHRASES = frozenset(map(normalize, (
 )))
 
 # 出現這些字詞就一定是在問活動，不用再問 Jev。
-# 「今天」「明天」「週末」太廣（「今天天氣如何」），刻意不放，交給 Jev 判斷。
+# 期間詞（本週、下週、今天、週末）單獨出現不算：「下週天氣如何」不是在問活動，交給 Jev 判斷。
+# 「下週有講座嗎」有「講座」，仍然直接走活動查詢。
 _ACTIVITY_WORDS = (
     "活動", "講座", "演講", "工作坊", "說明會", "時數", "學習護照", "報名", "名額",
-    "本週", "這週", "本周", "這周", "下週", "下周",
     "便當", "餐點", "點心", "抽獎", "贈品",
 )
 ACTIVITY_SIGNALS = tuple(dict.fromkeys(
@@ -119,14 +120,24 @@ def rule_intent(text: str) -> Intent | None:
 # =====================================================================
 def route_message(
     text: str,
-    classifier: IntentClassifier | None,
+    classifier: IntentClassifier | Callable[[], IntentClassifier | None] | None,
     *,
     min_confidence: float = DEFAULT_MIN_CONFIDENCE,
 ) -> Route:
-    """決定訊息要走哪條路。永遠不會拋出例外，判斷不了就當成活動查詢。"""
+    """決定訊息要走哪條路。永遠不會拋出例外，判斷不了就當成活動查詢。
+
+    classifier 也可以傳「取得分類器的函式」：規則判斷得出來時不會呼叫，
+    不用為了打招呼、問用法去讀金鑰或建立分類器。
+    """
     intent = rule_intent(text)
     if intent is not None:
         return Route(intent, "rule")
+    if classifier is not None and not isinstance(classifier, IntentClassifier):
+        try:
+            classifier = classifier()
+        except Exception as error:
+            logger.warning("Jev unavailable: %s", type(error).__name__)
+            classifier = None
     if classifier is None:
         return Route("activity_query", "fallback")
 
@@ -174,6 +185,7 @@ class JevIntentClassifier(IntentClassifier):
     endpoint 與 model 可以設定：
         TypeSafe 官方：https://api.typesafe.ai/v1/systemone、jev-latest
         OpenRouter：  https://openrouter.ai/api/alpha/decisions、~typesafe/jev-latest
+                     （端點只在 OpenRouter 部落格出現、API 文件沒寫，alpha 版可能變動）
     兩者的請求格式相同（model、state、questions）。
     """
 

@@ -55,7 +55,10 @@ aws ssm put-parameter --name /fomoless/dev/jev-api-key --type SecureString --val
 
 ### 換成 OpenRouter
 
-TypeSafe 官方 API 目前是 early access。也可以用 OpenRouter 的 Jev（請求格式相同），金鑰一樣放在 `jev-api-key`：
+TypeSafe 官方 API 目前是 early access。也可以用 OpenRouter 的 Jev（請求格式相同），金鑰一樣放在 `jev-api-key`。
+注意：模型名稱在 [OpenRouter 模型頁](https://openrouter.ai/typesafe) 查得到，但 `/api/alpha/decisions` 這個端點只出現在
+[OpenRouter 的部落格](https://openrouter.ai/blog/insights/what-is-jev/)，API 文件沒有寫，而且是 alpha 版，可能變動。
+切換後先用 `scripts/jev_eval.py` 跑一次確認能用：
 
 ```bash
 sam deploy --config-env dev --parameter-overrides \

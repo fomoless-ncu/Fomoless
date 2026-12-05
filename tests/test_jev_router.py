@@ -226,3 +226,31 @@ def test_unknown_mode_is_rejected(monkeypatch):
 
     with pytest.raises(ValueError):
         create_intent_classifier(lambda name: "test-key")
+
+
+@pytest.mark.parametrize("text", ["下週天氣如何？", "這週末要幹嘛", "本週好累"])
+def test_period_word_alone_is_left_to_jev(text):
+    """只有期間詞、沒有活動詞的句子交給 Jev，讓它有機會判成 unrelated。"""
+    classifier = FakeClassifier(intent="unrelated")
+
+    assert route_message(text, classifier) == Route("unrelated", "jev", 0.9)
+    assert classifier.calls == [text]
+
+
+def test_classifier_provider_is_not_called_when_rules_decide():
+    """傳入取得分類器的函式時，規則判斷得出來就不建立分類器（不讀金鑰）。"""
+    def provider():
+        raise AssertionError("規則已經判斷出來，不應建立分類器")
+
+    assert route_message("這週有講座嗎", provider) == Route("activity_query", "rule")
+
+
+def test_classifier_provider_is_used_when_rules_cannot_decide():
+    classifier = FakeClassifier(intent="unrelated")
+
+    assert route_message("幫我寫作業", lambda: classifier).intent == "unrelated"
+
+
+@pytest.mark.parametrize("provider", [lambda: None, lambda: (_ for _ in ()).throw(KeyError("jev-api-key"))])
+def test_unavailable_classifier_provider_falls_back(provider):
+    assert route_message("幫我寫作業", provider) == Route("activity_query", "fallback")

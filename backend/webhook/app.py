@@ -137,14 +137,19 @@ def get_query_parser() -> ActivityQueryParser:
 
 
 @lru_cache(maxsize=1)
-def get_intent_classifier() -> IntentClassifier | None:
-    """建立並快取 Jev 輸入路由的分類器。
+def _build_intent_classifier() -> IntentClassifier | None:
+    """建立並快取分類器。lru_cache 不會記住拋出的例外：讀金鑰暫時失敗時，下一則訊息會重試。"""
+    return create_intent_classifier(get_secret)
 
-    沒有設定、還沒拿到金鑰（Parameter Store 沒有 jev-api-key）時回傳 None，只用規則判斷，
-    不影響學生收到回覆。
+
+def get_intent_classifier() -> IntentClassifier | None:
+    """取得 Jev 輸入路由的分類器。
+
+    沒有設定（rules 模式）時回傳 None 並快取；還沒拿到金鑰（Parameter Store 沒有 jev-api-key
+    或暫時讀不到）時回傳 None 但不快取。兩種情況都只用規則判斷，不影響學生收到回覆。
     """
     try:
-        return create_intent_classifier(get_secret)
+        return _build_intent_classifier()
     except Exception as error:
         logger.warning("Jev unavailable, routing with rules only: %s", type(error).__name__)
         return None
@@ -220,7 +225,7 @@ def respond_to_text(text: str) -> str | ActivityReply:
     query = fixed_activity_query(text)
     if query is None:
         # Jev 輸入路由：打招呼、問用法、無關請求直接回固定文字，不花 LLM 和資料庫查詢
-        route = route_message(text, get_intent_classifier(), min_confidence=JEV_MIN_CONFIDENCE)
+        route = route_message(text, get_intent_classifier, min_confidence=JEV_MIN_CONFIDENCE)
         logger.info("Jev route: intent=%s source=%s", route.intent, route.source)
         if route.intent != "activity_query":
             return INTENT_REPLIES[route.intent]

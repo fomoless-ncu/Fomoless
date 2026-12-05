@@ -79,7 +79,7 @@ def local_services(monkeypatch, request):
     monkeypatch.delenv("INTENT_CLASSIFIER", raising=False)   # Jev 輸入路由只用規則，不連外部服務
     caches = (
         app.get_secret, app.get_parser, app.get_line_config, app.get_query_parser,
-        app.get_intent_classifier,
+        app._build_intent_classifier,
     )
     for cached in caches:
         cached.cache_clear()
@@ -517,6 +517,29 @@ def test_jev_without_api_key_routes_with_rules_only(local_services, monkeypatch)
 
     assert app.get_intent_classifier() is None
     assert app.handler(signed_event("你好"), None)["statusCode"] == 200
+
+
+def test_jev_key_failure_is_retried_on_next_message(local_services, monkeypatch):
+    """第一次讀金鑰暫時失敗時不快取 None，Parameter Store 恢復後下一則訊息就能用 Jev。"""
+    monkeypatch.setenv("INTENT_CLASSIFIER", "jev")
+    monkeypatch.delenv("JEV_API_KEY", raising=False)
+    real_get_secret = app.get_secret
+    attempts = []
+
+    def flaky_get_secret(name):
+        if name == "jev-api-key":
+            attempts.append(name)
+            if len(attempts) == 1:
+                raise TimeoutError("SSM 暫時無法連線")
+            return "test-jev-key"
+        return real_get_secret(name)
+
+    monkeypatch.setattr(app, "get_secret", flaky_get_secret)
+
+    assert app.get_intent_classifier() is None
+    assert app.get_intent_classifier() is not None
+    assert app.get_intent_classifier() is app.get_intent_classifier()   # 成功後才快取
+    assert len(attempts) == 2
 
 
 def test_database_failure_does_not_retry_as_keyword_query(local_services):
