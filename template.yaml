@@ -423,13 +423,13 @@ Resources:
                 "region": "${AWS::Region}", "view": "timeSeries", "period": 300,
                 "metrics": [
                   ["AWS/Lambda", "Duration", "FunctionName", "${LineWebhookFunction}", {"stat": "p50", "label": "p50"}],
-                  ["...", {"stat": "p95", "label": "p95"}],
-                  ["...", {"stat": "Maximum", "label": "最大"}]
+                  [".", ".", ".", ".", {"stat": "p95", "label": "p95"}],
+                  [".", ".", ".", ".", {"stat": "Maximum", "label": "最大"}]
                 ]
               }
             },
             {
-              "type": "metric", "x": 0, "y": 6, "width": 12, "height": 6,
+              "type": "metric", "x": 0, "y": 6, "width": 8, "height": 6,
               "properties": {
                 "title": "爬蟲匯入：呼叫、錯誤（每小時）",
                 "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 3600,
@@ -440,7 +440,19 @@ Resources:
               }
             },
             {
-              "type": "metric", "x": 12, "y": 6, "width": 12, "height": 6,
+              "type": "metric", "x": 8, "y": 6, "width": 8, "height": 6,
+              "properties": {
+                "title": "爬蟲匯入：處理時間（毫秒），接近紅線代表快逾時",
+                "region": "${AWS::Region}", "view": "timeSeries", "period": 3600,
+                "metrics": [
+                  ["AWS/Lambda", "Duration", "FunctionName", "${IngestFunction}", {"stat": "p95", "label": "p95"}],
+                  [".", ".", ".", ".", {"stat": "Maximum", "label": "最大"}]
+                ],
+                "annotations": {"horizontal": [{"label": "timeout 120 秒", "value": 120000, "color": "#d62728"}]}
+              }
+            },
+            {
+              "type": "metric", "x": 16, "y": 6, "width": 8, "height": 6,
               "properties": {
                 "title": "匯入失敗佇列（DLQ）積壓：大於 0 代表有檔案重試後仍失敗",
                 "region": "${AWS::Region}", "view": "timeSeries", "stat": "Maximum", "period": 300,

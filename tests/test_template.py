@@ -195,12 +195,25 @@ def _dashboard_widgets(resources):
 def test_dashboard_body_is_valid_json_and_refs_exist(resources):
     widgets, refs = _dashboard_widgets(resources)
 
-    assert len(widgets) == 7
+    assert len(widgets) == 8
     for ref in refs:
         name = ref.split(".")[0]
         assert name.startswith("AWS::") or name in resources, f"儀表板引用了不存在的資源：{ref}"
     for widget in widgets:
         assert {"x", "y", "width", "height"} <= set(widget)
+
+
+def test_dashboard_ingest_timeout_line_matches_function_timeout(resources):
+    """匯入耗時圖的紅線寫死在儀表板裡；改了 IngestFunction 的 Timeout 要一起改。"""
+    widgets, _ = _dashboard_widgets(resources)
+    timeout_ms = resources["IngestFunction"]["Properties"]["Timeout"] * 1000
+    lines = [
+        line["value"]
+        for widget in widgets
+        for line in widget["properties"].get("annotations", {}).get("horizontal", [])
+    ]
+
+    assert lines == [timeout_ms]
 
 
 def test_dashboard_log_queries_match_log_messages_in_code(resources):
