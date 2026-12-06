@@ -67,7 +67,7 @@
 
 ---
 
-## 3. 存取模式與索引規劃
+## 3. 索引規劃與存取模式
 
 ### 3.1 索引結構總覽
 
@@ -78,15 +78,16 @@
 | **`GSI2` (`LineUserIndex`)** | `GSI2PK`: `LINE#<line_id>`（稀疏鍵） | `GSI2SK`: `PROFILE` | `KEYS_ONLY`（含主表 `PK`、`SK`） | LINE Webhook 收到封鎖或指令時反查使用者；未綁定者不寫入 `GSI2PK` |
 | **`GSI3` (`DiscordUserIndex`)** | `GSI3PK`: `DISCORD#<discord_id>`（稀疏鍵） | `GSI3SK`: `PROFILE` | `KEYS_ONLY`（含主表 `PK`、`SK`） | Discord Bot 指令或 DM 發送失敗時反查使用者；未綁定者不寫入 `GSI3PK` |
 
-### 3.2 核心存取模式對照表
+### 3.2 存取模式對照表
 
-| 編號 | 存取場景 | 查詢目標 | 操作方式 | Key Condition / 條件式 |
-| :--- | :--- | :--- | :--- | :--- |
-| **AP-1** | 查詢某位使用者的設定與所有訂閱標籤 | 主表 | `Query` | `PK = "USER#<user_id>"`（若僅需訂閱列表則加 `begins_with(SK, "SUB#")`） |
-| **AP-2** | 週期推播時找出訂閱某標籤的所有人 | `GSI1` | `Query` | `GSI1PK = "TAG#<tag>"` AND `begins_with(GSI1SK, "FREQ#weekly#")`，Filter：`notifications_enabled = true AND (line_id <> :null OR discord_id <> :null)` |
-| **AP-3** | 使用者新增或取消單一標籤訂閱 | 主表 | `PutItem` / `DeleteItem` | `PK = "USER#<user_id>"`, `SK = "SUB#<tag>"` |
-| **AP-4** | LINE Webhook 收到封鎖事件時反查使用者 | `GSI2` | `Query` | `GSI2PK = "LINE#<line_id>"` |
-| **AP-5** | Discord Bot 指令或 DM 無法傳送時反查使用者 | `GSI3` | `Query` | `GSI3PK = "DISCORD#<discord_id>"` |
+| 編號     | 存取場景                                   | 查詢目標 | 操作方式                 | Key Condition / 條件式                                                                                                                                 |
+|:---------|:-------------------------------------------|:---------|:-------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **AP-1** | 查詢某位使用者的設定與所有訂閱標籤         | 主表     | `Query`                  | `PK = "USER#<user_id>"`（若僅需訂閱列表則加 `begins_with(SK, "SUB#")`）                                                                                |
+| **AP-2** | 週期推播時找出訂閱某標籤的所有人           | `GSI1`   | `Query`                  | `GSI1PK = "TAG#<tag>"` AND `begins_with(GSI1SK, "FREQ#weekly#")`，Filter：`notifications_enabled = true AND (line_id <> :null OR discord_id <> :null)` |
+| **AP-3** | 使用者新增或取消單一標籤訂閱               | 主表     | `PutItem` / `DeleteItem` | `PK = "USER#<user_id>"`, `SK = "SUB#<tag>"`                                                                                                            |
+| **AP-4** | LINE Webhook 收到封鎖事件時反查使用者      | `GSI2`   | `Query`                  | `GSI2PK = "LINE#<line_id>"`                                                                                                                            |
+| **AP-5** | Discord Bot 指令或 DM 無法傳送時反查使用者 | `GSI3`   | `Query`                  | `GSI3PK = "DISCORD#<discord_id>"`                                                                                                                      |
+| **AP-6** | 查詢某位使用者在特定「大區塊」下的所有訂閱 | 主表     | `Query`                  | `PK = "USER#<user_id>"` AND `begins_with(SK, "SUB#職涯成長:")`                                                                                         |
 
 ---
 
@@ -97,7 +98,7 @@
    - **明確不儲存**使用者真實姓名、LINE 顯示暱稱、Discord 使用者名稱（Username / Global Name）、大頭貼網址、學號或個人 Email。
 2. **管道封鎖或無法傳送（LINE `unfollow` / Discord DM 關閉）**：
    - **LINE 封鎖官方帳號（`unfollow` Webhook）**：透過 `GSI2`（`GSI2PK = "LINE#<line_id>"`）定位 `USER#<user_id>`，將 `PROFILE` 與所有 `SUB#*` 項目的 `line_id` 設為 `null`，並移除 `GSI2PK` 屬性使其自動脫離稀疏索引。
-   - **Discord 封鎖機器人或關閉私訊（Discord API 回傳 `50007: Cannot send messages to this user`）**：透過 `GSI3`（或已知 `user_id`）定位使用者，將 `PROFILE` 與所有 `SUB#*` 項目的 `discord_id` 設為 `null`，並移除 `GSI3PK` 屬性使其自動脫離稀疏索引。
+   - **Discord 封鎖機器人或關閉私訊**：透過 `GSI3`（或已知 `user_id`）定位使用者，將 `PROFILE` 與所有 `SUB#*` 項目的 `discord_id` 設為 `null`，並移除 `GSI3PK` 屬性使其自動脫離稀疏索引。
    - **多管道獨立降級**：若使用者同時綁定 LINE 與 Discord，其中一個管道失效時僅清除該管道欄位，另一管道仍正常推播；若 `line_id` 與 `discord_id` 皆變為 `null`，則同步將 `notifications_enabled` 設為 `false`，並保留 `SUB#*` 標籤偏好以便日後重新綁定恢復。
 3. **解除訂閱與刪除資料**：
    - **取消單一標籤**：直接對主表執行 `DeleteItem(PK="USER#<user_id>", SK="SUB#<tag>")`，DynamoDB 會自動同步刪除 `GSI1` 對應紀錄。
