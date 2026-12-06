@@ -1,8 +1,7 @@
 # FomoLess 使用者訂閱資料庫設計文件
 
-- **目標路徑**：`docs/user-subscription-design.md`
-- **資料庫服務**：AWS DynamoDB（獨立新表，On-Demand 計費模式）
-- **核心設計目標**：支援「依使用者查訂閱」與「推播時依標籤反查訂閱者」，支援 **LINE** 與 **Discord** 雙推播管道，全程使用 `Query` / `GetItem`，避免全表 `Scan`。
+此設計文件以 AWS DynamoDB 作為資料庫，並以 LINE + Discord 作為推播方式進行設計。
+估價僅供參考。
 
 ---
 
@@ -121,7 +120,7 @@
 ## 6. 讀寫量與費用粗估
 
 ### 6.1 估算基準與假設
-- **計費模式**：AWS DynamoDB **On-Demand**（參考東京區域 `ap-northeast-1` 定價：讀取 `$0.285 / 百萬 RRU`、寫入 `$1.425 / 百萬 WRU`、儲存 `$0.285 / GB-月`）。
+- **計費模式**：AWS DynamoDB **On-Demand**（參考台北區域 `ap-east-2` 定價：讀取 `$0.156 / 百萬 RRU`、寫入 `$0.781 / 百萬 WRU`、儲存 `$0.3125 / GB-月`）。
 - **使用者規模**：500 人；平均每人訂閱 **5 個標籤**。
 - **資料筆數與大小**（納入 `discord_id` 欄位後）：
   - `PROFILE`：500 筆（每筆約 `210 Bytes`）
