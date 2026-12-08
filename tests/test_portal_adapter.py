@@ -285,3 +285,43 @@ def test_list_fields_none_become_empty():
     assert event.sdgs_tags == []
     assert event.soft_skill_hours == []
     assert event.hour_tags == []
+
+
+# #41 依地點欄判斷實體／線上／混合
+@pytest.mark.parametrize(
+    "location, expected",
+    [
+        # 只有線上（11/26 真實資料出現過的寫法）
+        ("線上 Webex", "online"),
+        ("Google Meet", "online"),
+        ("Microsoft Teams", "online"),
+        ("線上授課", "online"),
+        ("YouTube 直播", "online"),
+        ("Zoom 線上會議室", "online"),  # 「會議室」是虛擬空間，不算實體地點
+        ("Zoom 會議室", "online"),      # 平台名稱後的「會議室」也是虛擬空間，不能因為「室」判成混合
+        ("Teams 會議", "online"),
+        # 實體地點加線上
+        ("國際會議廳＋線上直播", "hybrid"),
+        ("工程五館 E1-101 / Teams 同步", "hybrid"),
+        ("大禮堂（同步直播）", "hybrid"),
+        ("線上學習中心＋Zoom 同步", "hybrid"),   # 名稱含「線上」的實體地點，加上真的線上
+        ("工程五館 E1-101（Zoom 會議室同步）", "hybrid"),
+        # 實體
+        ("文學一館A-107文學院學士班巢映電影空間", "onsite"),
+        ("線上學習中心", "onsite"),  # 名稱含「線上」的實體地點
+        ("", "onsite"),
+        (None, "onsite"),
+    ],
+)
+def test_infer_mode_from_location(location, expected):
+    from shared.adapters.portal import infer_mode
+
+    assert infer_mode(location).value == expected
+
+
+def test_portal_event_mode_follows_location():
+    data = _load_sample("learning_passport_2621.json")
+    assert from_portal_crawler(data).mode.value == "onsite"
+
+    data["location"] = "線上 Webex"
+    assert from_portal_crawler(data).mode.value == "online"
