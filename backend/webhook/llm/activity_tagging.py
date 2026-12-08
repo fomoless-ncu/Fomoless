@@ -199,6 +199,11 @@ def build_tagging_input_from_event(
     """從 shared.models.Event（與可選的原始爬蟲 dict）建立 TaggingInput。"""
     raw_fields = (raw_item or {}).get("raw_fields") or {}
     session_desc = raw_fields.get("場次說明") if isinstance(raw_fields, dict) else None
+    # 第一階段離線實驗可傳原始 JSON，優先使用該筆場次說明；
+    # 第二階段匯入已轉成 Event，沒有 raw_item 時改讀保留下來的 session_description。
+    # getattr 保留對既有測試替身／未提供新欄位物件的相容性，後續 builder 仍會遮蔽個資。
+    if not isinstance(session_desc, str):
+        session_desc = getattr(event, "session_description", None)
     return build_tagging_input(
         event_id=event.event_id,
         title=event.title,

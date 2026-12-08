@@ -58,6 +58,14 @@ Parameters:
     Default: ""
     Description: Azure OpenAI deployment name
 
+  # 匯入補標與學生訊息查詢的供應商分開選擇，避免競賽切換 Azure 時影響 LINE 查詢設定。
+  # Azure 的 endpoint／deployment 與 Gemini 的 model 沿用既有部署參數。
+  TaggingAIProvider:
+    Type: String
+    Default: azure
+    AllowedValues: [azure, gemini]
+    Description: AI provider for ingest tagging (independent of LINE query parsing)
+
   # 可以上傳到 IngestBucket 的 IAM 使用者（使用者與 access key 手動建立，不進範本）。
   # dev 由 samconfig.toml 帶入；prod 留空就不建上傳政策，爬蟲帳號無法寫入 prod。
   CrawlerUploaders:
@@ -275,6 +283,22 @@ Resources:
       CompatibleArchitectures: [arm64]
       RetentionPolicy: Delete          # 更新後舊版本自動刪除，不累積
 
+  # 從既有 webhook/llm 模組建置的程式碼 Layer，只有 ingest 需要掛載。
+  # ContentUri 是來源目錄，不代表整包部署；Makefile 的白名單腳本只輸出必要模組。
+  # SDK 由 ingest requirements 安裝，避免在兩個 Layer 重複放置同一套第三方相依。
+  ActivityTaggingLayer:
+    Type: AWS::Serverless::LayerVersion
+    Metadata:
+      BuildMethod: makefile
+      BuildArchitecture: arm64
+    Properties:
+      LayerName: !Sub fomoless-${Stage}-activity-tagging
+      Description: Shared Azure and Gemini tagging interfaces used by ingest
+      ContentUri: backend/webhook/
+      CompatibleRuntimes: [python3.12]
+      CompatibleArchitectures: [arm64]
+      RetentionPolicy: Delete
+
   # -------------------------------------------------------------------
   # 6. 爬蟲 JSON 匯入 Lambda
   #    S3 portal/*.json 上傳 → 轉換 → 遮蔽個資 → upsert 到 EventsTable
@@ -287,9 +311,26 @@ Resources:
       CodeUri: backend/ingest/
       Handler: app.handler
       Description: Converts crawler JSON uploaded to the ingest bucket and upserts events
-      Timeout: 120                     # 一次匯入數百筆＋批次讀寫，比 webhook 的 15 秒長
+      Timeout: 900                     # 匯入時逐筆補標；預留最後 120 秒給規則回退與批次寫入
       Layers:
-        - !Ref SharedPythonLayer
+        - !Ref SharedPythonLayer       # Event、規則轉換、upsert 與 shared.llm_tagging
+        - !Ref ActivityTaggingLayer    # shared.llm_tagging import 的既有 LLM 介面與供應商實作
+
+      Environment:
+        Variables:
+          # 本機程式預設不啟用；部署時明確開啟，故障排查時可關閉並沿用規則匯入。
+          LLM_TAGGING_ENABLED: "true"
+          TAGGING_AI_PROVIDER: !Ref TaggingAIProvider
+          # 單次 SDK timeout 與整批 budget 不同：整批還會檢查 context 的實際剩餘時間。
+          # 所有 S3 Record 共用 780 秒預算；不足以開始下一次呼叫時回退規則並保留重試機會。
+          LLM_TAGGING_TIMEOUT_SECONDS: "10"
+          LLM_TAGGING_BUDGET_SECONDS: "780"
+          GEMINI_MODEL: !Ref GeminiModel
+          AZURE_OPENAI_BASE_URL: !Ref AzureOpenAIBaseUrl
+          AZURE_OPENAI_DEPLOYMENT: !Ref AzureOpenAIDeployment
+          # 雲端不把金鑰寫進範本；空字串會觸發 SSM 讀取，本機 SAM 測試可自行覆寫。
+          GEMINI_API_KEY: ""
+          AZURE_OPENAI_API_KEY: ""
 
       Policies:
         # bucket 名稱用 !Sub 組出來，不能用 !Ref IngestBucket：
@@ -298,6 +339,12 @@ Resources:
             BucketName: !Sub fomoless-${Stage}-ingest-${AWS::AccountId}
         - DynamoDBCrudPolicy:          # upsert 需要 BatchGetItem＋BatchWriteItem
             TableName: !Ref EventsTable
+        # 補標只需要這兩把金鑰，不授權讀取整個 SSM_PREFIX 底下的 LINE 或其他機密。
+        # prefix 與程式的 SSM_PREFIX 對齊；只會依實際選用的供應商讀取其中一個參數。
+        - SSMParameterReadPolicy:
+            ParameterName: !Sub fomoless/${Stage}/azure-openai-api-key
+        - SSMParameterReadPolicy:
+            ParameterName: !Sub fomoless/${Stage}/gemini-api-key
 
       # S3 觸發是非同步呼叫：失敗時 Lambda 自動重試，仍失敗就把事件送到 DLQ
       EventInvokeConfig:

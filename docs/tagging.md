@@ -128,3 +128,62 @@ python -X utf8 scripts/llm_tagging_experiment.py sample crawler/output/llm_taggi
 # 3. 計算人工標註一致率
 python -X utf8 scripts/llm_tagging_experiment.py eval crawler/output/manual_annotation_30_2026-12-03.csv
 ```
+
+## 7. 第二階段：匯入流程
+
+<!--
+維護註解：本節描述目前匯入程式；前面第一階段的樣本、模型與指標屬於歷史實驗紀錄。
+若調整 needs_llm_tagging() 的類型定義，必須註明與歷史 has_type_tag() 的差異，
+不可只修改呼叫條件就宣稱原有 precision／recall 或呼叫比例已反映新規則。
+-->
+
+S3 `portal/*.json` → `from_portal_crawler()` 規則標籤 → 遮蔽活動內容與場次說明的個資 → `upsert_events(..., tag_suggester=...)` → DynamoDB。補標只在匯入 Lambda 執行，LINE 查詢不會等待補標。
+
+`shared/llm_tagging.py` 提供 `suggest_tags(event, existing_tags) -> list[tuple[str, str]]`。只對沒有活動類型的場次呼叫既有 `ActivityTagger`：`FORMAT`、`CAREER`、`ENTERTAINMENT_OTHER`、`CLUB` 任一標籤都代表已有類型；只有福利或學習護照時數仍會補標。這比第一階段實驗的 `has_type_tag()` 更精確，後者把所有非時數標籤都計入；前面的歷史實驗數字未重算。
+
+- 規則標籤完整保留；LLM 只能補上 `TAG_CATALOG` 內的標籤，不得推測學習護照時數。
+- 每個新增標籤都要附上 `description`、`session_description` 或 `perks` 中的原文片段。只出現在標題、單位或講者的依據不接受。空白正規化後會對應回原文，儲存的依據一定是來源欄位的子字串。
+- 既有與新增標籤合計最多 10 個，重複、未知、無依據的建議會丟棄；無法解析或超出輸出 schema 的回應回退規則結果。
+- 成功結果（包含空清單）與補標前的內容 hash 一起存入同一筆活動；跨 Lambda invocation、同一檔案重送都會沿用結果，不呼叫 LLM、不寫入。`created_at` 仍保留原值。既有規則資料會在第一次匯入時補跑。
+- 內容改變就重新計算，舊 LLM 結果不會混入新內容。時間戳、抓取時間及瀏覽數不影響 hash。
+- LLM／SSM 失敗或逾時只影響該場次，不中斷整批，且不快取暫時失敗；下次相同內容匯入仍可重試。log 只記活動 ID 與錯誤類別，不記例外內文。
+
+新增的活動欄位：
+
+<!--
+維護註解：llm_tagging_hash 是補標前輸入的成功快取標記，content_hash 是最終活動內容。
+調整 shared/models.py 的 hash 排除欄位時，需同步檢查 upsert 的命中、空結果與失敗重試行為；
+暫時失敗不能保存成成功空結果，否則相同內容將失去下次重試的機會。
+-->
+
+| 欄位 | 用途 |
+| --- | --- |
+| `session_description` | 保留爬蟲 `raw_fields.場次說明`，補標前遮蔽個資 |
+| `llm_tagging_hash` | 規則轉換完成、LLM 補標前的內容 hash；避免補標後的 tags 讓下次誤判內容有變 |
+| `llm_tag_evidence` | 新增標籤 → 原文片段；隨活動一併儲存 |
+| `content_hash` | 最終活動內容 hash，包含合併後的 tags 與依據；不包含 `llm_tagging_hash` |
+
+部署設定：
+
+<!--
+維護註解：設定表須與 template.yaml、shared/llm_tagging.py、backend/ingest/app.py 一起更新。
+單次 SDK timeout、整批補標 budget 與 Lambda timeout 是不同限制；調整任一數值時，
+需重新檢查 reserve 與 context 剩餘時間的判斷，讓最後仍有時間完成規則回退與資料寫入。
+-->
+
+| 設定 | 預設／行為 |
+| --- | --- |
+| SAM `TaggingAIProvider` → `TAGGING_AI_PROVIDER` | `azure`；可選 `gemini`，獨立於 LINE 查詢的 `AIProvider` |
+| `AZURE_OPENAI_BASE_URL`、`AZURE_OPENAI_DEPLOYMENT` | 沿用 SAM `AzureOpenAIBaseUrl`、`AzureOpenAIDeployment`；使用 Azure 時需提供實際部署設定 |
+| `GEMINI_MODEL` | 沿用 SAM `GeminiModel` |
+| `AZURE_OPENAI_API_KEY`、`GEMINI_API_KEY` | 可於本機覆寫；雲端留空時，解密讀取 `${SSM_PREFIX}/azure-openai-api-key` 或 `${SSM_PREFIX}/gemini-api-key`，ingest 僅取得這兩個參數的讀取權限 |
+| `LLM_TAGGING_ENABLED` | SAM 設為 `true`；本機未設定時停用補標 |
+| `LLM_TAGGING_TIMEOUT_SECONDS` | 每次 SDK 呼叫 10 秒，允許 `(0, 30]`；不自動重試 |
+| `LLM_TAGGING_BUDGET_SECONDS` | 同一次 invocation 共用 780 秒上限；不足以再執行一次呼叫時，剩餘場次回退規則。Lambda 上限 900 秒，並檢查實際剩餘時間，預留寫入時間 |
+
+`tests/test_llm_tagging.py` 使用假模型並攔截網路，驗證目錄、原文、標籤保留與上限、失敗回退、SSM、跨匯入快取及失敗重試。`tests/test_ingest.py` 另涵蓋 S3 匯入、時間預算與隔離 Layer 載入；`tests/test_template.py` 檢查部署設定與最小 SSM 權限。
+
+```sh
+python -m pytest tests/test_llm_tagging.py tests/test_upsert.py tests/test_ingest.py tests/test_activity_tagging.py tests/test_template.py -q
+cfn-lint template.yaml
+```

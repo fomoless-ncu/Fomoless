@@ -1,3 +1,9 @@
 # ingest Lambda 的套件（shared/ 由 SharedPythonLayer 提供；boto3 是 Lambda 內建）
 # 版本和 backend/webhook/requirements.txt、requirements-dev.txt 保持一致
+# Pydantic 用於 Event 與 LLM 結構化輸出的驗證；含平台相關擴充，交給 SAM 依 arm64 建置。
 pydantic==2.14.3
+# Azure OpenAI 的 Responses API 與結構化解析使用 OpenAI SDK。
+# ActivityTaggingLayer 僅提供供應商程式碼，不會附帶此套件，因此 ingest 必須自行宣告。
+openai==3.49.0
+# 允許透過 TaggingAIProvider 切換 Gemini，無須更改程式或重新選擇相依清單。
+google-genai==3.0.0

@@ -1,4 +1,8 @@
-"""檢查 template.yaml 的 S3 ingest bucket 與匯入 Lambda 設定（不連 AWS，只解析範本）。"""
+"""檢查 template.yaml 的 S3 ingest bucket 與匯入 Lambda 設定（不連 AWS，只解析範本）。
+
+第二階段另檢查補標 Layer、Azure 預設供應商、時間預算與 SSM 權限範圍。
+這些測試驗證部署宣告；Layer 內模組能否獨立載入則由 test_ingest.py 的隔離程序驗證。
+"""
 
 import subprocess
 import sys
@@ -118,16 +122,22 @@ def test_ingest_triggers_only_on_portal_json(resources):
 
 
 def test_ingest_policies_are_minimal_and_avoid_circular_dependency(resources):
+    """保留 S3／DynamoDB 必要權限，新增的 SSM 權限只允許兩個供應商金鑰路徑。"""
     policies = _ingest(resources)["Policies"]
-    assert [next(iter(p)) for p in policies] == ["S3ReadPolicy", "DynamoDBCrudPolicy"]
+    assert [next(iter(p)) for p in policies] == ["S3ReadPolicy", "DynamoDBCrudPolicy", "SSMParameterReadPolicy", "SSMParameterReadPolicy"]
     # 用 !Ref IngestBucket 會循環依賴（bucket 的事件通知 → 函式 → 角色 → bucket）
     bucket_name = policies[0]["S3ReadPolicy"]["BucketName"]
     assert bucket_name == resources["IngestBucket"]["Properties"]["BucketName"]
     assert policies[1]["DynamoDBCrudPolicy"]["TableName"] == {"Ref": "EventsTable"}
+    # 不能退回整個 /fomoless/{Stage}/*，否則匯入函式也能讀到無關的 LINE 金鑰。
+    assert [p["SSMParameterReadPolicy"]["ParameterName"]["Fn::Sub"] for p in policies[2:]] == [
+        "fomoless/${Stage}/azure-openai-api-key", "fomoless/${Stage}/gemini-api-key",
+    ]
 
 
 def test_ingest_uses_shared_layer_built_by_makefile(resources):
-    assert _ingest(resources)["Layers"] == [{"Ref": "SharedPythonLayer"}]
+    """ingest 同時需要資料模型／匯入邏輯，以及重用的 LLM 模組，兩個 Layer 缺一不可。"""
+    assert _ingest(resources)["Layers"] == [{"Ref": "SharedPythonLayer"}, {"Ref": "ActivityTaggingLayer"}]
     layer = resources["SharedPythonLayer"]
     assert layer["Metadata"] == {"BuildMethod": "makefile", "BuildArchitecture": "arm64"}
     assert layer["Properties"]["ContentUri"] == "shared/"
@@ -139,7 +149,17 @@ def test_webhook_uses_shared_layer_once(resources):
     """webhook 要 import shared.privacy；Layer 掛在函式上，不放 Globals，避免匯入 Lambda 重複掛載。"""
     webhook = resources["LineWebhookFunction"]["Properties"]
     assert webhook["Layers"] == [{"Ref": "SharedPythonLayer"}]
-    assert sum(1 for r in resources.values() if r["Type"] == "AWS::Serverless::LayerVersion") == 1
+    # 整個範本有兩個 Layer，但補標 Layer 只掛 ingest，不需增加 LINE webhook 的載入依賴。
+    assert sum(1 for r in resources.values() if r["Type"] == "AWS::Serverless::LayerVersion") == 2
+
+
+def test_ingest_tagging_configuration(resources):
+    """雲端明確啟用補標並預設 Azure，整批預算必須小於平台 timeout 才有寫入餘裕。"""
+    env = _ingest(resources)["Environment"]["Variables"]
+    assert env["LLM_TAGGING_ENABLED"] == "true"
+    assert env["TAGGING_AI_PROVIDER"] == {"Ref": "TaggingAIProvider"}
+    assert int(env["LLM_TAGGING_BUDGET_SECONDS"]) < _ingest(resources)["Timeout"]
+    assert load(str(TEMPLATE))["Parameters"]["TaggingAIProvider"]["Default"] == "azure"
 
 
 def test_ingest_failures_go_to_dlq(resources):
