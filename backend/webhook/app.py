@@ -6,11 +6,12 @@ API Gateway 收到後交給這支 Lambda 處理：
 
     學生傳訊息 → LINE 平台 → API Gateway（POST /webhook）→ 這支 Lambda 的 handler()
       1. 驗證簽章：確認請求真的是 LINE 送來的，不是別人偽造的
-      2. 使用 Azure／Gemini 解析文字條件，再查詢及篩選 DynamoDB 活動資料
-      3. 用 Reply API 回覆學生（免費，不計入 LINE 訊息額度）
+      2. Jev 輸入路由判斷意圖：打招呼、問用法、無關請求直接回固定文字（llm/jev_router.py）
+      3. 活動查詢才使用 Azure／Gemini 解析文字條件，再查詢及篩選 DynamoDB 活動資料
+      4. 用 Reply API 回覆學生（免費，不計入 LINE 訊息額度）
 
 【建議閱讀順序】
-從檔案最下面的 handler() 開始往上看：handler → handle_event → respond_to_text → search_events
+從檔案最下面的 handler() 開始往上看：handler → handle_event → respond_to_text → route_message → search_events
 """
 
 # ---------- 匯入套件 ----------
@@ -38,7 +39,9 @@ from activity_flex import ActivityReply, build_activity_reply
 from search import find_events_this_week, search_events
 
 from llm.activity_query import ActivityQuery, ActivityQueryParser
-from llm.factory import create_query_parser
+from llm.factory import create_intent_classifier, create_query_parser
+from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message
+from shared.privacy import redact_contacts
 
 # ---------- 全域設定 ----------
 logger = logging.getLogger()
@@ -74,7 +77,26 @@ WELCOME_TEXT = (
     "歡迎加入 FomoLess！\n"
     "輸入「本週活動」看看接下來 7 天有哪些校內活動。"
 )
-HELP_TEXT = "Hello FomoLess！👋\n可以詢問「本週活動」或「下週文學院有便當的活動嗎？」查詢校內活動。"
+HELP_TEXT = (
+    "Hello FomoLess！👋\n"
+    "直接用聊天的方式問我校內活動，例如：\n"
+    "・本週活動\n"
+    "・這週有講座嗎？\n"
+    "・下週有餐點的活動嗎？\n"
+    "・這週有人文藝術時數的活動嗎？"
+)
+UNRELATED_TEXT = (
+    "我只能幫你找校內活動喔！🙌\n"
+    "可以問我「本週活動」或「下週有講座嗎？」"
+)
+# Jev 輸入路由判斷不是活動查詢時的固定回覆
+INTENT_REPLIES = {
+    "greeting": WELCOME_TEXT,
+    "help": HELP_TEXT,
+    "unrelated": UNRELATED_TEXT,
+}
+# Jev 信心值低於這個門檻就不採用，改走活動查詢
+JEV_MIN_CONFIDENCE = float(os.environ.get("JEV_MIN_CONFIDENCE") or DEFAULT_MIN_CONFIDENCE)
 
 
 # =====================================================================
@@ -112,6 +134,25 @@ def get_line_config() -> Configuration:
 def get_query_parser() -> ActivityQueryParser:
     """依供應商設定建立並快取活動查詢解析器。"""
     return create_query_parser(get_secret)
+
+
+@lru_cache(maxsize=1)
+def _build_intent_classifier() -> IntentClassifier | None:
+    """建立並快取分類器。lru_cache 不會記住拋出的例外：讀金鑰暫時失敗時，下一則訊息會重試。"""
+    return create_intent_classifier(get_secret)
+
+
+def get_intent_classifier() -> IntentClassifier | None:
+    """取得 Jev 輸入路由的分類器。
+
+    沒有設定（rules 模式）時回傳 None 並快取；還沒拿到金鑰（Parameter Store 沒有 jev-api-key
+    或暫時讀不到）時回傳 None 但不快取。兩種情況都只用規則判斷，不影響學生收到回覆。
+    """
+    try:
+        return _build_intent_classifier()
+    except Exception as error:
+        logger.warning("Jev unavailable, routing with rules only: %s", type(error).__name__)
+        return None
 
 # =====================================================================
 # 二、把活動整理成 LINE 訊息文字
@@ -175,17 +216,28 @@ def fixed_activity_query(text: str) -> ActivityQuery | None:
 
 
 def respond_to_text(text: str) -> str | ActivityReply:
-    """直接處理固定查詢，其餘問句由 LLM 解析，失敗時嘗試關鍵字備援。"""
+    """固定查詢直接處理；其餘訊息先由 Jev 判斷意圖，活動查詢才交給 LLM 解析。"""
     text = text.strip()
 
     if not text:
         return HELP_TEXT
 
+    query = fixed_activity_query(text)
+    if query is None:
+        # Jev 輸入路由：打招呼、問用法、無關請求直接回固定文字，不花 LLM 和資料庫查詢
+        route = route_message(text, get_intent_classifier, min_confidence=JEV_MIN_CONFIDENCE)
+        logger.info("Jev route: intent=%s source=%s", route.intent, route.source)
+        if route.intent != "activity_query":
+            return INTENT_REPLIES[route.intent]
+
     try:
         try:
-            query = fixed_activity_query(text)
             if query is None:
-                query = get_query_parser().parse(text)
+                parser = get_query_parser()     # 依設定取得 Azure 或 Gemini 解析器
+                # 送進模型前遮掉信箱、電話、分機（規則在 shared.privacy，與 Push 共用）。
+                # 不遮「王小姐」這類稱謂：那條規則會誤遮「有關專員培訓」等一般查詢，改變篩選語意。
+                # 原始 text 保留給本機關鍵字備援，不直接送進模型。
+                query = parser.parse(redact_contacts(text) or "")
         except Exception as error:
             logger.warning("Activity parsing failed: %s", type(error).__name__)
             # 只有 LLM 設定或解析失敗才備援；資料庫失敗由外層處理。
