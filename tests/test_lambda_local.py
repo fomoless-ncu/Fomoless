@@ -102,8 +102,8 @@ def local_services(monkeypatch, request):
 
     with patch.object(search.boto3, "resource") as dynamodb, \
          patch.object(app, "MessagingApi") as messaging, \
-         patch("llm.gemini_query.genai.Client") as gemini, \
-         patch("llm.azure_query.OpenAI") as azure, \
+         patch("llm.gemini_client.genai.Client") as gemini, \
+         patch("llm.azure_client.OpenAI") as azure, \
          patch.object(search, "query_bounds", wraps=search.query_bounds) as bounds:
         dynamodb.return_value.Table.return_value = table
         gemini_client = gemini.return_value.__enter__.return_value
