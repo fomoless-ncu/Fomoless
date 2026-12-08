@@ -1,5 +1,6 @@
 import datetime
 import logging
+import re
 
 from pydantic import ValidationError
 
@@ -16,6 +17,37 @@ from shared.models import (
     TAG_CATALOG,
     make_event_id,
 )
+
+# Portal 沒有「實體／線上」欄位，從地點欄判斷（#41）。比對前會先轉小寫。
+ONLINE_LOCATION_KEYWORDS: tuple[str, ...] = (
+    "線上", "webex", "google meet", "meet.google", "teams", "zoom", "youtube", "直播", "online",
+)
+# 含線上字樣但其實是實體地點的名稱：判斷線上訊號時拿掉，判斷實體地點時保留
+ONLINE_FALSE_POSITIVES: tuple[str, ...] = ("線上學習中心",)
+# 線上平台的虛擬空間（Zoom 會議室、Teams 會議、線上教室），不算實體地點
+VIRTUAL_ROOM_PATTERN = re.compile(
+    r"(?:線上|視訊|zoom|webex|teams|google meet|meet)\s*(?:會議室|教室|會議|直播間)|會議室連結"
+)
+# 實體地點的特徵：建築、教室、教室代號（例如 E1-101、A-107）
+PHYSICAL_PLACE_PATTERN = re.compile(r"館|樓|教室|室|廳|堂|中心|大樓|操場|[A-Za-z]\d*-?\d{3}")
+
+
+def infer_mode(location: str | None) -> Mode:
+    """依地點欄判斷實體、線上或混合。沒有線上字樣一律當實體（Portal 大多是實體活動）。
+
+    線上訊號和實體地點分開判斷，各自只拿掉會誤判的部分：
+      - 線上訊號：拿掉「線上學習中心」這類名稱含「線上」的實體地點
+      - 實體地點：拿掉「Zoom 會議室」這類虛擬空間，但保留「線上學習中心」
+    """
+    text = (location or "").casefold()
+    online_text = text
+    for phrase in ONLINE_FALSE_POSITIVES:
+        online_text = online_text.replace(phrase, "")
+    if not any(keyword in online_text for keyword in ONLINE_LOCATION_KEYWORDS):
+        return Mode.ONSITE
+    physical_text = VIRTUAL_ROOM_PATTERN.sub("", text)
+    return Mode.HYBRID if PHYSICAL_PLACE_PATTERN.search(physical_text) else Mode.ONLINE
+
 
 AUDIENCE_MAPPING: dict[str, str] = {
     "students": "學生",
@@ -64,15 +96,20 @@ def _hour_entries(
     raw_items: list[dict] | None,
     max_hours: float | None,
     allowed_categories: list[str] | None = None,
+    warn: bool = True,
 ) -> list[HourEntry]:
-    """逐項轉換時數；無效的那一項丟掉並記 warning，不讓整筆失敗。"""
+    """逐項轉換時數；無效的那一項丟掉，不讓整筆失敗。
+
+    warn=False 用在不需要的欄位（軟實力、時數標籤）：格式錯就安靜丟掉，不記 warning。
+    """
     hour_entries: list[HourEntry] = []
 
     for item in raw_items or []:
         try:
             entry = HourEntry(**item)
-        except ValidationError:
-            logger.warning("Invalid hour entry: %s; skipping", item)
+        except (TypeError, ValidationError):
+            if warn:
+                logger.warning("Invalid hour entry: %s; skipping", item)
             continue
         if allowed_categories is not None and entry.category not in allowed_categories:
             logger.warning(
@@ -155,8 +192,9 @@ def from_portal_crawler(item: dict) -> Event:
         max_hours,
         allowed_categories=LEARNING_PASSPORT_CATEGORIES,
     )
-    soft_skill_hours = _hour_entries(item.get("soft_skill_hours"), max_hours)
-    hour_tags = _hour_entries(item.get("hour_tags"), max_hours)
+    # 只用得到學習護照時數；軟實力、時數標籤不檢查合理性（Portal 上常填展期等數字）
+    soft_skill_hours = _hour_entries(item.get("soft_skill_hours"), None, warn=False)
+    hour_tags = _hour_entries(item.get("hour_tags"), None, warn=False)
 
     passport_cond_str = item.get("learning_passport_condition", None)
     need_sign_in, need_sign_out, need_other = False, False, False
@@ -233,8 +271,7 @@ def from_portal_crawler(item: dict) -> Event:
         views=item.get("views"),
         source=Source.CRAWLER_PORTAL,
         status=Status.PUBLISHED,
-        mode=Mode.ONSITE,
-        # there's no possible ways to detect if an event is held online; using ONSTIE as default for now
+        mode=infer_mode(item.get("location")),
         tags=tags,
     )
 

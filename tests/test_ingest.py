@@ -334,12 +334,13 @@ def test_ingest_with_both_layers_is_importable_on_its_own(tmp_path):
     package = build_tagging_layer(tmp_path)
     # 白名單只應包含補標相依；檢查沒有把 webhook 進入點或其他功能整包帶進 Layer。
     assert not (package.parent / "app.py").exists()
-    assert not (package / "azure_push.py").exists()
+    assert not (package / "activity_push.py").exists()
+    assert not (package / "jev_router.py").exists()
     code = (
         "import sys; sys.path[:0] = sys.argv[1:]; "
         "from app import handler; from shared.llm_tagging import suggest_tags; "
-        "from backend.webhook.llm.azure_tagging import AzureActivityTagger; "
-        "from backend.webhook.llm.gemini_tagging import GeminiActivityTagger; "
+        "from backend.webhook.llm.azure_client import AzureLLMClient; "
+        "from backend.webhook.llm.gemini_client import GeminiLLMClient; "
         "assert callable(handler); assert callable(suggest_tags)"
     )
     # -I 關閉目前目錄與 PYTHONPATH 的隱式載入，明確只加入 ingest 及 Layer 產物路徑。

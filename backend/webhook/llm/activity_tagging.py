@@ -10,15 +10,15 @@
 from __future__ import annotations
 
 import re
-from abc import ABC, abstractmethod
 from collections.abc import Iterable
-from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from shared.models import Category, TAG_CATALOG
 from shared.privacy import MASK, redact_pii
+
+from .client import LLMClient, TokenUsage
 
 MAX_TAGS = 10
 MIN_EVIDENCE_CHARS = 2
@@ -40,15 +40,6 @@ DropReason = Literal[
     "evidence_not_found",
     "max_tags_reached",
 ]
-
-
-@dataclass(frozen=True)
-class TokenUsage:
-    """單次模型呼叫的 token 用量，供實驗腳本統計成本。"""
-
-    input_tokens: int = 0
-    output_tokens: int = 0
-    total_tokens: int = 0
 
 
 def normalize_text(text: str | None) -> str:
@@ -292,15 +283,19 @@ def merge_and_validate_tags(
     )
 
 
-class ActivityTagger(ABC):
-    """活動自動貼標籤的模型抽象介面（Azure／Gemini 共用）。"""
+class ActivityTagger:
+    """閱讀活動資料、建議補充標籤。換供應商只要換傳進來的 LLMClient。"""
 
-    last_usage: TokenUsage | None = None
+    def __init__(self, llm: LLMClient):
+        self.llm = llm
+        self.last_usage: TokenUsage | None = None    # 上一次呼叫的 token 用量，實驗腳本統計成本用
 
-    @abstractmethod
     def tag(self, request: TaggingInput) -> TaggingOutput:
-        """閱讀活動資料，回傳建議補充的標籤與原文依據。"""
-        ...
+        """回傳建議補充的標籤與原文依據；失敗時拋出例外。結果仍要經過 merge_and_validate_tags() 驗證。"""
+        self.last_usage = None
+        output = self.llm.structured(instructions=TAGGING_PROMPT, input=request.to_prompt(), schema=TaggingOutput)
+        self.last_usage = self.llm.last_usage
+        return output
 
 
 TAGGING_PROMPT = """

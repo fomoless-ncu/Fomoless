@@ -66,6 +66,25 @@ Parameters:
     AllowedValues: [azure, gemini]
     Description: AI provider for ingest tagging (independent of LINE query parsing)
 
+  # Jev 輸入路由（#19）：規則判斷不出來時用 Jev 分類意圖。
+  # jev 模式在 Parameter Store 沒有 /fomoless/{Stage}/jev-api-key 時會自動退回只用規則，部署是安全的。
+  IntentClassifier:
+    Type: String
+    Default: jev
+    AllowedValues: [jev, rules]
+    Description: How the webhook classifies message intent before LLM parsing
+
+  # 換成 OpenRouter：https://openrouter.ai/api/alpha/decisions，模型 ~typesafe/jev-latest
+  JevEndpoint:
+    Type: String
+    Default: https://api.typesafe.ai/v1/systemone
+    Description: Jev (TypeSafe System One) decision endpoint
+
+  JevModel:
+    Type: String
+    Default: jev-latest
+    Description: Jev model name for the configured endpoint
+
   # 可以上傳到 IngestBucket 的 IAM 使用者（使用者與 access key 手動建立，不進範本）。
   # dev 由 samconfig.toml 帶入；prod 留空就不建上傳政策，爬蟲帳號無法寫入 prod。
   CrawlerUploaders:
@@ -116,9 +135,13 @@ Resources:
           GEMINI_MODEL: !Ref GeminiModel
           AZURE_OPENAI_BASE_URL: !Ref AzureOpenAIBaseUrl
           AZURE_OPENAI_DEPLOYMENT: !Ref AzureOpenAIDeployment
+          INTENT_CLASSIFIER: !Ref IntentClassifier
+          JEV_ENDPOINT: !Ref JevEndpoint
+          JEV_MODEL: !Ref JevModel
           # 本機 SAM 測試可覆寫；雲端留空時改讀 Parameter Store。
           GEMINI_API_KEY: ""
           AZURE_OPENAI_API_KEY: ""
+          JEV_API_KEY: ""
 
       # 權限：只給這個函式需要的最小權限（SAM 會自動替它建立專屬的 IAM 角色）
       Policies:

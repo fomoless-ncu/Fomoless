@@ -13,7 +13,15 @@ import sys
 # 明確列出依賴，而不是複製整個 webhook 目錄，避免帶入 app.py、推播與本機設定。
 # activity_query.py 也必須包含：共用 factory 在模組載入時會 import ActivityQueryParser，
 # 即使 ingest 只呼叫 create_activity_tagger()，仍需滿足這個間接相依。
-MODULES = ("__init__.py", "activity_tagging.py", "activity_query.py", "azure_tagging.py", "gemini_tagging.py", "factory.py")
+MODULES = (
+    "__init__.py",
+    "client.py",
+    "azure_client.py",
+    "gemini_client.py",
+    "activity_tagging.py",
+    "activity_query.py",
+    "factory.py",
+)
 
 
 def build_layer(artifacts_dir: Path) -> Path:
