@@ -42,6 +42,10 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
+      # 實際執行 SAM 使用的 Makefile target，避免僅驗證 repo 內可以 import。
+      - name: Build shared Python layer
+        run: make -C shared build-SharedPythonLayer ARTIFACTS_DIR="$RUNNER_TEMP/fomoless-shared-layer"
+
       - name: Unit tests
         run: pytest -q
 
@@ -85,3 +89,10 @@ jobs:
 
       - name: Deploy
         run: sam deploy --config-env "$STAGE" --no-confirm-changeset --no-fail-on-empty-changeset
+
+      # 部署後確認 webhook 真的能啟動（Layer、模組、Parameter Store 金鑰），見 scripts/smoke_test_webhook.py
+      - name: Smoke test webhook
+        run: |
+          url=$(aws cloudformation describe-stacks --stack-name "fomoless-$STAGE" \
+            --query "Stacks[0].Outputs[?OutputKey=='WebhookUrl'].OutputValue" --output text)
+          python scripts/smoke_test_webhook.py "$url"
