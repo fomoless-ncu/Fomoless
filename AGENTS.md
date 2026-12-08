@@ -6,6 +6,8 @@
 > 原則：**能用機器檢查的規則，就寫成 lint、型別、測試或 CI**，這份文件只寫機器檢查不到的專案慣例。
 > 同一個錯誤出現第二次，就把它變成檢查，不要只在這裡多加一行。（參考 [pstack](https://github.com/cursor/plugins/tree/main/pstack)）
 
+**語言**：回覆、註解、文件、PR 標題與說明一律用繁體中文；程式碼識別字和分支上的 commit 訊息用英文（見「工作流程」）。
+
 ## 指令
 
 ```bash
@@ -41,6 +43,8 @@ cfn-lint template.yaml      # 有改 template.yaml 才需要
 | 時間一律帶時區（`+08:00`），沒有時區的時間視為錯誤 | DynamoDB 用字串比大小，混用時區會查錯 | `Event` 驗證 |
 | 標籤只能來自 `shared/models.py` 的 `TAG_CATALOG` | 訂閱存的是標籤名稱，自創標籤配對會失效 | `Event` 驗證、測試 |
 | 寫入 DynamoDB 的活動一律經過 `Event` 模型驗證 | 單一資料格式，下游不用各自防呆 | 程式結構 |
+| **一筆資料＝一個場次**：同一活動的多個場次共用 `activity_id`，查詢時再合併；不要改成「一筆一個活動＋sessions 清單」 | DynamoDB 不能對清單裡的欄位建索引，GSI `month-start_at-index` 會失效 | review |
+| LINE webhook 一律回 200，失敗只記 log；簽章不符才回 400 | 回其他錯誤碼 LINE 會重送，學生收到重複回覆 | 測試＋ review |
 | DynamoDB `query` 要處理分頁（`LastEvaluatedKey`） | 一次最多回 1 MB，資料變多會默默漏資料 | review |
 | webhook 用到 `shared` 的新模組時，要加進 `shared/build_layer.py` 的白名單 | 沒打包進 Layer，部署後 import 會失敗 | CI 打包 Layer（之後加部署後煙霧測試） |
 | 外部服務失敗要有退路，學生一定收得到回覆 | 回覆有 reply token 時限，LLM 會逾時 | 測試 |
@@ -73,10 +77,11 @@ cfn-lint template.yaml      # 有改 template.yaml 才需要
 
 1. 每個任務一張 issue（範本「開發任務」），指派負責人。
 2. 從最新的 `develop` 開分支：`feature/`、`fix/`、`chore/`、`docs/`、`refactor/`。
-3. commit 用 Conventional Commits，一行英文：`feat: add open-registration query`。
-4. PR 發到 `develop`，照範本填。說明第一行：完成整張 issue 寫 `Closes #issue`，只做一部分（例如追蹤 issue 拆成多個 PR）寫 `Refs #issue`，避免第一個 PR 合併就提早關掉 issue。PR 盡量在 400 行以內，大功能拆小。
-5. PR 說明要寫：做了什麼、為什麼、**怎麼驗證的**（跑了哪些指令、結果是什麼）、跟其他 PR 或 issue 的關係。
-6. 1 人 approve 後 squash merge；合併到 `develop` 會自動部署 dev。
+3. 分支上的 commit 用 Conventional Commits，一行英文：`feat: add open-registration query`。
+4. **PR 標題**用「英文前綴: [任務代號] 中文說明」：`feat: [LB-6] 查詢開放報名中與新上架的活動`。沒有對應 issue 時可以省略任務代號。repo 設定 squash 一律用 PR 標題，所以 develop 上只會留下 PR 標題，分支上的 commit 不會留下。dependabot 的英文標題是例外。
+5. PR 發到 `develop`，照範本填。說明第一行：完成整張 issue 寫 `Closes #issue`，只做一部分（例如追蹤 issue 拆成多個 PR）寫 `Refs #issue`，避免第一個 PR 合併就提早關掉 issue。PR 盡量在 400 行以內，大功能拆小。
+6. PR 說明要寫：做了什麼、為什麼、**怎麼驗證的**（跑了哪些指令、結果是什麼）、跟其他 PR 或 issue 的關係。
+7. 1 人 approve 後 squash merge；合併到 `develop` 會自動部署 dev。
 
 ## 審查清單
 
@@ -92,5 +97,6 @@ cfn-lint template.yaml      # 有改 template.yaml 才需要
 - 不要 commit 金鑰、`env.json`、完整爬蟲 JSON、cookie。
 - 不要在測試裡打真的 API，也不要為了讓測試通過去改測試的意圖。
 - 不要直接 push 到 `develop` 或 `main`，不要 force-push 別人的分支。
+- 不要手動 `sam deploy` 到 dev／prod，只由 CI/CD 部署（手動部署會讓環境跟 repo 不一致）。
 - 不要在沒討論的情況下改 `TAG_CATALOG` 的名稱或刪標籤（訂閱資料存的就是名稱）。
 - 不要加沒有用到的參數、設定或抽象層。
