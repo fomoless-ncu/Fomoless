@@ -96,15 +96,20 @@ def _hour_entries(
     raw_items: list[dict] | None,
     max_hours: float | None,
     allowed_categories: list[str] | None = None,
+    warn: bool = True,
 ) -> list[HourEntry]:
-    """逐項轉換時數；無效的那一項丟掉並記 warning，不讓整筆失敗。"""
+    """逐項轉換時數；無效的那一項丟掉，不讓整筆失敗。
+
+    warn=False 用在不需要的欄位（軟實力、時數標籤）：格式錯就安靜丟掉，不記 warning。
+    """
     hour_entries: list[HourEntry] = []
 
     for item in raw_items or []:
         try:
             entry = HourEntry(**item)
-        except ValidationError:
-            logger.warning("Invalid hour entry: %s; skipping", item)
+        except (TypeError, ValidationError):
+            if warn:
+                logger.warning("Invalid hour entry: %s; skipping", item)
             continue
         if allowed_categories is not None and entry.category not in allowed_categories:
             logger.warning(
@@ -187,8 +192,9 @@ def from_portal_crawler(item: dict) -> Event:
         max_hours,
         allowed_categories=LEARNING_PASSPORT_CATEGORIES,
     )
-    soft_skill_hours = _hour_entries(item.get("soft_skill_hours"), max_hours)
-    hour_tags = _hour_entries(item.get("hour_tags"), max_hours)
+    # 只用得到學習護照時數；軟實力、時數標籤不檢查合理性（Portal 上常填展期等數字）
+    soft_skill_hours = _hour_entries(item.get("soft_skill_hours"), None, warn=False)
+    hour_tags = _hour_entries(item.get("hour_tags"), None, warn=False)
 
     passport_cond_str = item.get("learning_passport_condition", None)
     need_sign_in, need_sign_out, need_other = False, False, False

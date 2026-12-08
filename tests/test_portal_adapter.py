@@ -176,16 +176,47 @@ def test_audience_and_raw_fields_none_handled_gracefully():
 
 
 
-# 12. 時數逐項容錯：不合理的那一項丟掉並記 warning，活動照常建立
-def test_invalid_soft_skill_hours_dropped_with_warning(caplog):
+# 12. 時數逐項容錯：不合理的那一項丟掉，活動照常建立
+# 只有學習護照時數會記 warning；軟實力、時數標籤用不到，安靜丟掉
+def test_invalid_soft_skill_hours_dropped_silently(caplog):
     data = _load_sample("full_2590.json")
     data["soft_skill_hours"] = [{"category": "終身學習", "hours": 612}]
+    data["hour_tags"] = [{"category": "美術", "hours": 422.5}]
 
     with caplog.at_level(logging.WARNING, logger="shared.adapters.portal"):
         event = from_portal_crawler(data)
 
     assert event.soft_skill_hours == []
-    assert "Invalid hour entry" in caplog.text
+    assert event.hour_tags == []
+    assert "hour entry" not in caplog.text.lower()
+
+
+def test_soft_skill_hours_longer_than_event_kept(caplog):
+    data = _load_sample("full_2590.json")
+    data["start_at"] = "2026-12-04T10:00:00+08:00"
+    data["end_at"] = "2026-12-04T11:00:00+08:00"
+    data["soft_skill_hours"] = [{"category": "批判思考", "hours": 3}]
+    data["hour_tags"] = [{"category": "美術", "hours": 3}]
+
+    with caplog.at_level(logging.WARNING, logger="shared.adapters.portal"):
+        event = from_portal_crawler(data)
+
+    assert [h.hours for h in event.soft_skill_hours] == [3]
+    assert [h.hours for h in event.hour_tags] == [3]
+    assert "exceed" not in caplog.text
+
+
+def test_learning_passport_hours_longer_than_event_dropped_with_warning(caplog):
+    data = _load_sample("learning_passport_2621.json")
+    data["start_at"] = "2026-12-04T10:00:00+08:00"
+    data["end_at"] = "2026-12-04T11:00:00+08:00"
+    data["learning_passport_hours"] = [{"category": "人文藝術", "hours": 3}]
+
+    with caplog.at_level(logging.WARNING, logger="shared.adapters.portal"):
+        event = from_portal_crawler(data)
+
+    assert event.learning_passport_hours == []
+    assert "exceed event duration" in caplog.text
 
 
 def test_unknown_learning_passport_category_dropped_with_warning(caplog):
