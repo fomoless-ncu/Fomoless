@@ -99,6 +99,13 @@ def test_tag_match_schema_omits_literal_default():
     assert "default" not in ActivityQuery.model_json_schema()["properties"]["tag_match"]
 
 
+@pytest.mark.parametrize("field", ["registration_open", "newly_listed"])
+def test_status_filters_default_to_null(field):
+    """#47 的新條件預設 null（不限），不能用 false，理由同上。"""
+    assert ActivityQuery.model_json_schema()["properties"][field].get("default") is None
+    assert getattr(ActivityQuery(period="upcoming", **{field: True}), field) is True
+
+
 @pytest.mark.parametrize(
     "field, value",
     [("mode", item.value) for item in Mode]
@@ -122,6 +129,8 @@ def test_query_accepts_shared_model_codes(field, value):
         {"perks": "便當"},  # 福利應為字串清單，而非單一字串。
         {"host": 123},  # 承辦單位應為文字，嚴格模式會拒絕數字。
         {"invented_field": True},  # extra="forbid" 應拒絕模型以外的欄位。
+        {"registration_open": "yes"},  # 報名狀態條件是布林值，嚴格模式會拒絕字串。
+        {"newly_listed": 1},  # 上架條件是布林值，嚴格模式會拒絕數字。
     ],
 )
 def test_query_rejects_invalid_values(filters):
@@ -149,6 +158,8 @@ def expected_query():
         learning_passport_category="人文藝術",
         learning_passport_condition="both",
         soft_skill_category="跨域整合",
+        registration_open=True,
+        newly_listed=True,
     )
 
 

@@ -1,7 +1,8 @@
-"""依環境設定建立 LLMClient，以及使用它的任務（活動查詢解析、活動補標籤）。
+"""依環境設定建立 LLMClient、使用它的任務（活動查詢解析、活動補標籤），以及 Jev 輸入路由的意圖分類器。
 
 供應商只在 create_llm_client() 選一次；任務只決定自己的參數（逾時、輸出上限等）。
 SDK 在用到時才 import，webhook 冷啟動時不載入用不到的供應商。
+Jev 不是 LLM（只回機率、不生成文字），所以不走 LLMClient，由 create_intent_classifier() 另外建立。
 """
 
 from __future__ import annotations
@@ -73,6 +74,35 @@ def create_llm_client(
 def create_query_parser(get_secret: Callable[[str], str]) -> ActivityQueryParser:
     """建立活動查詢解析器（webhook 使用）。"""
     return ActivityQueryParser(create_llm_client(get_secret, timeout=QUERY_TIMEOUT_SECONDS))
+
+
+def create_intent_classifier(get_secret: Callable[[str], str]):
+    """依 INTENT_CLASSIFIER 建立 Jev 輸入路由的分類器；rules（預設）回傳 None，只用規則判斷。
+
+    jev 模式讀取金鑰 jev-api-key（本機用環境變數 JEV_API_KEY），端點與模型可用
+    JEV_ENDPOINT、JEV_MODEL 換成 OpenRouter 等相容服務。缺少金鑰時拋出例外，由呼叫端退回規則。
+    """
+    mode = os.getenv("INTENT_CLASSIFIER", "rules").strip().lower()
+
+    if mode == "rules":
+        return None
+
+    if mode == "jev":
+        from .jev_router import (
+            DEFAULT_JEV_ENDPOINT,
+            DEFAULT_JEV_MODEL,
+            DEFAULT_TIMEOUT_SECONDS,
+            JevIntentClassifier,
+        )
+
+        return JevIntentClassifier(
+            api_key=get_secret("jev-api-key"),
+            endpoint=os.getenv("JEV_ENDPOINT", "").strip() or DEFAULT_JEV_ENDPOINT,
+            model=os.getenv("JEV_MODEL", "").strip() or DEFAULT_JEV_MODEL,
+            timeout=float(os.getenv("JEV_TIMEOUT_SECONDS", "").strip() or DEFAULT_TIMEOUT_SECONDS),
+        )
+
+    raise ValueError(f"不支援的 INTENT_CLASSIFIER：{mode}")
 
 
 def create_activity_tagger(

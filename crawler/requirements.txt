@@ -1,3 +1,3 @@
-requests
-beautifulsoup4
-boto3             # --upload 上傳 S3 用；只爬不上傳可以不裝
+requests==2.34.2
+beautifulsoup4==4.15.0
+boto3==1.44.6             # --upload 上傳 S3 用；只爬不上傳可以不裝
