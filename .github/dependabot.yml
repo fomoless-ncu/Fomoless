@@ -1,5 +1,8 @@
-# 每週檢查套件更新，自動發 PR 到 develop。CI 通過再合併。
-# minor／patch 更新合併成一個 PR，減少通知；major 更新各自一個 PR，要讀 changelog 再決定。
+# 每週一（台灣時間）檢查 pip 套件、每月檢查 GitHub Actions，自動發 PR 到 develop。CI 通過再合併。
+# - pip：minor／patch 合併成一個 PR；openai、google-genai 更新快又常動到測試，獨立一組，壞了不卡其他套件。
+#   major 各自一個 PR，要讀 changelog 再決定。
+# - GitHub Actions：deploy job 的步驟（setup-sam、setup-qemu、configure-aws-credentials）PR 上測不到，
+#   全部併成一個 PR，合併後看一次 develop 的 deploy-dev。
 version: 2
 updates:
   - package-ecosystem: pip
@@ -11,24 +14,43 @@ updates:
     schedule:
       interval: weekly
       day: monday
+      time: "09:00"
+      timezone: Asia/Taipei
     target-branch: develop
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 3        # 新版本發布 3 天後才開 PR（安全性更新不受影響）
+      semver-major-days: 7
     commit-message:
       prefix: "chore"
       include: scope
+    ignore:
+      # 3.28.0 要求 python-dateutil>=3，和 botocore（含 Lambda 內建版本）要求的 <3 衝突。botocore 放寬後移除。
+      - dependency-name: line-bot-sdk
+        versions: [">=3.28.0"]
+      # Lambda 執行環境內建 boto3，這裡釘的版本只給測試用；patch 幾乎每天都有，只收 minor 以上
+      - dependency-name: boto3
+        update-types: ["version-update:semver-patch"]
     groups:
+      ai-sdks:
+        patterns: [openai, google-genai]
+        update-types: [minor, patch]
       python-minor-patch:
+        patterns: ["*"]
+        exclude-patterns: [openai, google-genai]
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
+      time: "09:00"
+      timezone: Asia/Taipei
     target-branch: develop
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "ci"
     groups:
-      actions-minor-patch:
+      actions-all:
         patterns: ["*"]
-        update-types: [minor, patch]   # major 和 pip 一樣各自一個 PR
