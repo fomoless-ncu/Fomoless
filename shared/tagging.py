@@ -28,6 +28,7 @@ from shared.models import TAG_CATALOG, Category
 
 MAX_TAGS = 10        # 對齊 Event.tags 的上限
 MAX_PERKS_LEN = 200  # 對齊 Event.perks 的上限
+PERK_CONTEXT = 30    # 句子太長（內文沒有標點）時，只留關鍵字前後各 30 字
 
 # ---------------------------------------------------------------------------
 # 類型：只看活動名稱＋場次名稱。比對不分大小寫；要分大小寫的用 (?-i:...)。
@@ -172,9 +173,18 @@ def is_negated(sentence: str, start: int) -> bool:
     return bool(_NEGATION.search(before))
 
 
-def _affirmed(pattern: re.Pattern[str], sentence: str) -> bool:
-    """句子裡只要有一處命中且沒被否定就算數（同一句「提供餐卷…惟不提供餐券」→ 算）。"""
-    return any(not is_negated(sentence, m.start()) for m in pattern.finditer(sentence))
+def _affirmed(pattern: re.Pattern[str], sentence: str) -> re.Match[str] | None:
+    """句子裡只要有一處命中且沒被否定就算數（同一句「提供餐卷…惟不提供餐券」→ 算）。回傳第一處肯定的命中。"""
+    return next((m for m in pattern.finditer(sentence) if not is_negated(sentence, m.start())), None)
+
+
+def _excerpt(sentence: str, matches: list[re.Match[str]]) -> str:
+    """句子太長時只留命中關鍵字附近的文字，LINE 卡片才看得到重點。"""
+    if len(sentence) <= PERK_CONTEXT * 2:
+        return sentence
+    start = max(0, min(m.start() for m in matches) - PERK_CONTEXT)
+    end = min(len(sentence), max(m.end() for m in matches) + PERK_CONTEXT)
+    return ("…" if start else "") + sentence[start:end].strip() + ("…" if end < len(sentence) else "")
 
 
 def _join_perks(sentences: list[str]) -> str | None:
@@ -202,10 +212,10 @@ def infer_tags(title: str | None, text: str | None = None, host: str | None = No
     for sentence in split_sentences(f"{title}\n{text or ''}"):
         if _SKIP.search(sentence):
             continue
-        hit = [tag for tag, pattern in _TEXT.items() if _affirmed(pattern, sentence)]
-        if hit:
-            found.update(hit)
-            perk_sentences.append(sentence)
+        hits = {tag: m for tag, pattern in _TEXT.items() if (m := _affirmed(pattern, sentence))}
+        if hits:
+            found.update(hits)
+            perk_sentences.append(_excerpt(sentence, list(hits.values())))
 
     tags = [tag for tag in TAG_CATALOG if tag in found][:MAX_TAGS]
     return TagResult(tags=tags, perks=_join_perks(perk_sentences))

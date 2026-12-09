@@ -392,3 +392,12 @@ def test_split_sentences_dedupes_and_splits_numbering():
 )
 def test_is_negated(sentence, keyword, expected):
     assert is_negated(sentence, sentence.index(keyword)) is expected
+
+
+def test_long_sentence_keeps_only_context_around_keyword():
+    """內文沒有標點時整段是一句，perks 只留關鍵字附近（覓覓微光新書發表會的真實寫法）。"""
+    text = "時間 115/12/11 12:00 地點 教研大樓三樓圓弧空間 內容 師長致詞 15 分鐘 新書分享 35 分鐘 師生交流活動 10 分鐘 活動備有簡餐 學習護照 人文藝術時數 1 小時 適用安心就學輔導方案"
+    result = infer_tags("新書發表會", text)
+    assert "餐點" in result.tags
+    assert "活動備有簡餐" in result.perks
+    assert result.perks.startswith("…") and len(result.perks) < len(text)
