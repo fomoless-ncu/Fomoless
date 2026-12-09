@@ -9,6 +9,7 @@ from boto3.dynamodb.conditions import Attr, Key
 
 from llm.activity_query import ActivityQuery
 from shared.models import Category, TAG_CATALOG
+from shared.tagging import NEGATION
 from week import has_ended, months_between, query_bounds, week_range
 
 EVENTS_TABLE = os.environ.get("EVENTS_TABLE", "")
@@ -124,7 +125,7 @@ def is_newly_listed(event: dict, now: datetime, days: int = NEW_LISTING_DAYS) ->
 
 
 # 學生的說法 → 福利標籤。#26 把「免費便當」「免費點心」合併成「餐點」，
-# 問「有便當嗎」時要能比對到「餐點」標籤。#21 建立 shared/tagging.py 後搬過去共用。
+# 問「有便當嗎」時要能比對到「餐點」標籤。
 PERK_TAG_SYNONYMS: dict[str, tuple[str, ...]] = {
     "餐點": ("便當", "餐盒", "餐券", "餐卷", "午餐", "晚餐", "早餐", "點心", "輕食", "吃"),
 }
@@ -142,10 +143,8 @@ def activity_has_perk(event: dict, perk: str) -> bool:
     description = event.get("perks") or ""
     denied_perk = perk.removeprefix("免費") or perk
     # 福利後面接「券」時是在講憑證，不是否定福利（例如「無抽獎券者可補領」）
-    negative = (
-        rf"(?:不(?:會)?(?:提供|供應|含|附贈)|未(?:提供|供應)|沒有|無)"
-        rf"\s*(?:免費)?{re.escape(denied_perk)}(?![券卷])"
-    )
+    # 否定詞和匯入時貼標籤用同一份（shared/tagging.py），避免兩邊判斷不一致
+    negative = rf"(?:{NEGATION})\s*(?:免費)?{re.escape(denied_perk)}(?![券卷])"
     if re.search(negative, description, flags=re.IGNORECASE):
         return False
 
