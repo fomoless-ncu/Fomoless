@@ -84,7 +84,7 @@ def _first_line(exc: Exception) -> str:
 
 
 def convert_items(items: Iterable[Any], convert: Converter) -> tuple[list[Event], int]:
-    """逐筆轉換並遮蔽 description 的個資。失敗或 event_id 重複的記 warning 並跳過。
+    """逐筆轉換並遮蔽活動內容、場次說明的個資。失敗或 event_id 重複的記 warning 並跳過。
 
     回傳 (成功的 Event, 跳過筆數)。同一個 event_id 出現多次時保留最後一筆。
     """
@@ -97,7 +97,11 @@ def convert_items(items: Iterable[Any], convert: Converter) -> tuple[list[Event]
                 raise TypeError(f"每筆資料必須是 dict，實際是 {type(item).__name__}")
             event = convert(item)
             # 活動內文常夾帶承辦人姓名、分機、信箱：寫入前一律遮蔽（不存個資）
-            event = event.model_copy(update={"description": redact_pii(event.description)})
+            # 場次說明與活動內容都會送入 LLM，必須在轉換階段一併清理並以清理後內容計算 hash。
+            event = event.model_copy(update={
+                "description": redact_pii(event.description),
+                "session_description": redact_pii(event.session_description),
+            })
         except Exception as exc:  # 任何一筆壞掉都不能中斷整批匯入
             logger.warning("第 %d 筆轉換失敗，跳過（pk=%s）：%s", i, pk, _first_line(exc))
             skipped += 1

@@ -4,6 +4,8 @@ import re
 
 from pydantic import ValidationError
 
+from shared.privacy import redact_pii
+from shared.tagging import infer_tags
 from shared.models import (
     Event,
     HourEntry,
@@ -14,7 +16,6 @@ from shared.models import (
     Status,
     Mode,
     LEARNING_PASSPORT_CATEGORIES,
-    TAG_CATALOG,
     make_event_id,
 )
 
@@ -68,11 +69,6 @@ REGISTRATION_STATUS_MAPPING: dict[str, RegistrationStatus] = {
     "已截止": RegistrationStatus.CLOSED,
     "尚未開始": RegistrationStatus.NOT_STARTED,
     "未開放報名": RegistrationStatus.NOT_STARTED,
-}
-
-TAG_CATALOG_KEYWORDS: dict[str, set[str]] = {
-    "講座": {"演講", "論壇"},
-    "競賽": {"比賽", "大賽"},
 }
 
 DEFAULT_HOST = "未提供"
@@ -218,17 +214,19 @@ def from_portal_crawler(item: dict) -> Event:
     else:
         passport_cond = PassportCondition.OTHER
 
-    # simply guess tags by keywords; should be replaced w/ AI in the future?
-    tags: list[str] = []
-    combined_title = f"{activity_title or ''}；{session_title or ''}"
-    # 1. check by catalog name
-    for catalog in TAG_CATALOG.keys():
-        if catalog in combined_title:
-            tags.append(catalog)
-    # 2. check more examples
-    for c, kws in TAG_CATALOG_KEYWORDS.items():
-        if any(kw in combined_title for kw in kws):
-            tags.append(c)
+    # 自動貼標籤（#21）：類型只看標題，福利看標題＋活動內容＋場次說明，規則在 shared/tagging.py。
+    # 學習護照類別由 Event 依 learning_passport_hours 自動帶入，這裡不判斷。
+    session_note = raw_fields.get("場次說明") or ""
+    body = raw_fields.get("活動內容") or ""
+    # 場次說明常和活動內容一模一樣，重複時只看一次
+    text = body if session_note.strip() == body.strip() else f"{body}\n{session_note}"
+    tag_result = infer_tags(
+        f"{activity_title or ''}\n{item.get('session_name') or ''}",
+        text,
+        host=host,
+    )
+    # 福利句子直接顯示在 LINE 卡片上，跟內文一樣先遮蔽承辦人姓名、電話、信箱
+    perks = redact_pii(item.get("perks") or tag_result.perks)
 
     # construct Event obj
     event = Event(
@@ -245,6 +243,9 @@ def from_portal_crawler(item: dict) -> Event:
         location_code=item.get("location_code"),
         audience=audience_str,
         description=description,
+        # 場次說明可能與共用的活動內容不同，分開保留供第二階段補標與原文驗證使用。
+        # 這裡只對齊 Event 的長度限制；個資遮蔽集中在 convert_items()，避免各來源規則不一致。
+        session_description=_truncate(raw_fields.get("場次說明"), 3000),
         info_url=item.get("url"),
         source_url=item.get("url"),
         image_urls=item.get("image_url") or item.get("image_urls") or [],
@@ -269,7 +270,8 @@ def from_portal_crawler(item: dict) -> Event:
         source=Source.CRAWLER_PORTAL,
         status=Status.PUBLISHED,
         mode=infer_mode(item.get("location")),
-        tags=tags,
+        tags=tag_result.tags,
+        perks=_truncate(perks, 200),
     )
 
     return event
