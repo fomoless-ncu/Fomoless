@@ -75,7 +75,7 @@ jobs:
           use-installer: true
 
       # Lambda 是 arm64，GitHub 機器是 x86，用 QEMU 模擬才能在容器裡打包 arm64 套件
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
         with:
           platforms: arm64
 
