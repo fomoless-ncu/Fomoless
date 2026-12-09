@@ -35,9 +35,10 @@
   git switch -c feature/s3-processor origin/develop
   ```
 
-## 3. Commit
+## 3. Commit 與 PR 標題
 
-- 格式：`feat:` / `fix:` / `docs:` / `refactor:` / `test:` / `chore:` ＋中文說明，例如 `feat: 新增爬蟲上傳用 S3 ingest bucket`。
+commit 訊息與 PR 標題的格式只寫在 [AGENTS.md](../AGENTS.md) 的「工作流程」，這裡不重複，避免兩份不同步。
+
 - 新功能要附測試（`tests/test_*.py`），發 PR 前本機先跑 `pytest`。
 - 不要 commit 金鑰、`env.json`、完整爬蟲 JSON。
 
