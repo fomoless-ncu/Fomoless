@@ -193,3 +193,65 @@ def test_stale_alarm_fires_after_60_hours_without_upload(resources):
     assert props["TreatMissingData"] == "breaching"   # 沒呼叫就沒有資料點
     # prod 沒有爬蟲上傳，不建這個告警，否則會一直響
     assert alarm["Condition"] == "HasCrawlerUploaders"
+
+
+# ---------------------------------------------------------------------
+# 儀表板（#57）
+# ---------------------------------------------------------------------
+REPO = TEMPLATE.parent
+
+
+def _dashboard_widgets(resources):
+    """把 !Sub 的 ${...} 換成假的值後解析 JSON；JSON 寫壞會直接在這裡失敗。"""
+    import json
+    import re
+
+    body = resources["Dashboard"]["Properties"]["DashboardBody"]["Fn::Sub"]
+    refs = set(re.findall(r"\$\{([A-Za-z0-9:.]+)\}", body))
+    widgets = json.loads(re.sub(r"\$\{[A-Za-z0-9:.]+\}", "X", body))["widgets"]
+    return widgets, refs
+
+
+def test_dashboard_body_is_valid_json_and_refs_exist(resources):
+    widgets, refs = _dashboard_widgets(resources)
+
+    assert len(widgets) == 8
+    for ref in refs:
+        name = ref.split(".")[0]
+        assert name.startswith("AWS::") or name in resources, f"儀表板引用了不存在的資源：{ref}"
+    for widget in widgets:
+        assert {"x", "y", "width", "height"} <= set(widget)
+
+
+def test_dashboard_ingest_timeout_line_matches_function_timeout(resources):
+    """匯入耗時圖的紅線寫死在儀表板裡；改了 IngestFunction 的 Timeout 要一起改。"""
+    widgets, _ = _dashboard_widgets(resources)
+    timeout_ms = resources["IngestFunction"]["Properties"]["Timeout"] * 1000
+    lines = [
+        line["value"]
+        for widget in widgets
+        for line in widget["properties"].get("annotations", {}).get("horizontal", [])
+    ]
+
+    assert lines == [timeout_ms]
+
+
+def test_dashboard_log_queries_match_log_messages_in_code(resources):
+    """儀表板用 log 文字統計；程式改了 log 文字，儀表板會默默變成 0，所以在這裡對照。"""
+    import re
+
+    webhook = (REPO / "backend" / "webhook" / "app.py").read_text(encoding="utf-8")
+    ingest = (REPO / "backend" / "ingest" / "app.py").read_text(encoding="utf-8")
+    widgets, _ = _dashboard_widgets(resources)
+    queries = " ".join(w["properties"]["query"] for w in widgets if w["type"] == "log")
+
+    for problem in ("Activity parsing failed", "Activity query failed", "Flex reply failed", "Invalid LINE signature"):
+        assert problem in queries and problem in webhook, problem
+
+    # 匯入結果：把 logger 的格式字串 %s／%d 換成 *，要等於儀表板的 parse 樣式
+    log_format = re.search(r'"(匯入完成 %s：[^"]+)"', ingest).group(1)
+    assert re.sub(r"%[sd]", "*", log_format) in queries
+
+    # Jev 路由（#46）：jev_router 合併後才有這個 log
+    if (REPO / "backend" / "webhook" / "llm" / "jev_router.py").exists():
+        assert re.search(r'"Jev route: intent=%s source=%s"', webhook)
