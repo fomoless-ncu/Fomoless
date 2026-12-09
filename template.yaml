@@ -15,6 +15,8 @@
 #   7. IngestFunction：portal/*.json 一上傳就轉換並寫入 EventsTable（程式在 backend/ingest/app.py）
 #   8. 匯入失敗的 DLQ 與告警：IngestDLQ、AlarmTopic、IngestFailedAlarm、IngestStaleAlarm
 #   9. Dashboard：Lambda／DLQ 指標與 LLM 失敗、Jev 路由、匯入結果的 Logs Insights 統計
+#  11. 學生端 LIFF 網頁：FrontendBucket（私有 S3）＋ FrontendDistribution（CloudFront，HTTPS）
+#      CI 部署完把 frontend/ 同步上去，說明見 frontend/README.md
 #
 # AI 查詢設定：
 #   透過部署參數選擇 Azure／Gemini 與模型；預設使用 Gemini 解析活動查詢。
@@ -416,6 +418,101 @@ Resources:
       OKActions: [!Ref AlarmTopic]
 
   # -------------------------------------------------------------------
+  # 11. 學生端 LIFF 網頁（frontend/）
+  #     S3 bucket 不公開，只讓 CloudFront 用 OAC 讀取；LIFF 的 Endpoint URL 填 FrontendUrl。
+  #     檔案由 CI 在 sam deploy 之後 aws s3 sync 上傳（見 .github/workflows/ci-cd.yml），不進範本。
+  # -------------------------------------------------------------------
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # 不指定名稱：內容隨時可以從 repo 重新上傳，讓 CloudFormation 自動命名避免撞名
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  # 只允許這個 CloudFront distribution 讀取 bucket
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${FrontendBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${FrontendDistribution}
+
+  FrontendOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub fomoless-${Stage}-frontend-oac
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # S3 不會把 /events/ 自動對應到 /events/index.html，用 CloudFront Function 補上
+  FrontendIndexRewrite:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub fomoless-${Stage}-frontend-index
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Append index.html to directory URLs
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          var uri = request.uri;
+          if (uri.endsWith('/')) {
+            request.uri = uri + 'index.html';
+          } else if (uri.split('/').pop().indexOf('.') === -1) {
+            request.uri = uri + '/index.html';
+          }
+          return request;
+        }
+
+  FrontendDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub FomoLess ${Stage} LIFF frontend
+        HttpVersion: http2and3
+        PriceClass: PriceClass_200       # 含亞洲節點；PriceClass_100 只有北美和歐洲
+        DefaultRootObject: index.html
+        Origins:
+          - Id: FrontendS3
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt FrontendOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""   # 用 OAC，不用舊的 OAI
+        DefaultCacheBehavior:
+          TargetOriginId: FrontendS3
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # AWS 管理的 CachingOptimized；CI 上傳後會清快取
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt FrontendIndexRewrite.FunctionMetadata.FunctionARN
+
+  # -------------------------------------------------------------------
   # 8. 儀表板（#57）：CloudWatch → Dashboards → fomoless-{Stage}
   #    上半部是 Lambda／SQS 內建指標；下半部用 Logs Insights 直接統計現有 log，不用另外送自訂指標。
   #    Lambda 的 log 是 JSON 格式（Globals.LoggingConfig），程式的 log 文字在 message 欄位。
@@ -534,3 +631,12 @@ Outputs:
   DashboardUrl:
     Description: CloudWatch dashboard for the webhook, ingest and LLM health
     Value: !Sub https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/fomoless-${Stage}
+  FrontendUrl:
+    Description: LIFF Endpoint URL base (append a page path, e.g. /subscription/)
+    Value: !Sub https://${FrontendDistribution.DomainName}
+  FrontendBucketName:
+    Description: CI syncs frontend/ here after each deploy
+    Value: !Ref FrontendBucket
+  FrontendDistributionId:
+    Description: CI invalidates this distribution's cache after syncing frontend/
+    Value: !Ref FrontendDistribution

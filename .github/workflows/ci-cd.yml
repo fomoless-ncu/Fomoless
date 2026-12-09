@@ -96,3 +96,27 @@ jobs:
           url=$(aws cloudformation describe-stacks --stack-name "fomoless-$STAGE" \
             --query "Stacks[0].Outputs[?OutputKey=='WebhookUrl'].OutputValue" --output text)
           python scripts/smoke_test_webhook.py "$url"
+
+      # 學生端 LIFF 網頁：把 frontend/ 同步到 S3，並產生 /config.js（API 網址、LIFF ID 依環境不同）
+      # LIFF ID 放在 GitHub → Settings → Environments → development / production 的變數 LIFF_ID（不是密碼）
+      - name: Upload frontend
+        env:
+          LIFF_ID: ${{ vars.LIFF_ID }}
+        run: |
+          output() {
+            aws cloudformation describe-stacks --stack-name "fomoless-$STAGE" \
+              --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
+          }
+          bucket=$(output FrontendBucketName)
+          distribution=$(output FrontendDistributionId)
+          webhook=$(output WebhookUrl)
+          API_BASE="${webhook%/webhook}" python - > "$RUNNER_TEMP/config.js" <<'PY'
+          import json, os
+          config = {"stage": os.environ["STAGE"], "apiBase": os.environ["API_BASE"], "liffId": os.environ.get("LIFF_ID", "")}
+          print("window.FOMOLESS_CONFIG = " + json.dumps(config, ensure_ascii=False) + ";")
+          PY
+          aws s3 sync frontend/ "s3://$bucket/" --delete --exclude "*.md" --exclude "config.js"
+          aws s3 cp "$RUNNER_TEMP/config.js" "s3://$bucket/config.js" \
+            --content-type "application/javascript; charset=utf-8" --cache-control "no-cache"
+          aws cloudfront create-invalidation --distribution-id "$distribution" --paths "/*" > /dev/null
+          echo "Frontend: $(output FrontendUrl)"
