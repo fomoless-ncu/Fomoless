@@ -1,12 +1,13 @@
-"""活動查詢的共用資料格式與抽象介面。"""
+"""活動查詢：查詢條件的資料格式、提示詞，以及用 LLMClient 解析的 ActivityQueryParser。"""
 
 import logging
-from abc import ABC, abstractmethod
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from shared.models import TAG_CATALOG
+
+from .client import LLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -76,12 +77,15 @@ class ActivityQuery(BaseModel):
                 logger.warning("Ignored tag outside TAG_CATALOG: %s", tag)
         return known
 
-# 定義 AI provider 共同的抽象化界面
-class ActivityQueryParser(ABC):
-    @abstractmethod
+class ActivityQueryParser:
+    """把學生的文字解析成 ActivityQuery。換供應商只要換傳進來的 LLMClient。"""
+
+    def __init__(self, llm: LLMClient):
+        self.llm = llm
+
     def parse(self, text: str) -> ActivityQuery:
-        """將使用者文字轉成活動查詢條件。"""
-        ...
+        """將使用者文字轉成活動查詢條件；失敗時拋出例外，由呼叫端退回關鍵字備援。"""
+        return self.llm.structured(instructions=QUERY_PROMPT, input=text, schema=ActivityQuery)
 
 QUERY_PROMPT = """
 你是 FomoLess 校內活動查詢的條件解析器。

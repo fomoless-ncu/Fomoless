@@ -16,9 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # shared.models
 sys.path.insert(0, str(ROOT / "backend" / "webhook"))  # llm.*，和 app.py 相同的匯入方式
 
-from llm.activity_query import ActivityQuery, QUERY_PROMPT  # noqa: E402
-from llm.azure_query import AzureActivityQueryParser  # noqa: E402
-from llm.gemini_query import GeminiActivityQueryParser  # noqa: E402
+from llm.activity_query import ActivityQuery, ActivityQueryParser, QUERY_PROMPT  # noqa: E402
+from llm.azure_client import AzureLLMClient  # noqa: E402
+from llm.gemini_client import GeminiLLMClient  # noqa: E402
 from llm.factory import create_query_parser  # noqa: E402
 from shared.models import Mode, PassportCondition, RegistrationMethod  # noqa: E402
 
@@ -36,8 +36,8 @@ def test_factory_requires_provider(monkeypatch):
 @pytest.mark.parametrize(
     "provider, parser_type, secret_name",
     [
-        ("azure", AzureActivityQueryParser, "azure-openai-api-key"),
-        ("gemini", GeminiActivityQueryParser, "gemini-api-key"),
+        ("azure", AzureLLMClient, "azure-openai-api-key"),
+        ("gemini", GeminiLLMClient, "gemini-api-key"),
     ],
 )
 def test_factory_selects_provider(monkeypatch, provider, parser_type, secret_name):
@@ -48,7 +48,7 @@ def test_factory_selects_provider(monkeypatch, provider, parser_type, secret_nam
     monkeypatch.setenv("GEMINI_MODEL", "test-model")
     get_secret = Mock(return_value="test-key")
 
-    assert isinstance(create_query_parser(get_secret), parser_type)
+    assert isinstance(create_query_parser(get_secret).llm, parser_type)
     get_secret.assert_called_once_with(secret_name)
 
 
@@ -165,16 +165,17 @@ def expected_query():
 
 def test_azure_returns_expanded_query(expected_query):
     """確認 Azure 解析器能回傳完整查詢，並將共用模型與提示詞傳給 SDK。"""
-    with patch("llm.azure_query.OpenAI") as factory:
+    with patch("llm.azure_client.OpenAI") as factory:
         # 對應正式程式的 with OpenAI(...) as client，取得模擬用戶端。
         client = factory.return_value.__enter__.return_value
         # 指定 SDK 已解析的結果，後續 parser.parse() 應將它傳回。
         client.responses.parse.return_value.output_parsed = expected_query
-        parser = AzureActivityQueryParser(
+        parser = ActivityQueryParser(AzureLLMClient(
             base_url="https://example.test/openai/v1/",
             api_key="test-key",
             deployment="test-deployment",
-        )
+            timeout=8.0,
+        ))
 
         assert parser.parse("下週文學院學士班主辦的活動") == expected_query
         arguments = client.responses.parse.call_args.kwargs
@@ -184,14 +185,15 @@ def test_azure_returns_expanded_query(expected_query):
 
 def test_azure_rejects_missing_parsed_response():
     """模擬 Azure 未提供解析結果，確認解析器以 ValueError 回報失敗。"""
-    with patch("llm.azure_query.OpenAI") as factory:
+    with patch("llm.azure_client.OpenAI") as factory:
         client = factory.return_value.__enter__.return_value
         client.responses.parse.return_value.output_parsed = None
-        parser = AzureActivityQueryParser(
+        parser = ActivityQueryParser(AzureLLMClient(
             base_url="https://example.test/openai/v1/",
             api_key="test-key",
             deployment="test-deployment",
-        )
+            timeout=8.0,
+        ))
 
         with pytest.raises(ValueError):
             parser.parse("下週活動")
@@ -199,11 +201,11 @@ def test_azure_rejects_missing_parsed_response():
 
 def test_gemini_validates_expanded_query(expected_query):
     """確認 Gemini JSON 回應能轉成完整查詢，且請求使用共用模型的 JSON Schema。"""
-    with patch("llm.gemini_query.genai.Client") as factory:
+    with patch("llm.gemini_client.genai.Client") as factory:
         client = factory.return_value.__enter__.return_value
         # Gemini 回傳 JSON 文字，解析器需透過 Pydantic 驗證並還原成物件。
         client.models.generate_content.return_value.text = expected_query.model_dump_json()
-        parser = GeminiActivityQueryParser(api_key="test-key", model="test-model")
+        parser = ActivityQueryParser(GeminiLLMClient(api_key="test-key", model="test-model", timeout=8.0))
 
         assert parser.parse("下週文學院學士班主辦的活動") == expected_query
         # 伺服器期限至少 10 秒，避免實際 API 因期限過短回傳 400。
@@ -224,10 +226,10 @@ def test_gemini_validates_expanded_query(expected_query):
 )
 def test_gemini_rejects_invalid_response(response_text):
     """確認空白、格式錯誤或不符合模型的 Gemini 回應都會被驗證拒絕。"""
-    with patch("llm.gemini_query.genai.Client") as factory:
+    with patch("llm.gemini_client.genai.Client") as factory:
         client = factory.return_value.__enter__.return_value
         client.models.generate_content.return_value.text = response_text
-        parser = GeminiActivityQueryParser(api_key="test-key", model="test-model")
+        parser = ActivityQueryParser(GeminiLLMClient(api_key="test-key", model="test-model", timeout=8.0))
 
         with pytest.raises(ValidationError):
             parser.parse("下週活動")
