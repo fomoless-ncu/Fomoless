@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend" / "webhook"))
 
+from llm.activity_query import ActivityQuery  # noqa: E402
 from scripts.query_eval import DEFAULT_CASES, alternatives, normalize, score  # noqa: E402
 from shared.models import TAG_CATALOG  # noqa: E402
 
@@ -26,7 +27,10 @@ def test_expected_answers_are_valid_queries(case):
 
 
 def test_cases_cover_every_query_field():
-    """每個查詢欄位至少有一題測到（title 除外：prompt 規定不把主題當成活動名稱，很難寫出自然的題目）。"""
+    """每個查詢欄位至少有一題測到（title 除外：prompt 規定不把主題當成活動名稱，很難寫出自然的題目）。
+
+    欄位清單從 ActivityQuery 自動取得：之後新增查詢欄位卻沒補題目，這個測試就會失敗。
+    """
     fields = {
         key
         for case in CASES
@@ -34,10 +38,8 @@ def test_cases_cover_every_query_field():
         for key, value in option.items()
         if value not in (None, [], "all", "this_week")
     }
-    assert fields >= {
-        "period", "host", "speaker", "location", "mode", "registration_method", "tags", "tag_match",
-        "perks", "learning_passport_category", "learning_passport_condition", "soft_skill_category",
-    }
+    missing = set(ActivityQuery.model_fields) - {"title"} - fields
+    assert not missing, f"這些查詢欄位沒有題目：{sorted(missing)}"
 
 
 def test_score_counts_exact_matches_and_alternatives():

@@ -34,6 +34,10 @@
     {"period": "this_week", "tags": ["競賽"]},
     {"period": "this_week", "tags": ["競賽", "AI／科技"]}
   ]},
+  {"text": "現在還能報名的活動有哪些", "expected": {"period": "upcoming", "registration_open": true}},
+  {"text": "最近有什麼新上架的活動", "expected": {"period": "upcoming", "newly_listed": true}},
+  {"text": "這週還能報名的講座", "expected": {"period": "this_week", "tags": ["講座"], "registration_open": true}},
+  {"text": "下週有還沒額滿的工作坊嗎", "expected": {"period": "next_week", "tags": ["工作坊"], "registration_open": true}},
   {"text": "下週有人文藝術至少三小時的活動", "expected": {"period": "unsupported"}},
   {"text": "明天有什麼活動", "expected": {"period": "unsupported"}},
   {"text": "下個月有什麼活動", "expected": {"period": "unsupported"}},
