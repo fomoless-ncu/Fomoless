@@ -350,7 +350,8 @@ def test_this_week_groups_matching_sessions_in_one_card(local_services):
     assert f"{tomorrow:%m/%d} 09:00｜第一教室" in texts
     assert f"{tomorrow:%m/%d} 14:00｜第二教室" in texts
     assert "以下資訊以最近一場為準" in texts
-    assert not cards[1].get("footer")
+    # 沒有活動網址：不放「查看活動」按鈕（行事曆按鈕不受影響）
+    assert "查看活動" not in [b["action"]["label"] for b in cards[1].get("footer", {}).get("contents", [])]
 
 
 def test_this_week_counts_hidden_activities_after_grouping(local_services):
