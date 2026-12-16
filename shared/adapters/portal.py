@@ -245,6 +245,9 @@ def from_portal_crawler(item: dict) -> Event:
         location_code=item.get("location_code"),
         audience=audience_str,
         description=description,
+        # 場次說明可能與共用的活動內容不同，分開保留供第二階段補標與原文驗證使用。
+        # 這裡只對齊 Event 的長度限制；個資遮蔽集中在 convert_items()，避免各來源規則不一致。
+        session_description=_truncate(raw_fields.get("場次說明"), 3000),
         info_url=item.get("url"),
         source_url=item.get("url"),
         image_urls=item.get("image_url") or item.get("image_urls") or [],

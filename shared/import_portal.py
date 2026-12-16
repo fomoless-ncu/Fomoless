@@ -41,6 +41,9 @@ from shared.privacy import redact_pii
 logger = logging.getLogger(__name__)
 
 Converter = Callable[[dict], Event]
+# 補標 callback 只回傳新增的 (標籤, 原文依據)，不可直接寫資料庫或刪除規則標籤。
+# 以參數注入讓 CLI 不必依賴 LLM，也讓測試可替換成不連網的假函式。
+TagSuggester = Callable[[Event, list[str]], list[tuple[str, str]]]
 
 REGION = "ap-east-2"
 BATCH_GET_LIMIT = 100
@@ -84,7 +87,7 @@ def _first_line(exc: Exception) -> str:
 
 
 def convert_items(items: Iterable[Any], convert: Converter) -> tuple[list[Event], int]:
-    """逐筆轉換並遮蔽 description 的個資。失敗或 event_id 重複的記 warning 並跳過。
+    """逐筆轉換並遮蔽活動內容、場次說明的個資。失敗或 event_id 重複的記 warning 並跳過。
 
     回傳 (成功的 Event, 跳過筆數)。同一個 event_id 出現多次時保留最後一筆。
     """
@@ -97,7 +100,11 @@ def convert_items(items: Iterable[Any], convert: Converter) -> tuple[list[Event]
                 raise TypeError(f"每筆資料必須是 dict，實際是 {type(item).__name__}")
             event = convert(item)
             # 活動內文常夾帶承辦人姓名、分機、信箱：寫入前一律遮蔽（不存個資）
-            event = event.model_copy(update={"description": redact_pii(event.description)})
+            # 場次說明與活動內容都會送入 LLM，必須在轉換階段一併清理並以清理後內容計算 hash。
+            event = event.model_copy(update={
+                "description": redact_pii(event.description),
+                "session_description": redact_pii(event.session_description),
+            })
         except Exception as exc:  # 任何一筆壞掉都不能中斷整批匯入
             logger.warning("第 %d 筆轉換失敗，跳過（pk=%s）：%s", i, pk, _first_line(exc))
             skipped += 1
@@ -124,7 +131,12 @@ def write_events(table: "TableResource", events: Iterable[Event]) -> int:
 
 
 def _batch_get_existing(table: "TableResource", event_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
-    """用 batch_get_item（每批最多 100 筆）取得現有活動的 event_id、created_at 與 content_hash。"""
+    """每批最多讀 100 筆，只取得識別、建立時間與兩種 hash。
+
+    快取命中時整筆略過，不會重寫既有 tags／依據，因此這裡不必把活動內文讀回來。
+    強一致讀取可降低剛寫完就收到重複 S3 通知時，因讀到舊資料而重算的機率；
+    這不提供並行 invocation 之間的鎖定，讀取與寫入仍是兩個獨立操作。
+    """
     client = table.meta.client
     existing: dict[str, dict[str, Any]] = {}
     keys = [{"event_id": eid} for eid in event_ids]
@@ -133,7 +145,8 @@ def _batch_get_existing(table: "TableResource", event_ids: Iterable[str]) -> dic
         pending: dict[str, Any] = {
             table.name: {
                 "Keys": keys[i : i + BATCH_GET_LIMIT],
-                "ProjectionExpression": "event_id, created_at, content_hash",
+                "ProjectionExpression": "event_id, created_at, content_hash, llm_tagging_hash",
+                "ConsistentRead": True,
             }
         }
         retries = 0
@@ -152,8 +165,16 @@ def _batch_get_existing(table: "TableResource", event_ids: Iterable[str]) -> dic
     return existing
 
 
-def upsert_events(table: "TableResource", events: Iterable[Event]) -> UpsertResult:
-    """批次 upsert 活動：新增寫入、內容變更保留 created_at 後更新、內容未變則跳過。"""
+def upsert_events(
+    table: "TableResource", events: Iterable[Event], *, tag_suggester: TagSuggester | None = None,
+) -> UpsertResult:
+    """批次 upsert：先判斷補標快取，再合併新增標籤，最後決定是否寫入。
+
+    events 應是這次重新轉換、只含規則結果的活動。source_hash 代表補標前內容；
+    new_hash 則代表合併 tags 與依據後的最終內容，兩者不能混用。
+    callback 成功（包含 []）才記錄 llm_tagging_hash；失敗只用原始規則資料，
+    保留下一次相同內容匯入時重試的機會。資料庫讀寫錯誤仍交由呼叫端處理。
+    """
     by_id = {event.event_id: event for event in events}
     if not by_id:
         return UpsertResult(created=0, updated=0, skipped=0)
@@ -166,15 +187,47 @@ def upsert_events(table: "TableResource", events: Iterable[Event]) -> UpsertResu
     to_write: list[Event] = []
 
     for event_id, event in by_id.items():
-        new_hash = event.compute_content_hash()
+        source_hash = event.compute_content_hash()
         existing = existing_by_id.get(event_id)
 
+        # 補標後 tags 會改變 content_hash；用補標前的 hash 判斷，避免重複呼叫與覆蓋快取標籤。
+        if existing and existing.get("llm_tagging_hash") == source_hash:
+            # 直接略過，而不是用本次只有規則的 event 重寫，才能保留上次 LLM 補出的 tags 與依據。
+            skipped += 1
+            continue
+        if tag_suggester is not None:
+            try:
+                additions = tag_suggester(event, list(event.tags))
+                # tag_suggester 負責證據驗證；這裡仍保留原有標籤並限制總數。
+                evidence = dict(additions)
+                # 從規則標籤的副本開始，只追加尚未存在且有剩餘名額的標籤。
+                tags = list(event.tags)
+                for tag in evidence:
+                    if tag not in tags and len(tags) < 10:
+                        tags.append(tag)
+                # 重新驗證完整 Event，避免不合法的 callback 結果混進正式資料。
+                # 即使沒有新增標籤也記錄成功 hash，否則下次會重複支付同一次判斷的成本。
+                event = Event.model_validate({
+                    **event.model_dump(),
+                    "tags": tags,
+                    "llm_tag_evidence": {tag: evidence[tag] for tag in tags if tag in evidence and tag not in event.tags},
+                    "llm_tagging_hash": source_hash,
+                })
+            except Exception as exc:
+                # 不記錄例外內容，SDK 的錯誤訊息可能夾帶請求內文或金鑰。
+                logger.warning("LLM tagging fallback event_id=%s error=%s", event_id, type(exc).__name__)
+
+        new_hash = event.compute_content_hash()
         if existing is None:
             created += 1
             to_write.append(event.model_copy(update={"content_hash": new_hash}))
-        elif existing.get("content_hash") == new_hash:
+        elif existing.get("content_hash") == new_hash and (
+            event.llm_tagging_hash is None or existing.get("llm_tagging_hash") == event.llm_tagging_hash
+        ):
             skipped += 1
         else:
+            # 最終內容相同但尚未儲存成功快取標記時，也需要寫一次 metadata。
+            # 否則舊有規則資料得到空建議後，仍會在每次匯入重新呼叫模型。
             updated += 1
             updates: dict[str, Any] = {"content_hash": new_hash}
             raw_created_at = existing.get("created_at")
