@@ -18,6 +18,9 @@ if TYPE_CHECKING:
     from .activity_tagging import ActivityTagger
 
 QUERY_TIMEOUT_SECONDS = 8.0      # 查詢在學生等待回覆時執行，要短
+# 查詢的推理強度：gpt-5-mini 預設（medium）p95 6.4 秒、偶爾逾時；low 降到 4.3 秒，minimal 會答錯時數類別（#69）。
+# 只對 Azure 推理模型有效，Gemini 忽略；換成不支援推理參數的模型時要改成 None。
+QUERY_REASONING_EFFORT = "low"
 TAGGING_TIMEOUT_SECONDS = 30.0   # 補標籤在匯入時執行，可以等久一點
 TAGGING_MAX_OUTPUT_TOKENS = 4096  # Azure 推理模型的推理 token 也算在輸出上限內，要留足夠空間
 
@@ -73,7 +76,9 @@ def create_llm_client(
 
 def create_query_parser(get_secret: Callable[[str], str]) -> ActivityQueryParser:
     """建立活動查詢解析器（webhook 使用）。"""
-    return ActivityQueryParser(create_llm_client(get_secret, timeout=QUERY_TIMEOUT_SECONDS))
+    return ActivityQueryParser(create_llm_client(
+        get_secret, timeout=QUERY_TIMEOUT_SECONDS, reasoning_effort=QUERY_REASONING_EFFORT,
+    ))
 
 
 def create_intent_classifier(get_secret: Callable[[str], str]):
