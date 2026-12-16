@@ -20,6 +20,7 @@ LAYER_MODULES = (
     "__init__.py",
     "models.py",
     "privacy.py",
+    "tagging.py",             # infer_tags()：Portal adapter 與 webhook 的否定詞共用
     "import_portal.py",       # convert_items()、upsert_events()
     "adapters/__init__.py",
     "adapters/portal.py",     # from_portal_crawler()

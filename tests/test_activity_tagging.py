@@ -301,10 +301,11 @@ def test_experiment_runner_only_calls_llm_for_untagged_and_evaluates():
     fixture_dir = Path(__file__).parent / "fixtures" / "portal"
     tagged_raw = json.loads((fixture_dir / "full_2590.json").read_text(encoding="utf-8"))
     untagged_raw = json.loads((fixture_dir / "learning_passport_2621.json").read_text(encoding="utf-8"))
-    # 確保第一筆已有規則標籤（講座），第二筆修改標題讓規則貼不到類型標籤
+    # 確保第一筆已有規則標籤（講座），第二筆修改標題與內文讓規則貼不到任何非學習護照標籤
+    # （「現場備小點心」不在 shared/tagging.py 的福利規則裡，只有 LLM 補得到）
     untagged_raw["title"] = "校園心靈成長小聚"
     untagged_raw["session_name"] = "校園心靈成長小聚"
-    untagged_raw["raw_fields"]["活動內容"] = "一起透過靜心與心理探索放鬆身心，現場提供小點心。"
+    untagged_raw["raw_fields"]["活動內容"] = "一起透過靜心與心理探索放鬆身心，現場備小點心。"
 
     class FakeTagger(ActivityTagger):
         def __init__(self):
@@ -316,7 +317,7 @@ def test_experiment_runner_only_calls_llm_for_untagged_and_evaluates():
             return TaggingOutput(
                 suggestions=[
                     TagSuggestion(tag="身心健康", evidence="靜心與心理探索放鬆身心"),
-                    TagSuggestion(tag="餐點", evidence="現場提供小點心"),
+                    TagSuggestion(tag="餐點", evidence="現場備小點心"),
                     TagSuggestion(tag="抽獎", evidence="不存在的幻覺原文"),
                 ]
             )

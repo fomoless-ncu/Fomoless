@@ -325,3 +325,63 @@ def test_portal_event_mode_follows_location():
 
     data["location"] = "線上 Webex"
     assert from_portal_crawler(data).mode.value == "online"
+
+
+# ---------------------------------------------------------------------------
+# 自動貼標籤（#21）：portal.py 把標題、活動內容、場次說明交給 shared/tagging.py
+# ---------------------------------------------------------------------------
+def _with_text(title: str, content: str = "", session_note: str = "", organizer: str | None = None) -> dict:
+    data = _load_sample("portal_with_form_2417.json")
+    data["title"] = data["session_name"] = title
+    data["raw_fields"] = {**data["raw_fields"], "活動內容": content, "場次說明": session_note}
+    if organizer is not None:
+        data["organizer"] = organizer
+    return data
+
+
+@pytest.mark.parametrize(
+    "case, data, present, absent",
+    [
+        ("2663 福利只寫在場次說明", _with_text("職涯探索", "職涯中心公版說明。", "前 70 名簽到送餐盒"), {"餐點", "職涯"}, set()),
+        ("2458 福利寫在活動內容", _with_text("社團交流", "當天提供午餐，請準時出席"), {"餐點"}, set()),
+        ("否定說法", _with_text("社團交流", "本活動不提供便當"), set(), {"餐點"}),
+        ("2590 同一筆有肯定也有否定", _with_text(
+            "職涯輔導講座", "※完整參與者，提供餐卷一份 ※無故缺席者，惟不提供餐券。"), {"餐點", "職涯", "講座"}, set()),
+        ("公版：抽獎等權益", _with_text("講座", "無故缺席將影響抽獎等權益"), {"講座"}, {"抽獎"}),
+        ("公版：午餐/午休", _with_text("講座", "11:50-12:50 午餐/午休"), set(), {"餐點"}),
+        ("公版：禁止飲食", _with_text("電影欣賞", "場內禁止飲食，請勿攜帶飲料"), {"電影"}, {"餐點"}),
+        ("公版：全程免費", _with_text("講座", "全程免費參加"), set(), {"餐點", "贈品"}),
+        ("內文提到企業參訪，標題沒寫", _with_text("設計校園生活", "職涯中心辦理企業參訪、職涯講座"), set(), {"參訪", "講座", "職涯"}),
+        ("系學會", _with_text("期末聚餐", organizer="資訊工程學系系學會"), {"系學會"}, set()),
+    ],
+    ids=lambda v: v if isinstance(v, str) else "",
+)
+def test_portal_infers_tags(case, data, present, absent):
+    event = from_portal_crawler(data)
+    assert present <= set(event.tags)
+    assert not absent & set(event.tags)
+
+
+def test_portal_keeps_session_description_and_fills_perks():
+    data = _with_text("職涯探索", "活動內容", "前 70 名簽到送餐盒")
+    event = from_portal_crawler(data)
+    assert event.session_description == "前 70 名簽到送餐盒"
+    assert event.perks == "前 70 名簽到送餐盒"
+
+
+def test_portal_perks_redacts_contacts():
+    data = _with_text("講座", "", "報名完成者提供便當，請洽 test@example.org")
+    event = from_portal_crawler(data)
+    assert event.perks is not None and "test@example.org" not in event.perks
+
+
+def test_portal_perks_is_none_without_perk():
+    event = from_portal_crawler(_load_sample("portal_with_form_2417.json"))
+    assert event.perks is None
+    assert "講座" in event.tags
+
+
+def test_portal_2590_real_sample():
+    event = from_portal_crawler(_load_sample("full_2590.json"))
+    assert {"餐點", "職涯", "講座", "自我探索與生涯規劃"} <= set(event.tags)
+    assert "提供餐卷一份" in event.perks

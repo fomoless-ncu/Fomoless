@@ -217,6 +217,9 @@ class Event(BaseModel):
     host: str = Field(min_length=1, max_length=60, description="承辦單位")
     speaker: str | None = Field(default=None, max_length=100)
     description: str | None = Field(default=None, max_length=3000)
+    # 同一活動的不同場次可能有各自的說明；保留獨立欄位，讓 LLM 可讀到場次特有資訊。
+    # Portal adapter 負責擷取與截長，convert_items() 在送模型及入庫前遮蔽個資。
+    session_description: str | None = Field(default=None, max_length=3000)
     image_urls: list[HttpUrl] = Field(default_factory=list, description="附圖網址")
     audience: str | None = Field(default=None, max_length=100, description="參與對象，例如：全部學生")
     contact_email: str | None = Field(default=None, max_length=100, description="單位信箱；不存承辦人姓名")
