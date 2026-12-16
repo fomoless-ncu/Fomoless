@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from shared.privacy import MASK, redact_pii  # noqa: E402
+from shared.privacy import MASK, contains_pii, redact_contacts, redact_pii  # noqa: E402
 
 
 @pytest.mark.parametrize(
@@ -22,10 +22,12 @@ from shared.privacy import MASK, redact_pii  # noqa: E402
     ],
 )
 def test_redacts_contacts(text, leaked):
+    assert contains_pii(text)
     out = redact_pii(text)
     for s in leaked:
         assert s not in out
     assert MASK in out
+    assert not contains_pii(out)
 
 
 @pytest.mark.parametrize(
@@ -42,6 +44,7 @@ def test_redacts_contacts(text, leaked):
 )
 def test_keeps_non_pii(text):
     assert redact_pii(text) == text
+    assert not contains_pii(text)
 
 
 def test_adjacent_masks_are_merged():
@@ -51,3 +54,15 @@ def test_adjacent_masks_are_merged():
 def test_none_and_empty():
     assert redact_pii(None) is None
     assert redact_pii("") == ""
+    assert not contains_pii(None)
+    assert not contains_pii("")
+    assert not contains_pii(MASK)
+
+
+def test_redact_contacts_keeps_titles_but_masks_contact_info():
+    """學生查詢用：遮信箱、電話、分機，不遮稱謂（避免「有關專員培訓」被誤遮）。"""
+    assert redact_contacts("有關專員培訓的講座") == "有關專員培訓的講座"
+    out = redact_contacts("聯絡王小姐 test@example.org 0912-345-678 分機12345")
+    assert "王小姐" in out
+    for raw in ("test@example.org", "0912-345-678", "12345"):
+        assert raw not in out
