@@ -19,8 +19,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend" / "webhook"))
 
 from llm.activity_push import ActivityPushWriter, PUSH_PROMPT, PushDraft  # noqa: E402
-from llm.azure_push import AzureActivityPushWriter  # noqa: E402
-from llm.gemini_push import GeminiActivityPushWriter  # noqa: E402
+from llm.azure_client import AzureLLMClient  # noqa: E402
+from llm.gemini_client import GeminiLLMClient  # noqa: E402
 from push_candidates import select_push_candidates  # noqa: E402
 from push_service import build_push_input, create_push_writer, generate_push  # noqa: E402
 from shared.models import Category, TAG_CATALOG  # noqa: E402
@@ -68,19 +68,21 @@ def draft(*ids):
 def mocked_push_provider(request):
     """使用真正的 adapter 與 SDK 替身，檢查服務串接；不建立任何網路連線。"""
     provider = request.param
-    target = "llm.gemini_push.genai.Client" if provider == "gemini" else "llm.azure_push.OpenAI"
+    target = "llm.gemini_client.genai.Client" if provider == "gemini" else "llm.azure_client.OpenAI"
     with patch(target) as factory:
         client = factory.return_value.__enter__.return_value
         if provider == "gemini":
-            writer = GeminiActivityPushWriter(api_key="test-key", model="test-model")
+            writer = ActivityPushWriter(GeminiLLMClient(api_key="test-key", model="test-model", timeout=8.0, max_output_tokens=2048))
             sdk_call = client.models.generate_content
             sdk_call.return_value.text = draft("event-1").model_dump_json()
         else:
-            writer = AzureActivityPushWriter(
+            writer = ActivityPushWriter(AzureLLMClient(
                 base_url="https://example.test/openai/v1/",
                 api_key="test-key",
                 deployment="test-deployment",
-            )
+                timeout=8.0,
+                max_output_tokens=2048,
+            ))
             sdk_call = client.responses.parse
             sdk_call.return_value.output_parsed = draft("event-1")
         yield {"name": provider, "writer": writer, "sdk_call": sdk_call}
@@ -395,7 +397,7 @@ def test_no_candidates_or_no_sendable_data_does_not_call_model():
 def test_disabled_ai_uses_template_and_registration_free_events_need_no_url():
     source = event(registration_method="none", registration_url=None,
                    registration_status="closed", registration_end="2026-11-24T00:00:00+08:00")
-    with patch("llm.gemini_push.genai.Client") as gemini, patch("llm.azure_push.OpenAI") as azure:
+    with patch("llm.gemini_client.genai.Client") as gemini, patch("llm.azure_client.OpenAI") as azure:
         result = generate_push([source], ["工作坊"], now=NOW, writer=None)
         gemini.assert_not_called()
         azure.assert_not_called()
@@ -470,8 +472,8 @@ def test_oversized_first_event_does_not_hide_sendable_events():
 
 
 @pytest.mark.parametrize("provider, writer_type, secret_name", [
-    ("gemini", GeminiActivityPushWriter, "gemini-api-key"),
-    ("azure", AzureActivityPushWriter, "azure-openai-api-key"),
+    ("gemini", GeminiLLMClient, "gemini-api-key"),
+    ("azure", AzureLLMClient, "azure-openai-api-key"),
 ])
 def test_factory_uses_existing_settings(monkeypatch, provider, writer_type, secret_name):
     monkeypatch.setenv("AI_PROVIDER", provider)
@@ -479,7 +481,7 @@ def test_factory_uses_existing_settings(monkeypatch, provider, writer_type, secr
     monkeypatch.setenv("AZURE_OPENAI_BASE_URL", "https://example.test/openai/v1/")
     monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENT", "test-deployment")
     get_secret = Mock(return_value="test-key")
-    assert isinstance(create_push_writer(get_secret), writer_type)
+    assert isinstance(create_push_writer(get_secret).llm, writer_type)
     get_secret.assert_called_once_with(secret_name)
 
 
@@ -500,10 +502,10 @@ def test_factory_requires_configuration(monkeypatch):
 
 def test_gemini_request_and_structured_response():
     request = build_push_input([event()], ["工作坊"])
-    with patch("llm.gemini_push.genai.Client") as factory:
+    with patch("llm.gemini_client.genai.Client") as factory:
         client = factory.return_value.__enter__.return_value
         client.models.generate_content.return_value.text = draft("event-1").model_dump_json()
-        writer = GeminiActivityPushWriter(api_key="test-key", model="test-model")
+        writer = ActivityPushWriter(GeminiLLMClient(api_key="test-key", model="test-model", timeout=8.0, max_output_tokens=2048))
         assert writer.generate(request) == draft("event-1")
         options = factory.call_args.kwargs["http_options"]
         assert options.timeout == 8000
@@ -516,23 +518,24 @@ def test_gemini_request_and_structured_response():
 
 @pytest.mark.parametrize("raw", [None, "not JSON", '{"opening":"你好","recommendations":[]}'])
 def test_gemini_rejects_invalid_response(raw):
-    with patch("llm.gemini_push.genai.Client") as factory:
+    with patch("llm.gemini_client.genai.Client") as factory:
         client = factory.return_value.__enter__.return_value
         client.models.generate_content.return_value.text = raw
         with pytest.raises(ValidationError):
-            GeminiActivityPushWriter(api_key="test-key", model="test-model").generate(
+            ActivityPushWriter(GeminiLLMClient(api_key="test-key", model="test-model", timeout=8.0, max_output_tokens=2048)).generate(
                 build_push_input([event()], ["工作坊"]),
             )
 
 
 def test_azure_request_and_structured_response():
     request = build_push_input([event()], ["工作坊"])
-    with patch("llm.azure_push.OpenAI") as factory:
+    with patch("llm.azure_client.OpenAI") as factory:
         client = factory.return_value.__enter__.return_value
         client.responses.parse.return_value.output_parsed = draft("event-1")
-        writer = AzureActivityPushWriter(
+        writer = ActivityPushWriter(AzureLLMClient(
             base_url="https://example.test/openai/v1/", api_key="test-key", deployment="test-deployment",
-        )
+            timeout=8.0, max_output_tokens=2048,
+        ))
         assert writer.generate(request) == draft("event-1")
         assert factory.call_args.kwargs["timeout"] == 8.0
         assert factory.call_args.kwargs["max_retries"] == 0

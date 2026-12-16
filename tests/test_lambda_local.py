@@ -76,7 +76,11 @@ def local_services(monkeypatch, request):
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(search, "EVENTS_TABLE", "local-test-events")
-    caches = (app.get_secret, app.get_parser, app.get_line_config, app.get_query_parser)
+    monkeypatch.delenv("INTENT_CLASSIFIER", raising=False)   # Jev 輸入路由只用規則，不連外部服務
+    caches = (
+        app.get_secret, app.get_parser, app.get_line_config, app.get_query_parser,
+        app._build_intent_classifier,
+    )
     for cached in caches:
         cached.cache_clear()
 
@@ -98,8 +102,8 @@ def local_services(monkeypatch, request):
 
     with patch.object(search.boto3, "resource") as dynamodb, \
          patch.object(app, "MessagingApi") as messaging, \
-         patch("llm.gemini_query.genai.Client") as gemini, \
-         patch("llm.azure_query.OpenAI") as azure, \
+         patch("llm.gemini_client.genai.Client") as gemini, \
+         patch("llm.azure_client.OpenAI") as azure, \
          patch.object(search, "query_bounds", wraps=search.query_bounds) as bounds:
         dynamodb.return_value.Table.return_value = table
         gemini_client = gemini.return_value.__enter__.return_value
@@ -441,10 +445,101 @@ def test_ai_failure_without_keyword_sends_retry_message(local_services):
     """AI 失效且沒有活動關鍵字時，不查詢資料庫，回覆稍後再試。"""
     local_services["gemini_client"].models.generate_content.side_effect = TimeoutError()
 
-    assert app.handler(signed_event("你好"), None)["statusCode"] == 200
+    # 「你好」現在由 Jev 輸入路由直接回歡迎詞，改用規則判斷不出來、會走到 AI 的句子
+    assert app.handler(signed_event("推薦我一些好玩的"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     assert "暫時無法查詢" in request.messages[0].text
     local_services["dynamodb"].assert_not_called()
+
+
+# ---------------------------------------------------------------------
+# Jev 輸入路由（#19）
+# ---------------------------------------------------------------------
+@pytest.mark.parametrize("text, expected", [
+    ("你好", app.WELCOME_TEXT),
+    ("哈囉～", app.WELCOME_TEXT),
+    ("怎麼用？", app.HELP_TEXT),
+    ("你好，可以做什麼？", app.HELP_TEXT),
+])
+def test_greeting_and_help_reply_without_ai_or_database(local_services, text, expected):
+    """打招呼、問用法由規則判斷，直接回固定文字，不呼叫 LLM、不查資料庫。"""
+    assert app.handler(signed_event(text), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    assert request.messages[0].text == expected
+    local_services["gemini"].assert_not_called()
+    local_services["dynamodb"].assert_not_called()
+
+
+class StubClassifier:
+    """代替 Jev 的分類器。"""
+
+    def __init__(self, intent=None, error=None):
+        self.intent, self.error = intent, error
+
+    def classify(self, text):
+        if self.error:
+            raise self.error
+        return self.intent, 0.9
+
+
+def test_jev_unrelated_reply_without_ai_or_database(local_services, monkeypatch):
+    """規則判斷不出來、Jev 判斷為無關請求時，婉拒並提示可以問什麼。"""
+    monkeypatch.setattr(app, "get_intent_classifier", lambda: StubClassifier(intent="unrelated"))
+
+    assert app.handler(signed_event("幫我寫作業"), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    assert request.messages[0].text == app.UNRELATED_TEXT
+    local_services["gemini"].assert_not_called()
+    local_services["dynamodb"].assert_not_called()
+
+
+def test_jev_failure_still_answers_as_activity_query(local_services, monkeypatch):
+    """Jev 逾時時退回活動查詢，學生照樣收到 LLM 解析後的結果。"""
+    monkeypatch.setattr(app, "get_intent_classifier", lambda: StubClassifier(error=TimeoutError()))
+
+    assert app.handler(signed_event("推薦我一些好玩的"), None)["statusCode"] == 200
+    local_services["gemini"].assert_called()
+    local_services["table"].query.assert_called()
+
+
+def test_jev_without_api_key_routes_with_rules_only(local_services, monkeypatch):
+    """jev 模式但 Parameter Store 沒有金鑰時，不讓 webhook 壞掉，改用規則判斷。"""
+    monkeypatch.setenv("INTENT_CLASSIFIER", "jev")
+    monkeypatch.delenv("JEV_API_KEY", raising=False)
+    real_get_secret = app.get_secret
+
+    def get_secret_without_jev(name):
+        if name == "jev-api-key":
+            raise KeyError(name)       # 模擬 Parameter Store 找不到這個金鑰
+        return real_get_secret(name)
+
+    monkeypatch.setattr(app, "get_secret", get_secret_without_jev)
+
+    assert app.get_intent_classifier() is None
+    assert app.handler(signed_event("你好"), None)["statusCode"] == 200
+
+
+def test_jev_key_failure_is_retried_on_next_message(local_services, monkeypatch):
+    """第一次讀金鑰暫時失敗時不快取 None，Parameter Store 恢復後下一則訊息就能用 Jev。"""
+    monkeypatch.setenv("INTENT_CLASSIFIER", "jev")
+    monkeypatch.delenv("JEV_API_KEY", raising=False)
+    real_get_secret = app.get_secret
+    attempts = []
+
+    def flaky_get_secret(name):
+        if name == "jev-api-key":
+            attempts.append(name)
+            if len(attempts) == 1:
+                raise TimeoutError("SSM 暫時無法連線")
+            return "test-jev-key"
+        return real_get_secret(name)
+
+    monkeypatch.setattr(app, "get_secret", flaky_get_secret)
+
+    assert app.get_intent_classifier() is None
+    assert app.get_intent_classifier() is not None
+    assert app.get_intent_classifier() is app.get_intent_classifier()   # 成功後才快取
+    assert len(attempts) == 2
 
 
 def test_database_failure_does_not_retry_as_keyword_query(local_services):
@@ -464,3 +559,83 @@ def test_empty_database_result(local_services):
     assert app.handler(signed_event("下週文學院的活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     assert request.messages[0].text == "下週沒有符合查詢條件的活動。"
+
+
+# ---------------------------------------------------------------------
+# #47 開放報名中與新上架
+# ---------------------------------------------------------------------
+def upcoming_items(local_services, *events):
+    """接下來 30 天會跨兩個月查兩次：第一個月回傳活動，第二個月回傳空的。"""
+    local_services["table"].query.side_effect = [{"Items": list(events)}, {"Items": []}]
+    local_services["table"].query.return_value = None
+
+
+def session(title, days, **fields):
+    start, _ = week_range(FIXED_NOW + timedelta(days=days))
+    return {"title": title, "status": "published", "start_at": (start + timedelta(hours=13)).isoformat(), **fields}
+
+
+def reply_text(local_services) -> str:
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    return json.dumps(request.messages[0].to_dict(), ensure_ascii=False)
+
+
+@pytest.mark.parametrize("text", ["有開放報名的活動嗎？", "還能報名的活動", "開放報名中的活動"])
+def test_open_registration_query_lists_only_open_sessions_without_ai(local_services, text):
+    """問卷：「問這週有什麼活動可能已經截止」→ 只列還能報名的，下個月的也查得到。"""
+    upcoming_items(
+        local_services,
+        session("下個月工作坊", 20, registration_status="open",
+                registration_start="2026-11-01T12:00:00+08:00", registration_end="2026-12-01T12:00:00+08:00"),
+        session("已截止講座", 2, registration_status="closed"),
+        session("額滿說明會", 3, registration_status="open", capacity=30, registered_count=30),
+    )
+
+    assert app.handler(signed_event(text), None)["statusCode"] == 200
+    reply = reply_text(local_services)
+    assert "下個月工作坊" in reply
+    assert "已截止講座" not in reply and "額滿說明會" not in reply
+    assert "接下來 30 天開放報名中" in reply
+    local_services["gemini"].assert_not_called()
+    assert local_services["table"].query.call_count == 2    # 11 月與 12 月
+
+
+def test_newly_listed_query_without_ai(local_services):
+    """問卷：「改成新上架的活動可能比較適合」→ 7 天內第一次收錄的活動。"""
+    upcoming_items(
+        local_services,
+        session("剛上架", 10, created_at="2026-11-10T09:00:00+08:00"),
+        session("上個月上架", 5, created_at="2026-10-20T09:00:00+08:00"),
+    )
+
+    assert app.handler(signed_event("新上架的活動"), None)["statusCode"] == 200
+    reply = reply_text(local_services)
+    assert "剛上架" in reply and "上個月上架" not in reply
+    assert "接下來 30 天新上架" in reply
+    local_services["gemini"].assert_not_called()
+
+
+def test_open_registration_with_no_match_says_so(local_services):
+    upcoming_items(local_services, session("已截止講座", 2, registration_status="closed"))
+
+    assert app.handler(signed_event("有開放報名的活動嗎"), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    assert request.messages[0].text == "接下來 30 天開放報名中沒有符合查詢條件的活動。"
+
+
+def test_llm_parsed_registration_condition_is_applied(local_services):
+    """LLM 解析出「這週」＋「還能報名」時，只查本週並套用報名狀態。"""
+    local_services["table"].query.return_value = {"Items": [
+        session("本週開放", 1, registration_status="open", registration_end="2026-11-20T12:00:00+08:00"),
+        session("本週截止", 2, registration_status="closed"),
+    ]}
+    local_services["gemini_client"].models.generate_content.return_value.text = json.dumps({
+        "period": "this_week", "tags": ["講座"], "registration_open": True,
+    })
+    for item in local_services["table"].query.return_value["Items"]:
+        item["tags"] = ["講座"]
+
+    assert app.handler(signed_event("這週還能報名的講座"), None)["statusCode"] == 200
+    reply = reply_text(local_services)
+    assert "本週開放" in reply and "本週截止" not in reply
+    assert "接下來 7 天開放報名中" in reply

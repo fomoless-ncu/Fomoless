@@ -6,11 +6,12 @@ API Gateway 收到後交給這支 Lambda 處理：
 
     學生傳訊息 → LINE 平台 → API Gateway（POST /webhook）→ 這支 Lambda 的 handler()
       1. 驗證簽章：確認請求真的是 LINE 送來的，不是別人偽造的
-      2. 使用 Azure／Gemini 解析文字條件，再查詢及篩選 DynamoDB 活動資料
-      3. 用 Reply API 回覆學生（免費，不計入 LINE 訊息額度）
+      2. Jev 輸入路由判斷意圖：打招呼、問用法、無關請求直接回固定文字（llm/jev_router.py）
+      3. 活動查詢才使用 Azure／Gemini 解析文字條件，再查詢及篩選 DynamoDB 活動資料
+      4. 用 Reply API 回覆學生（免費，不計入 LINE 訊息額度）
 
 【建議閱讀順序】
-從檔案最下面的 handler() 開始往上看：handler → handle_event → respond_to_text → search_events
+從檔案最下面的 handler() 開始往上看：handler → handle_event → respond_to_text → route_message → search_events
 """
 
 # ---------- 匯入套件 ----------
@@ -38,7 +39,8 @@ from activity_flex import ActivityReply, build_activity_reply
 from search import find_events_this_week, search_events
 
 from llm.activity_query import ActivityQuery, ActivityQueryParser
-from llm.factory import create_query_parser
+from llm.factory import create_intent_classifier, create_query_parser
+from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message
 from shared.privacy import redact_contacts
 
 # ---------- 全域設定 ----------
@@ -64,6 +66,20 @@ FIXED_ACTIVITY_QUERIES = {
     ),
     "下週有什麼活動": ActivityQuery(period="next_week"),
     "這週有線上的活動嗎": ActivityQuery(period="this_week", mode="online"),
+    # #47：問卷反映查到的活動常已截止，也想看新上架的活動
+    "有開放報名的活動嗎": ActivityQuery(period="upcoming", registration_open=True),
+    "開放報名中的活動": ActivityQuery(period="upcoming", registration_open=True),
+    "還能報名的活動": ActivityQuery(period="upcoming", registration_open=True),
+    "新上架的活動": ActivityQuery(period="upcoming", newly_listed=True),
+    "最近新上架的活動": ActivityQuery(period="upcoming", newly_listed=True),
+    "有什麼新活動": ActivityQuery(period="upcoming", newly_listed=True),
+}
+
+# 回覆標題的期間文字
+PERIOD_LABELS = {
+    "this_week": "接下來 7 天",
+    "next_week": "下週",
+    "upcoming": "接下來 30 天",
 }
 WEEKLY_HOST_QUESTION = re.compile(
     r"(?:本週|這週)\s*(?P<host>[^\s的?？!！,，。；;][^的?？!！,，。；;\r\n]*?)"
@@ -75,7 +91,26 @@ WELCOME_TEXT = (
     "歡迎加入 FomoLess！\n"
     "輸入「本週活動」看看接下來 7 天有哪些校內活動。"
 )
-HELP_TEXT = "Hello FomoLess！👋\n可以詢問「本週活動」或「下週文學院有便當的活動嗎？」查詢校內活動。"
+HELP_TEXT = (
+    "Hello FomoLess！👋\n"
+    "直接用聊天的方式問我校內活動，例如：\n"
+    "・本週活動\n"
+    "・這週有講座嗎？\n"
+    "・下週有餐點的活動嗎？\n"
+    "・這週有人文藝術時數的活動嗎？"
+)
+UNRELATED_TEXT = (
+    "我只能幫你找校內活動喔！🙌\n"
+    "可以問我「本週活動」或「下週有講座嗎？」"
+)
+# Jev 輸入路由判斷不是活動查詢時的固定回覆
+INTENT_REPLIES = {
+    "greeting": WELCOME_TEXT,
+    "help": HELP_TEXT,
+    "unrelated": UNRELATED_TEXT,
+}
+# Jev 信心值低於這個門檻就不採用，改走活動查詢
+JEV_MIN_CONFIDENCE = float(os.environ.get("JEV_MIN_CONFIDENCE") or DEFAULT_MIN_CONFIDENCE)
 
 
 # =====================================================================
@@ -113,6 +148,25 @@ def get_line_config() -> Configuration:
 def get_query_parser() -> ActivityQueryParser:
     """依供應商設定建立並快取活動查詢解析器。"""
     return create_query_parser(get_secret)
+
+
+@lru_cache(maxsize=1)
+def _build_intent_classifier() -> IntentClassifier | None:
+    """建立並快取分類器。lru_cache 不會記住拋出的例外：讀金鑰暫時失敗時，下一則訊息會重試。"""
+    return create_intent_classifier(get_secret)
+
+
+def get_intent_classifier() -> IntentClassifier | None:
+    """取得 Jev 輸入路由的分類器。
+
+    沒有設定（rules 模式）時回傳 None 並快取；還沒拿到金鑰（Parameter Store 沒有 jev-api-key
+    或暫時讀不到）時回傳 None 但不快取。兩種情況都只用規則判斷，不影響學生收到回覆。
+    """
+    try:
+        return _build_intent_classifier()
+    except Exception as error:
+        logger.warning("Jev unavailable, routing with rules only: %s", type(error).__name__)
+        return None
 
 # =====================================================================
 # 二、把活動整理成 LINE 訊息文字
@@ -165,6 +219,16 @@ def format_events(
 # =====================================================================
 # 三、回覆學生
 # =====================================================================
+def query_label(query: ActivityQuery) -> str:
+    """回覆標題：期間加上報名狀態與上架條件，例如「接下來 30 天開放報名中」。"""
+    conditions = []
+    if query.newly_listed:
+        conditions.append("新上架")
+    if query.registration_open:
+        conditions.append("開放報名中")
+    return PERIOD_LABELS.get(query.period, "接下來 7 天") + "且".join(conditions)
+
+
 def fixed_activity_query(text: str) -> ActivityQuery | None:
     """比對固定查詢與主辦單位問句，保留實際的主辦單位名稱。"""
     question = text.rstrip("?？").rstrip()
@@ -176,15 +240,22 @@ def fixed_activity_query(text: str) -> ActivityQuery | None:
 
 
 def respond_to_text(text: str) -> str | ActivityReply:
-    """直接處理固定查詢，其餘問句由 LLM 解析，失敗時嘗試關鍵字備援。"""
+    """固定查詢直接處理；其餘訊息先由 Jev 判斷意圖，活動查詢才交給 LLM 解析。"""
     text = text.strip()
 
     if not text:
         return HELP_TEXT
 
+    query = fixed_activity_query(text)
+    if query is None:
+        # Jev 輸入路由：打招呼、問用法、無關請求直接回固定文字，不花 LLM 和資料庫查詢
+        route = route_message(text, get_intent_classifier, min_confidence=JEV_MIN_CONFIDENCE)
+        logger.info("Jev route: intent=%s source=%s", route.intent, route.source)
+        if route.intent != "activity_query":
+            return INTENT_REPLIES[route.intent]
+
     try:
         try:
-            query = fixed_activity_query(text)
             if query is None:
                 parser = get_query_parser()     # 依設定取得 Azure 或 Gemini 解析器
                 # 送進模型前遮掉信箱、電話、分機（規則在 shared.privacy，與 Push 共用）。
@@ -203,19 +274,19 @@ def respond_to_text(text: str) -> str | ActivityReply:
             return "暫時無法查詢活動，請稍後再試。"
 
         if query.period == "unsupported":
-            return "目前支援本週、下週及已定義的活動條件查詢，請換個方式詢問。"
+            return "目前支援本週、下週、開放報名中及新上架的活動查詢，請換個方式詢問。"
 
         # 依解析出的期間查詢資料，再套用其他條件
         matched = search_events(query)
 
-        label = "下週" if query.period == "next_week" else "接下來 7 天"
+        label = query_label(query)
 
         if not matched:
             return f"{label}沒有符合查詢條件的活動。"
 
         text_reply = format_events(matched, label=label)
-        # 本週以卡片呈現，下週沿用文字清單。
-        if query.period == "this_week":
+        # 本週與接下來 30 天以卡片呈現，下週沿用文字清單。
+        if query.period in ("this_week", "upcoming"):
             return ActivityReply(build_activity_reply(matched, label), text_reply)
         return text_reply
 
