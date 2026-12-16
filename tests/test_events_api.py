@@ -1,0 +1,169 @@
+"""LIFF 唯讀活動 API（backend/webhook/events_api.py）：路由、參數驗證、欄位白名單。不連 AWS。"""
+
+import json
+import sys
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "backend" / "webhook"))
+
+import events_api  # noqa: E402
+
+NOW = datetime(2026, 12, 9, 4, tzinfo=timezone.utc)
+
+EVENTS = [
+    {
+        "event_id": "a1", "title": "職涯講座", "host": "職涯中心", "start_at": "2026-12-10T14:00:00+08:00",
+        "tags": ["講座"], "description": "很長的內文", "content_hash": "x", "views": Decimal("12"),
+        "capacity": Decimal("50"), "learning_passport_hours": [{"category": "生活知能", "hours": Decimal("1.5")}],
+        "status": "published",
+    },
+    {
+        "event_id": "b2", "title": "程式工作坊", "host": "資工系", "start_at": "2026-12-11T10:00:00+08:00",
+        "tags": ["AI／科技"], "status": "published",
+    },
+]
+
+
+def call(route, *, query=None, path=None):
+    resp = events_api.handler({"routeKey": route, "queryStringParameters": query, "pathParameters": path}, None)
+    return resp["statusCode"], resp["headers"], json.loads(resp["body"])
+
+
+@pytest.fixture
+def fake_find(monkeypatch):
+    calls = []
+
+    def find(now, *, period):
+        calls.append(period)
+        return EVENTS
+
+    monkeypatch.setattr(events_api, "find_events_this_week", find)
+    return calls
+
+
+def test_list_defaults_to_this_week_and_caches(fake_find):
+    status, headers, body = call("GET /events")
+    assert status == 200
+    assert fake_find == ["this_week"]
+    assert body["count"] == 2
+    assert [e["event_id"] for e in body["events"]] == ["a1", "b2"]
+    assert "max-age=300" in headers["Cache-Control"]
+
+
+def test_list_hides_internal_fields_and_description(fake_find):
+    _, _, body = call("GET /events")
+    first = body["events"][0]
+    for hidden in ("content_hash", "views", "status", "description"):
+        assert hidden not in first
+    # Decimal 轉成 JSON 數字
+    assert first["capacity"] == 50
+    assert first["learning_passport_hours"][0]["hours"] == 1.5
+
+
+def test_list_filters_by_any_tag(fake_find):
+    _, _, body = call("GET /events", query={"tags": "講座,AI/科技"})
+    assert body["tags"] == ["講座", "AI／科技"]  # 半形斜線正規化，同 LINE Bot
+    assert body["count"] == 2
+    _, _, body = call("GET /events", query={"tags": "講座"})
+    assert [e["event_id"] for e in body["events"]] == ["a1"]
+
+
+def test_block_prefixed_subscription_tags(fake_find):
+    _, _, body = call("GET /events", query={"tags": "職涯成長:講座"})
+    assert body["tags"] == ["講座"]
+    assert [e["event_id"] for e in body["events"]] == ["a1"]
+
+
+def test_list_all_tags_mode(fake_find):
+    _, _, body = call("GET /events", query={"tags": "講座,AI／科技", "tag_match": "all"})
+    assert body["count"] == 0
+
+
+def test_unknown_tags_are_ignored(fake_find):
+    _, _, body = call("GET /events", query={"tags": "不存在的標籤"})
+    assert body["tags"] == []
+    assert body["count"] == 2
+
+
+@pytest.mark.parametrize("query", [{"period": "last_year"}, {"period": "unsupported"}, {"tag_match": "some"}])
+def test_list_rejects_bad_params(fake_find, query):
+    status, headers, body = call("GET /events", query=query)
+    assert status == 400
+    assert body["error"]["code"] == "invalid_query"
+    assert "Cache-Control" not in headers
+    assert fake_find == []
+
+
+def test_list_passes_period(fake_find):
+    call("GET /events", query={"period": "upcoming"})
+    assert fake_find == ["upcoming"]
+
+
+def test_build_query_flags():
+    q = events_api.build_query({"open": "1", "new": "true"})
+    assert q.registration_open is True and q.newly_listed is True
+    q = events_api.build_query({"open": "0"})
+    assert q.registration_open is None and q.newly_listed is None
+
+
+class FakeTable:
+    def __init__(self, item):
+        self.item = item
+        self.keys = []
+
+    def get_item(self, Key):
+        self.keys.append(Key)
+        return {"Item": self.item} if self.item else {}
+
+
+@pytest.fixture
+def fake_table(monkeypatch):
+    def install(item):
+        table = FakeTable(item)
+        monkeypatch.setattr(events_api, "EVENTS_TABLE", "fomoless-test-events")
+        monkeypatch.setattr(events_api.boto3, "resource", lambda name: type("R", (), {"Table": lambda self, n: table})())
+        return table
+    return install
+
+
+def test_get_event_returns_description(fake_table):
+    table = fake_table(EVENTS[0])
+    status, _, body = call("GET /events/{event_id}", path={"event_id": "a1"})
+    assert status == 200
+    assert table.keys == [{"event_id": "a1"}]
+    assert body["event"]["description"] == "很長的內文"
+    assert "content_hash" not in body["event"]
+
+
+@pytest.mark.parametrize("item", [None, {**EVENTS[0], "status": "draft"}])
+def test_get_event_hides_missing_and_drafts(fake_table, item):
+    fake_table(item)
+    status, _, body = call("GET /events/{event_id}", path={"event_id": "a1"})
+    assert status == 404
+    assert body["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize("event_id", ["", "a/b", "x" * 81, "a b"])
+def test_get_event_rejects_bad_ids(fake_table, event_id):
+    table = fake_table(EVENTS[0])
+    status, _, _ = call("GET /events/{event_id}", path={"event_id": event_id})
+    assert status == 400
+    assert table.keys == []
+
+
+def test_unknown_route_and_errors(monkeypatch):
+    assert call("POST /events")[0] == 404
+
+    def boom(now, *, period):
+        raise RuntimeError("dynamodb down")
+
+    monkeypatch.setattr(events_api, "find_events_this_week", boom)
+    status, _, body = call("GET /events")
+    assert status == 500
+    assert "dynamodb" not in json.dumps(body)

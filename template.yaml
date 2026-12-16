@@ -15,6 +15,7 @@
 #   7. IngestFunction：portal/*.json 一上傳就轉換並寫入 EventsTable（程式在 backend/ingest/app.py）
 #   8. 匯入失敗的 DLQ 與告警：IngestDLQ、AlarmTopic、IngestFailedAlarm、IngestStaleAlarm
 #   9. Dashboard：Lambda／DLQ 指標與 LLM 失敗、Jev 路由、匯入結果的 Logs Insights 統計
+#  10. EventsApiFunction：LIFF 網頁用的唯讀活動 API（GET /events、GET /events/{event_id}）
 #
 # AI 查詢設定：
 #   透過部署參數選擇 Azure／Gemini 與模型；預設使用 Gemini 解析活動查詢。
@@ -85,6 +86,13 @@ Parameters:
     Default: ""
     Description: IAM user names allowed to upload crawler files to the ingest bucket
 
+  # LIFF 網頁的網域（CORS）。活動資料公開、API 唯讀，網頁部署位置定案前先允許所有網域；
+  # 定案後改成例如 https://xxxx.cloudfront.net,http://localhost:5500
+  FrontendOrigins:
+    Type: CommaDelimitedList
+    Default: "*"
+    Description: Origins allowed to call the events API from a browser (CORS)
+
 Conditions:
   HasCrawlerUploaders: !Not [!Equals [!Join ["", !Ref CrawlerUploaders], ""]]
 
@@ -106,6 +114,14 @@ Globals:
         SSM_PREFIX: !Sub /fomoless/${Stage}     # 金鑰在 Parameter Store 的路徑，例如 /fomoless/dev
         LINE_CHANNEL_SECRET: ""                 # 本機測試用（sam local 讀 env.json）；部署到 AWS 時是空的，程式會改讀 Parameter Store
         LINE_CHANNEL_ACCESS_TOKEN: ""           # 同上
+  # 自動建立的 HTTP API（ServerlessHttpApi）共用設定：LIFF 網頁從瀏覽器呼叫活動 API 需要 CORS。
+  # LINE 呼叫 /webhook 不帶 Origin，不受影響。
+  HttpApi:
+    CorsConfiguration:
+      AllowOrigins: !Ref FrontendOrigins
+      AllowMethods: [GET]
+      AllowHeaders: [Content-Type]
+      MaxAge: 3600
 
 Resources:
   # -------------------------------------------------------------------
@@ -158,6 +174,42 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-line-webhook   # 必須和上面的 FunctionName 對應
+      RetentionInDays: 14
+
+  # -------------------------------------------------------------------
+  # 2b. LIFF 網頁用的唯讀活動 API（程式在 backend/webhook/events_api.py）
+  #     和 webhook 共用程式資料夾，沿用 search.py 的查詢規則，網頁和 LINE 回覆的結果才會一致；
+  #     但是獨立的函式：權限只有讀活動表，webhook 出錯也不影響網頁
+  # -------------------------------------------------------------------
+  EventsApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fomoless-${Stage}-events-api
+      CodeUri: backend/webhook/
+      Handler: events_api.handler
+      Description: Read-only events API for the LIFF web pages
+      Timeout: 10
+      Layers:
+        - !Ref SharedPythonLayer       # shared.models（TAG_CATALOG）
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref EventsTable
+      Events:
+        ListEvents:
+          Type: HttpApi
+          Properties:
+            Path: /events
+            Method: GET
+        GetEvent:
+          Type: HttpApi
+          Properties:
+            Path: /events/{event_id}
+            Method: GET
+
+  EventsApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-events-api
       RetentionInDays: 14
 
   # -------------------------------------------------------------------
@@ -519,6 +571,9 @@ Outputs:
     Description: Paste into LINE Developers Console > Messaging API > Webhook URL
     # ServerlessHttpApi 是 SAM 自動建立的 API Gateway；組出完整的 Webhook 網址
     Value: !Sub https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com/webhook
+  EventsApiUrl:
+    Description: Base URL of the read-only events API for the LIFF pages (GET /events, GET /events/{event_id})
+    Value: !Sub https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com
   EventsTableName:
     Description: DynamoDB events table
     Value: !Ref EventsTable

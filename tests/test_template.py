@@ -175,6 +175,17 @@ def test_stale_alarm_fires_after_60_hours_without_upload(resources):
     assert alarm["Condition"] == "HasCrawlerUploaders"
 
 
+def test_events_api_is_read_only_and_routed(resources):
+    fn = resources["EventsApiFunction"]["Properties"]
+    assert fn["Handler"] == "events_api.handler"
+    assert fn["CodeUri"] == resources["LineWebhookFunction"]["Properties"]["CodeUri"]
+    policies = [next(iter(p)) for p in fn["Policies"]]
+    assert policies == ["DynamoDBReadPolicy"]  # 只能讀活動表
+    routes = {(e["Properties"]["Method"], e["Properties"]["Path"]) for e in fn["Events"].values()}
+    assert routes == {("GET", "/events"), ("GET", "/events/{event_id}")}
+    assert (TEMPLATE.parent / fn["CodeUri"] / "events_api.py").exists()
+
+
 # ---------------------------------------------------------------------
 # 儀表板（#57）
 # ---------------------------------------------------------------------
