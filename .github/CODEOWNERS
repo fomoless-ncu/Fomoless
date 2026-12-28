@@ -9,6 +9,8 @@
 /backend/webhook/                   @ShiYu0318 @Jimmychuyucheng
 /backend/webhook/llm/               @ShiYu0318 @Ariel-hub-121
 /backend/webhook/activity_flex.py   @GabrielChentw @ShiYu0318
+# LIFF 活動 API：前端一起 review 回傳格式
+/backend/webhook/events_api.py      @ShiYu0318 @JenYang891009
 
 # 匯入流程
 /backend/ingest/                    @Jimmychuyucheng @ShiYu0318

@@ -82,8 +82,10 @@ def test_zero_passport_hours_are_hidden():
     "javascript:alert(1)",                          # 非 http(s)
 ])
 def test_invalid_url_omits_button(url):
-    """LINE 不接受的網址不放按鈕，避免整則回覆被拒。"""
-    assert "footer" not in card_of(base_event(info_url=url))
+    """LINE 不接受的網址不放按鈕，避免整則回覆被拒（行事曆按鈕不受影響）。"""
+    card = card_of(base_event(info_url=url))
+    labels = [button["action"]["label"] for button in card.get("footer", {}).get("contents", [])]
+    assert "查看活動" not in labels
 
 
 def test_many_sessions_are_capped():
