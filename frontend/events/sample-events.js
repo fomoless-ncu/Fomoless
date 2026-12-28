@@ -67,6 +67,8 @@ window.FOMO_SAMPLE = {
    "registration_end": "2026-11-10T09:00:00+08:00",
    "capacity": 120,
    "registered_count": 120,
+   "waitlist_capacity": 10,
+   "waitlist_count": 3,
    "tags": [
     "講座",
     "院週會"
@@ -96,7 +98,7 @@ window.FOMO_SAMPLE = {
    "source": "crawler_portal",
    "created_at": "2026-11-07T12:00:00+08:00",
    "updated_at": "2026-11-07T12:00:00+08:00",
-   "registration_state": "full"
+   "registration_state": "waitlist"
   },
   {
    "event_id": "host_submission-69cb32ea8502",

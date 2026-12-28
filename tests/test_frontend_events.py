@@ -41,4 +41,4 @@ def test_sample_matches_api_shape():
 def test_sample_shows_different_states():
     # 假資料的「現在時間」要選得讓頁面看得到不同的報名狀態
     states = {e["registration_state"] for e in load_sample()["events"]}
-    assert {"open", "closed", "full"} <= states
+    assert {"open", "closed", "full", "waitlist"} <= states

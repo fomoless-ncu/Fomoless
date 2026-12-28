@@ -262,6 +262,7 @@
     return `<div class="view detail">
       <a class="textbtn back" href="#list" id="back" style="align-self:flex-start;color:var(--muted)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 6l-6 6 6 6"/></svg>所有活動</a>
       <div class="poster">${img ? `<img src="${esc(img)}" alt="活動海報" onerror="this.remove()">` : "這場沒有海報"}</div>
+      <div class="info">
       <div>
         <div class="eyebrow">${stateTag(e)}${stateTag(e) && e.host ? "<span>·</span>" : ""}<span>${esc(e.host)}</span></div>
         <h1>${esc(e.title)}</h1>
@@ -285,12 +286,13 @@
       ${e.description ? `<div><h2>活動內容</h2><div class="desc clip" id="desc">${esc(e.description)}</div><button class="link" id="more" style="margin-top:6px">展開全文</button></div>` : ""}
       ${(e.sdgs_tags || []).length ? `<div class="note">SDGs：${e.sdgs_tags.map(esc).join("、")}</div>` : ""}
       ${pageUrl ? `<a class="link" href="${esc(pageUrl)}" target="_blank" rel="noopener">開啟原始活動頁面${e.source === "crawler_portal" ? "（需登入 Portal）" : ""}</a>` : ""}
-    </div>
-    <div class="cta">
+      <div class="cta">
       ${cal ? `<a class="textbtn" href="${esc(cal)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>加入 Google 日曆</a>` : ""}
       ${btn}
-    </div>
-    <div class="hint">${hint || "&nbsp;"}</div>`;
+      </div>
+      ${hint ? `<div class="hint">${hint}</div>` : ""}
+      </div>
+    </div>`;
   }
 
   /* ---------- 畫面切換 ---------- */
