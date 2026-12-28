@@ -48,7 +48,7 @@
   .app{max-width:480px;margin:0 auto;min-height:100vh;background:var(--card);display:flex;flex-direction:column}
   header.top{position:sticky;top:0;z-index:2;background:var(--card);border-bottom:1px solid var(--line);
     padding:14px 16px;font-weight:700;font-size:16px;display:flex;justify-content:space-between;align-items:center}
-  .theme{all:unset;cursor:pointer;height:32px;padding:0 10px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;border:1px solid var(--line)}
+  .theme{all:unset;cursor:pointer;height:32px;width:32px;justify-content:center;border-radius:8px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;border:1px solid var(--line)}
   .theme:focus-visible{outline:2px solid var(--muted)}
   .theme svg{width:16px;height:16px}
   main{padding:20px 16px 130px;display:flex;flex-direction:column;gap:26px}
@@ -506,8 +506,9 @@
   const MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
   function applyTheme(t){
     document.documentElement.dataset.theme = t;
-    $("#theme").innerHTML = t === "dark" ? SUN + "淺色模式" : MOON + "深色模式";
-    $("#theme").setAttribute("aria-label", t === "dark" ? "切換成淺色模式" : "切換成深色模式");
+    $("#theme").innerHTML = t === "dark" ? SUN : MOON;
+    const label = t === "dark" ? "切換成淺色模式" : "切換成深色模式";
+    $("#theme").setAttribute("aria-label", label); $("#theme").title = label;
   }
   let theme = null;
   try { theme = localStorage.getItem(THEME_KEY); } catch (e) {}
