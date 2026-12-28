@@ -134,6 +134,52 @@
   const MODE = { onsite: "", online: "線上", hybrid: "實體＋線上" };
   const CONDITION = { sign_in: "簽到", sign_out: "簽退", both: "簽到、簽退", other: "其他（見活動內容）" };
 
+  /* ---------- 場次合併：資料一筆是一個場次，同一天、同一活動的場次合併成一筆顯示 ---------- */
+  // activity_id 只在同一來源內唯一；沒有 activity_id 的自成一組（同 activity_flex.py 的 group_sessions）
+  const groupKey = e => [e.source, e.activity_id || "id:" + e.event_id, dayKey(tw(e.start_at))].join("|");
+  function groupSessions(list) {
+    const groups = new Map();
+    list.forEach(e => { const k = groupKey(e); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
+    return [...groups.values()].map(g => g.sort((a, b) => a.start_at.localeCompare(b.start_at)));
+  }
+
+  // 場次標題是「活動名稱｜場次名稱」。合併後取共同的開頭，例如「一對一業師諮詢｜王小明 12/3(四)」
+  function groupTitle(g) {
+    const titles = g.map(e => e.title || "");
+    if (titles.every(t => t === titles[0])) return titles[0];
+    let n = 0;
+    while (n < titles[0].length && titles.every(t => t[n] === titles[0][n])) n++;
+    // 退回到最後一個分隔處，不要停在字詞或時間的中間
+    const common = titles[0].slice(0, n).replace(/[^\s｜]*$/, "").replace(/[\s｜]+$/, "");
+    const name = g[0].activity_title || "";
+    return common.length > name.length ? common : name || titles[0];
+  }
+
+  // 合併後的報名狀態和連結用「最能報名」的那一場；一樣的話用最早的
+  const STATE_ORDER = ["open", "waitlist", "not_started", "full", "closed"];
+  const stateRank = e => { const i = STATE_ORDER.indexOf(e.registration_state); return i < 0 ? STATE_ORDER.length : i; };
+  const bestSession = g => g.reduce((a, b) => (stateRank(b) < stateRank(a) ? b : a));
+
+  // 場次的時間，例如 10:00–11:00；跨日的只顯示開始時間
+  function timeRange(first, last = first) {
+    const s = tw(first.start_at), en = last.end_at ? tw(last.end_at) : null;
+    return hm(s) + (en && dayKey(en) === dayKey(s) ? "–" + hm(en) : "");
+  }
+  // 合併後一筆要顯示的內容；只有一場時跟原本一樣
+  function summary(g) {
+    const best = bestSession(g), many = g.length > 1;
+    const last = g.reduce((a, b) => ((b.end_at || b.start_at) > (a.end_at || a.start_at) ? b : a));
+    return {
+      best, start: tw(g[0].start_at),
+      href: "#event/" + encodeURIComponent(best.event_id),
+      title: groupTitle(g),
+      time: many ? timeRange(g[0], last) : hm(tw(g[0].start_at)),
+      slots: many ? `共 ${g.length} 個時段` : "",
+      location: g.every(e => e.location === g[0].location) ? g[0].location : "多個地點",
+      tags: { tags: [...new Set(g.flatMap(e => e.tags || []))] },
+    };
+  }
+
   // Google 日曆「新增活動」網址，規則同 LINE 卡片（backend/webhook/activity_flex.py 的 google_calendar_url）
   function googleCalendarUrl(e) {
     const start = new Date(e.start_at);
@@ -172,32 +218,33 @@
     return list;
   }
 
-  function card(e) {
-    const s = tw(e.start_at);
+  function card(g) {
+    const { best: e, start: s, href, title, time, slots, tags } = summary(g);
     const img = safeUrl((e.image_urls || [])[0]);
     const top = img ? `<div class="ph"><img src="${esc(img)}" alt="" loading="lazy" onerror="this.remove()"></div>`
       : `<div class="ph noimg"><span>${esc(initial(e.host))}</span></div>`;
-    return `<a class="card" href="#event/${encodeURIComponent(e.event_id)}">${top}<div class="body">
-      <div class="m num">${s.y !== TODAY.y ? s.y + "/" : ""}${day(s)} ${hm(s)}</div><div class="t">${esc(e.title)}</div>
+    return `<a class="card" href="${href}">${top}<div class="body">
+      <div class="m num">${s.y !== TODAY.y ? s.y + "/" : ""}${day(s)} ${time}</div><div class="t">${esc(title)}</div>
+      ${slots ? `<div class="m">${slots}</div>` : ""}
       <div class="m one">${esc(e.host)}</div>
-      <div class="m" style="display:flex;justify-content:space-between;align-items:center">${stateTag(e) || "<span></span>"}<span class="mini">${dots(e)}</span></div>
+      <div class="m" style="display:flex;justify-content:space-between;align-items:center">${stateTag(e) || "<span></span>"}<span class="mini">${dots(tags)}</span></div>
     </div></a>`;
   }
 
-  function rows(list, empty) {
-    if (!list.length) return `<p class="empty">${empty}</p>`;
-    return `<div class="rows">${list.map(e => {
-      const s = tw(e.start_at);
-      return `<a class="row" href="#event/${encodeURIComponent(e.event_id)}" style="color:inherit;text-decoration:none">
+  function rows(groups, empty) {
+    if (!groups.length) return `<p class="empty">${empty}</p>`;
+    return `<div class="rows">${groups.map(g => {
+      const { best: e, start: s, href, title, time, slots, location, tags } = summary(g);
+      return `<a class="row" href="${href}" style="color:inherit;text-decoration:none">
         <div class="date"><b>${s.d}</b><small>${s.m + 1}月 ${WD[s.wd]}</small></div>
-        <div><div class="t">${esc(e.title)}</div>
-        <div class="m"><span class="num">${hm(s)}</span><span>${esc(e.location)}</span>${stateTag(e)}<span class="mini">${dots(e)}</span></div></div>
+        <div><div class="t">${esc(title)}</div>
+        <div class="m"><span class="num">${time}</span>${slots ? `<span>${slots}</span>` : ""}<span>${esc(location)}</span>${stateTag(e)}<span class="mini">${dots(tags)}</span></div></div>
       </a>`;
     }).join("")}</div>`;
   }
 
   function resultsHTML() {
-    const list = filtered();
+    const list = groupSessions(filtered());
     const body = list.length
       ? (ui.layout === "list" ? rows(list, "") : `<div class="cards">${list.map(card).join("")}</div>`)
       : `<p class="empty">${ui.query.trim() ? `找不到符合「${esc(ui.query)}」的活動。試試活動名稱、單位、講者或標籤，例如「國際視野」「AI」。` : "目前沒有符合條件的活動。"}</p>`;
@@ -209,7 +256,7 @@
   }
 
   function viewList() {
-    const cnt = k => (k === "all" ? events.length : events.filter(e => inSection(e, k)).length);
+    const cnt = k => groupSessions(k === "all" ? events : events.filter(e => inSection(e, k))).length;
     const pills = [["all", "全部"], ...SECTIONS.map(s => [s.key, s.name])];
     return `<div class="view">
       <div class="pagehead"><h1 class="ph1">找活動</h1><p class="sub">接下來 30 天中大的活動，看時數、名額和報名狀態。</p></div>
@@ -233,21 +280,22 @@
   function viewCal() {
     const list = ui.onlyMine ? events.filter(matchesMine) : events;
     const by = {};
-    list.forEach(e => { const k = dayKey(tw(e.start_at)); (by[k] = by[k] || []).push(e); });
-    // 只能翻到有資料的月份（API 只給接下來 30 天）
+    const groups = groupSessions(list);
+    groups.forEach(g => { const k = dayKey(tw(g[0].start_at)); (by[k] = by[k] || []).push(g); });
+    // API 只給接下來 30 天：可以翻到有資料的月份，而且至少翻得到下個月（沒活動時箭頭才不會看起來壞掉）
     const months = list.map(e => { const t = tw(e.start_at); return t.y * 12 + t.m; });
-    const lo = Math.min(TODAY.y * 12 + TODAY.m, ...months), hi = Math.max(TODAY.y * 12 + TODAY.m, ...months);
+    const lo = Math.min(TODAY.y * 12 + TODAY.m, ...months), hi = Math.max(TODAY.y * 12 + TODAY.m + 1, ...months);
     const cur = ui.calY * 12 + ui.calM;
     const first = new Date(Date.UTC(ui.calY, ui.calM, 1));
     const cells = [];
     for (let i = 0; i < 42; i++) cells.push(new Date(Date.UTC(ui.calY, ui.calM, 1 - first.getUTCDay() + i)));
     const keyOf = c => `${c.getUTCFullYear()}-${c.getUTCMonth()}-${c.getUTCDate()}`;
-    const inMonth = list.filter(e => { const t = tw(e.start_at); return t.y === ui.calY && t.m === ui.calM; }).length;
+    const inMonth = groups.filter(g => { const t = tw(g[0].start_at); return t.y === ui.calY && t.m === ui.calM; }).length;
     const [, sm, sd] = ui.calDay.split("-").map(Number);
     const arrow = (id, label, ok, d) => `<button class="ib" id="${id}" aria-label="${label}" ${ok ? "" : "disabled style='opacity:.3'"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="${d}"/></svg></button>`;
     return `<div class="view">
-      <div class="pagehead"><h1 class="ph1">行事曆</h1><p class="sub">點日期看當天的活動。</p></div>
-      <div class="filterline"><span><span class="num">${inMonth}</span> 場活動在這個月</span>
+      <div class="pagehead"><h1 class="ph1">行事曆</h1><p class="sub">點日期看當天的活動，只列出接下來 30 天。</p></div>
+      <div class="filterline"><span>${inMonth ? `<span class="num">${inMonth}</span> 場活動在這個月` : "這個月目前沒有活動"}</span>
         <label class="toggle"><input type="checkbox" id="mine" ${ui.onlyMine ? "checked" : ""}><span></span>只看符合我的標籤</label></div>
       <div class="calgrid"><div class="calbox">
         <div class="calhead">${arrow("prevM", "上個月", cur > lo, "M15 6l-6 6 6 6")}<b>${ui.calY} 年 ${ui.calM + 1} 月</b>${arrow("nextM", "下個月", cur < hi, "M9 6l6 6-6 6")}</div>
@@ -262,6 +310,19 @@
   }
 
   /* ---------- 活動詳細頁 ---------- */
+  // 同一天的其他時段：點了直接切換（data-slot，見下方 click 事件）
+  function slotsHTML(e) {
+    const g = groupSessions((events || []).filter(x => groupKey(x) === groupKey(e)))[0] || [];
+    if (g.length < 2 || !g.some(x => x.event_id === e.event_id)) return "";
+    const title = groupTitle(g);
+    return `<div><h2>當天時段（${g.length}）</h2><div class="slots">${g.map(x => {
+      // 場次名稱除了時間還有別的字才顯示，例如「下午場」
+      const name = (x.title || "").startsWith(title) ? x.title.slice(title.length).replace(/^[\s｜]+/, "") : "";
+      return `<a class="slot" data-slot href="#event/${encodeURIComponent(x.event_id)}" ${x.event_id === e.event_id ? 'aria-current="true"' : ""}>
+        <span><b class="num">${timeRange(x)}</b>${/\p{L}/u.test(name) ? ` ${esc(name)}` : ""}</span>${stateTag(x)}</a>`;
+    }).join("")}</div></div>`;
+  }
+
   function viewEvent(e) {
     const s = tw(e.start_at), en = e.end_at ? tw(e.end_at) : null;
     const time = `${day(s)} ${hm(s)}${en ? "–" + (dayKey(en) === dayKey(s) ? "" : day(en) + " ") + hm(en) : ""}`;
@@ -285,6 +346,7 @@
         <h1>${esc(e.title)}</h1>
       </div>
       <div class="chips">${chips(e)}</div>
+      ${slotsHTML(e)}
       <hr class="sep">
       <dl class="kv">
         <dt>時間</dt><dd><span class="num">${time}</span></dd>
@@ -333,7 +395,9 @@
       sc.innerHTML = known ? viewEvent(known) : stateBox("載入中…");
       document.title = (known ? known.title + "｜" : "") + "FomoLess";
       try {
-        const e = await loadEvent(eventId);
+        // 從 LINE 直接開詳細頁時還沒有列表，一起載入才知道同一天有哪些時段；列表失敗不影響詳情
+        const [e, list] = await Promise.all([loadEvent(eventId), events || loadEvents().catch(() => null)]);
+        events = events || list;
         if (id !== renderId) return;
         sc.innerHTML = e ? viewEvent(e) : stateBox("找不到這個活動，可能已經下架了。");
         document.title = (e ? e.title + "｜" : "") + "FomoLess";
@@ -373,6 +437,12 @@
 
   document.addEventListener("click", ev => {
     const link = ev.target.closest('a[href^="#event/"]');
+    if (link && link.matches("[data-slot]")) {
+      // 切換時段不留瀏覽紀錄，「返回」才會回到列表，不是上一個時段
+      ev.preventDefault();
+      if (!link.matches("[aria-current]")) location.replace(link.href);
+      return;
+    }
     if (link) { cameFromList = true; return; }
     const lay = ev.target.closest("[data-layout]");
     if (lay) { ui.layout = lay.dataset.layout; try { localStorage.setItem("fomoless-layout", ui.layout); } catch (e) {} return refresh(); }

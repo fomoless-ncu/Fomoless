@@ -24,6 +24,8 @@
 
 - 一個頁面、用網址 `#` 後面切換：`#list` 找活動、`#search` 搜尋、`#cal` 行事曆、`#event/{event_id}` 活動詳細頁。LINE 卡片要連到某場活動時用 `…/events/#event/{event_id}`
 - 資料全部在 `app.js` 最上面「資料」那一段拿：有 `/config.js` 就呼叫 `GET /events?period=upcoming` 和 `GET /events/{event_id}`，沒有就讀 `sample-events.js`
+- API 一筆是一個場次，頁面把**同一天、同一活動**（`source`＋`activity_id`）的場次合併成一筆，數量也算合併後的；詳細頁的「當天時段」可以切換場次。不同天的場次不合併
+- 行事曆至少可以翻到下個月，但只有接下來 30 天的資料
 - `sample-events.js` 是自動產生的假資料（格式跟 API 一樣，含 `registration_state`），不要手動改。改了 `shared/sample_events.json` 後跑 `python scripts/build_frontend_sample.py`，`tests/test_frontend_events.py` 會檢查有沒有同步
 - 標籤「有顏色＝已訂閱」：讀 `subscription/` 存在瀏覽器的訂閱（同一個網域共用 localStorage），標籤分區共用 `subscription/tags.js`
 - 「加入 Google 日曆」的網址規則跟 LINE 卡片一樣（`backend/webhook/activity_flex.py` 的 `google_calendar_url`）
