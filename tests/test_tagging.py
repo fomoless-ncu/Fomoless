@@ -300,6 +300,10 @@ def test_learning_passport_tags_have_no_rules():
         ("賽事志工招募", "", {"競賽"}),
         # 參觀展覽不是參訪
         ("參觀故宮展品", "", {"參訪"}),
+        # 關鍵字藏在別的詞裡
+        ("校園攝影展", "", {"電影"}),
+        ("微分方程式解題", "", {"AI／科技"}),
+        ("專業師資帶領", "", {"職涯"}),
     ],
 )
 def test_field_ownership(title, text, absent):
@@ -316,6 +320,8 @@ def test_field_ownership(title, text, absent):
         "缺席將影響抽獎權益",
         "場內禁止飲食，請勿攜帶飲料",                         # 禁止事項
         "本活動不提供便當",                                  # 否定
+        "不提供午餐",                                        # 否定詞跨進關鍵字（命中從「提供」開始）
+        "未提供茶點",
         "恕不提供餐點",
         "現場無餐盒",
         "活動未提供餐券",
@@ -343,6 +349,11 @@ def test_not_a_perk(text):
         ("名額無上限，現場提供便當", "餐點"),
         # 否定只作用在同一句：另一句肯定就貼
         ("本場不提供便當。下週場次提供便當。", "餐點"),
+        # 「無須／無需」不是否定
+        ("無須報名即提供便當", "餐點"),
+        ("無需事先報名，現場備有茶點", "餐點"),
+        # 否定詞要在關鍵字前面才算：關鍵字裡的「無」不算
+        ("提供無糖飲料", "餐點"),
     ],
 )
 def test_affirmative_wins(text, tag):
@@ -394,6 +405,20 @@ def test_is_negated(sentence, keyword, expected):
     assert is_negated(sentence, sentence.index(keyword)) is expected
 
 
+@pytest.mark.parametrize(
+    "sentence, matched, expected",
+    [
+        ("不提供午餐", "提供午餐", True),
+        ("未提供茶點", "提供茶點", True),
+        ("提供無糖飲料", "提供無糖飲料", False),
+        ("無須報名即提供便當", "提供便當", False),
+    ],
+)
+def test_is_negated_checks_through_the_match(sentence, matched, expected):
+    start = sentence.index(matched)
+    assert is_negated(sentence, start, start + len(matched)) is expected
+
+
 def test_long_sentence_keeps_only_context_around_keyword():
     """內文沒有標點時整段是一句，perks 只留關鍵字附近（覓覓微光新書發表會的真實寫法）。"""
     text = "時間 115/12/11 12:00 地點 教研大樓三樓圓弧空間 內容 師長致詞 15 分鐘 新書分享 35 分鐘 師生交流活動 10 分鐘 活動備有簡餐 學習護照 人文藝術時數 1 小時 適用安心就學輔導方案"
@@ -401,3 +426,11 @@ def test_long_sentence_keeps_only_context_around_keyword():
     assert "餐點" in result.tags
     assert "活動備有簡餐" in result.perks
     assert result.perks.startswith("…") and len(result.perks) < len(text)
+
+
+def test_same_excerpt_from_different_sentences_kept_once():
+    """活動內容和場次說明只差在關鍵字以外的地方時，perks 不重複。"""
+    filler = "一" * 40
+    text = f"{filler}敬備午餐{filler}甲\n{filler}敬備午餐{filler}乙"
+    result = infer_tags("講座", text)
+    assert result.perks is not None and result.perks.count("敬備午餐") == 1

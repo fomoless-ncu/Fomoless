@@ -220,13 +220,14 @@ def from_portal_crawler(item: dict) -> Event:
     body = raw_fields.get("活動內容") or ""
     # 場次說明常和活動內容一模一樣，重複時只看一次
     text = body if session_note.strip() == body.strip() else f"{body}\n{session_note}"
+    # 福利句子直接顯示在 LINE 卡片上，要先遮蔽承辦人姓名、電話、信箱。
+    # 一定要在切句、截短之前遮蔽：電話被截斷（「03-4227…」）就比對不到了。
     tag_result = infer_tags(
         f"{activity_title or ''}\n{item.get('session_name') or ''}",
-        text,
+        redact_pii(text),
         host=host,
     )
-    # 福利句子直接顯示在 LINE 卡片上，跟內文一樣先遮蔽承辦人姓名、電話、信箱
-    perks = redact_pii(item.get("perks") or tag_result.perks)
+    perks = redact_pii(item.get("perks")) or tag_result.perks
 
     # construct Event obj
     event = Event(

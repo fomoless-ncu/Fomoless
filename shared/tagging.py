@@ -49,15 +49,15 @@ TITLE_RULES: dict[str, list[str]] = {
         r"演唱會", r"音樂會", r"演奏會", r"音樂節", r"音樂祭", r"舞展", r"戲劇", r"展演",
     ],
     "成果發表": [r"成果發表", r"成果展", r"發表會", r"成發"],
-    "電影": [r"電影", r"影展", r"影享會", r"特映", r"放映", r"映後"],
+    "電影": [r"電影", r"(?<!攝)影展", r"影享會", r"特映", r"放映", r"映後"],
     # 主題
     "職涯": [
-        r"職涯", r"業師", r"求職", r"就業", r"職場", r"實習", r"徵才", r"人才招募", r"履歷",
+        r"職涯", r"(?<!專)業師", r"求職", r"就業", r"職場", r"實習", r"徵才", r"人才招募", r"履歷",
         r"面試", r"企業參訪",
     ],
     "AI／科技": [
         rf"{_EN}(?-i:AI|AIGC){_EN_END}", r"人工智慧", r"生成式", r"gemini", r"chatgpt", r"copilot",
-        r"機器學習", r"深度學習", r"大數據", r"資料科學", r"程式", r"python", r"資訊安全", r"資安",
+        r"機器學習", r"深度學習", r"大數據", r"資料科學", r"(?<!方)程式", r"python", r"資訊安全", r"資安",
         r"半導體", r"3D\s*列印", r"區塊鏈", r"元宇宙",
     ],
     "國際交流": [
@@ -77,6 +77,7 @@ TITLE_RULES: dict[str, list[str]] = {
 # 注意：
 # - 「輔導」不收進身心健康：2590「職涯輔導講座」會誤判
 # - 「招募」不單獨收進職涯：社團「社員招募」不是求職；「產業」也不收（文化產業、產業分析不一定是職涯）
+# - 「攝影展」不算電影、「方程式」不算 AI／科技、「專業師資」不算業師
 # - 「參觀」要接公司、工廠才算參訪：「參觀展覽」是展演
 # - 「賽事志工」不算競賽（不含上面任何一個競賽關鍵字）
 
@@ -108,7 +109,7 @@ TEXT_RULES: dict[str, list[str]] = {
 
 # 否定詞：只看同一個子句裡、關鍵字前面 NEGATION_WINDOW 個字。
 # backend/webhook/search.py 的 activity_has_perk() 也用這一份。
-NEGATION = r"不(?:會)?(?:提供|供應|含|附贈|發放)|未(?:提供|供應)|沒有|無(?![故論法限])|恕不"
+NEGATION = r"不(?:會)?(?:提供|供應|含|附贈|發放)|未(?:提供|供應)|沒有|無(?![故論法限須需])|恕不"
 NEGATION_WINDOW = 8
 
 # 句子含這些字就整句跳過：禁止事項、要自己付錢的不算福利
@@ -166,16 +167,24 @@ def split_sentences(text: str) -> list[str]:
     return list(seen)
 
 
-def is_negated(sentence: str, start: int) -> bool:
-    """關鍵字（從 start 開始）前面、同一子句內 NEGATION_WINDOW 個字裡有沒有否定詞。"""
-    before = sentence[max(0, start - NEGATION_WINDOW):start]
-    before = _CLAUSE_BOUNDARY.split(before)[-1]
-    return bool(_NEGATION.search(before))
+def is_negated(sentence: str, start: int, end: int | None = None) -> bool:
+    """關鍵字（sentence[start:end]）前面、同一子句內 NEGATION_WINDOW 個字裡有沒有否定詞。
+
+    否定詞可以跨進關鍵字本身：「不提供午餐」的命中是從「提供」開始，往前只看得到「不」，
+    所以連同關鍵字一起比對；但否定詞一定要從關鍵字前面開始（「提供無糖飲料」的「無」不算）。
+    """
+    end = start if end is None else end
+    window_start = max(0, start - NEGATION_WINDOW)
+    # 子句邊界：否定詞只看到最近的逗號為止
+    boundary = list(_CLAUSE_BOUNDARY.finditer(sentence, window_start, start))
+    if boundary:
+        window_start = boundary[-1].end()
+    return any(m.start() < start for m in _NEGATION.finditer(sentence, window_start, end))
 
 
 def _affirmed(pattern: re.Pattern[str], sentence: str) -> re.Match[str] | None:
     """句子裡只要有一處命中且沒被否定就算數（同一句「提供餐卷…惟不提供餐券」→ 算）。回傳第一處肯定的命中。"""
-    return next((m for m in pattern.finditer(sentence) if not is_negated(sentence, m.start())), None)
+    return next((m for m in pattern.finditer(sentence) if not is_negated(sentence, m.start(), m.end())), None)
 
 
 def _excerpt(sentence: str, matches: list[re.Match[str]]) -> str:
@@ -215,7 +224,10 @@ def infer_tags(title: str | None, text: str | None = None, host: str | None = No
         hits = {tag: m for tag, pattern in _TEXT.items() if (m := _affirmed(pattern, sentence))}
         if hits:
             found.update(hits)
-            perk_sentences.append(_excerpt(sentence, list(hits.values())))
+            excerpt = _excerpt(sentence, list(hits.values()))
+            # 活動內容和場次說明常只差在別處，截出來的片段一樣時只留一次
+            if excerpt not in perk_sentences:
+                perk_sentences.append(excerpt)
 
     tags = [tag for tag in TAG_CATALOG if tag in found][:MAX_TAGS]
     return TagResult(tags=tags, perks=_join_perks(perk_sentences))

@@ -375,6 +375,14 @@ def test_portal_perks_redacts_contacts():
     assert event.perks is not None and "test@example.org" not in event.perks
 
 
+def test_portal_perks_redacts_phone_before_truncating():
+    """福利句子太長時會截短，電話要在截短前遮蔽，否則只剩半支號碼比對不到。"""
+    data = _with_text("講座", "", "完整參與者提供便當" + "一" * 24 + "03-4227151" + "二" * 40)
+    event = from_portal_crawler(data)
+    assert event.perks is not None and "便當" in event.perks
+    assert "03-4" not in event.perks
+
+
 def test_portal_perks_is_none_without_perk():
     event = from_portal_crawler(_load_sample("portal_with_form_2417.json"))
     assert event.perks is None
