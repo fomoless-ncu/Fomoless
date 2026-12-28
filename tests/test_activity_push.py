@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
+import httpx2
 import pytest
 from google.genai.errors import ClientError as GeminiClientError
 from openai import AuthenticationError, RateLimitError
@@ -676,7 +677,8 @@ def test_provider_failures_use_template_once(mocked_push_provider, failure):
                 {"error": {"code": status, "message": "test API failure"}},
             )
         else:
-            response = Mock(status_code=status, headers={}, request=Mock())
+            # openai 3.65 起會讀 request.headers、複製 response，Mock 不夠用，改用真的 httpx2 物件
+            response = httpx2.Response(status, request=httpx2.Request("POST", "https://example.test"))
             error_type = AuthenticationError if status == 401 else RateLimitError
             sdk_call.side_effect = error_type("test API failure", response=response, body=None)
 
