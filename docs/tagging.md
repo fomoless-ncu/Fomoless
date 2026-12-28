@@ -106,8 +106,8 @@
 
 | 檔案 | 用途 |
 | --- | --- |
-| `backend/webhook/llm/activity_tagging.py` | 輸入／輸出 Schema、個資遮蔽、提示詞、`ActivityTagger` 介面與後驗證規則 |
-| `backend/webhook/llm/azure_tagging.py`、`gemini_tagging.py` | Azure OpenAI（Responses API）與 Gemini 實作（含 token 用量統計） |
+| `backend/webhook/llm/activity_tagging.py` | 輸入／輸出 Schema、個資遮蔽、提示詞、`ActivityTagger` 與後驗證規則 |
+| `backend/webhook/llm/azure_client.py`、`gemini_client.py` | 共用的 Azure OpenAI（Responses API）與 Gemini `LLMClient`（含 token 用量統計） |
 | `backend/webhook/llm/factory.py` | `create_activity_tagger()` 工廠函式 |
 | `scripts/llm_tagging_experiment.py` | 離線實驗 CLI（`run` 輸出 CSV、`sample` 抽樣、`eval` 算 Precision／Recall） |
 | `tests/test_activity_tagging.py` | 21 項離線單元測試（攔截網路連線，含 Lambda 隔離匯入驗證） |

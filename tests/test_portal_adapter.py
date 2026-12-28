@@ -176,16 +176,47 @@ def test_audience_and_raw_fields_none_handled_gracefully():
 
 
 
-# 12. 時數逐項容錯：不合理的那一項丟掉並記 warning，活動照常建立
-def test_invalid_soft_skill_hours_dropped_with_warning(caplog):
+# 12. 時數逐項容錯：不合理的那一項丟掉，活動照常建立
+# 只有學習護照時數會記 warning；軟實力、時數標籤用不到，安靜丟掉
+def test_invalid_soft_skill_hours_dropped_silently(caplog):
     data = _load_sample("full_2590.json")
     data["soft_skill_hours"] = [{"category": "終身學習", "hours": 612}]
+    data["hour_tags"] = [{"category": "美術", "hours": 422.5}]
 
     with caplog.at_level(logging.WARNING, logger="shared.adapters.portal"):
         event = from_portal_crawler(data)
 
     assert event.soft_skill_hours == []
-    assert "Invalid hour entry" in caplog.text
+    assert event.hour_tags == []
+    assert "hour entry" not in caplog.text.lower()
+
+
+def test_soft_skill_hours_longer_than_event_kept(caplog):
+    data = _load_sample("full_2590.json")
+    data["start_at"] = "2026-12-04T10:00:00+08:00"
+    data["end_at"] = "2026-12-04T11:00:00+08:00"
+    data["soft_skill_hours"] = [{"category": "批判思考", "hours": 3}]
+    data["hour_tags"] = [{"category": "美術", "hours": 3}]
+
+    with caplog.at_level(logging.WARNING, logger="shared.adapters.portal"):
+        event = from_portal_crawler(data)
+
+    assert [h.hours for h in event.soft_skill_hours] == [3]
+    assert [h.hours for h in event.hour_tags] == [3]
+    assert "exceed" not in caplog.text
+
+
+def test_learning_passport_hours_longer_than_event_dropped_with_warning(caplog):
+    data = _load_sample("learning_passport_2621.json")
+    data["start_at"] = "2026-12-04T10:00:00+08:00"
+    data["end_at"] = "2026-12-04T11:00:00+08:00"
+    data["learning_passport_hours"] = [{"category": "人文藝術", "hours": 3}]
+
+    with caplog.at_level(logging.WARNING, logger="shared.adapters.portal"):
+        event = from_portal_crawler(data)
+
+    assert event.learning_passport_hours == []
+    assert "exceed event duration" in caplog.text
 
 
 def test_unknown_learning_passport_category_dropped_with_warning(caplog):
@@ -254,3 +285,43 @@ def test_list_fields_none_become_empty():
     assert event.sdgs_tags == []
     assert event.soft_skill_hours == []
     assert event.hour_tags == []
+
+
+# #41 依地點欄判斷實體／線上／混合
+@pytest.mark.parametrize(
+    "location, expected",
+    [
+        # 只有線上（11/26 真實資料出現過的寫法）
+        ("線上 Webex", "online"),
+        ("Google Meet", "online"),
+        ("Microsoft Teams", "online"),
+        ("線上授課", "online"),
+        ("YouTube 直播", "online"),
+        ("Zoom 線上會議室", "online"),  # 「會議室」是虛擬空間，不算實體地點
+        ("Zoom 會議室", "online"),      # 平台名稱後的「會議室」也是虛擬空間，不能因為「室」判成混合
+        ("Teams 會議", "online"),
+        # 實體地點加線上
+        ("國際會議廳＋線上直播", "hybrid"),
+        ("工程五館 E1-101 / Teams 同步", "hybrid"),
+        ("大禮堂（同步直播）", "hybrid"),
+        ("線上學習中心＋Zoom 同步", "hybrid"),   # 名稱含「線上」的實體地點，加上真的線上
+        ("工程五館 E1-101（Zoom 會議室同步）", "hybrid"),
+        # 實體
+        ("文學一館A-107文學院學士班巢映電影空間", "onsite"),
+        ("線上學習中心", "onsite"),  # 名稱含「線上」的實體地點
+        ("", "onsite"),
+        (None, "onsite"),
+    ],
+)
+def test_infer_mode_from_location(location, expected):
+    from shared.adapters.portal import infer_mode
+
+    assert infer_mode(location).value == expected
+
+
+def test_portal_event_mode_follows_location():
+    data = _load_sample("learning_passport_2621.json")
+    assert from_portal_crawler(data).mode.value == "onsite"
+
+    data["location"] = "線上 Webex"
+    assert from_portal_crawler(data).mode.value == "online"

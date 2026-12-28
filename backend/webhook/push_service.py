@@ -30,7 +30,7 @@ from llm.activity_push import (
     PushDraft,
     PushInput,
 )
-from llm.factory import required_setting
+from llm.factory import create_llm_client
 from push_candidates import event_datetime, normalize_user_tags, select_push_candidates
 from shared.privacy import MASK, contains_pii, redact_pii
 from week import TAIPEI
@@ -38,6 +38,8 @@ from week import TAIPEI
 logger = logging.getLogger(__name__)
 HEADER = "📅 本週活動精選"  # 每則訊息的標題
 FALLBACK_OPENING = "依你訂閱的主題，推薦你以下活動!"  # 停用 AI 或 AI 失敗時使用的開場白
+PUSH_TIMEOUT_SECONDS = 8.0      # 模型呼叫逾時，失敗改用固定模板
+PUSH_MAX_OUTPUT_TOKENS = 2048   # 開場白加最多 5 則推薦理由
 # 把資料庫的認證條件轉成使用者看得懂的文字
 CONDITION_LABELS = {  
     "sign_in": "需簽到",
@@ -77,23 +79,9 @@ def create_push_writer(get_secret: Callable[[str], str]) -> ActivityPushWriter:
 
     設定缺少時拋出 ValueError，呼叫端可記錄錯誤並傳 writer=None 使用固定模板。
     """
-    provider = required_setting("AI_PROVIDER").lower()
-    if provider == "gemini":
-        from llm.gemini_push import GeminiActivityPushWriter
-
-        return GeminiActivityPushWriter(
-            model=required_setting("GEMINI_MODEL"),
-            api_key=get_secret("gemini-api-key"),
-        )
-    if provider == "azure":
-        from llm.azure_push import AzureActivityPushWriter
-
-        return AzureActivityPushWriter(
-            base_url=required_setting("AZURE_OPENAI_BASE_URL"),
-            deployment=required_setting("AZURE_OPENAI_DEPLOYMENT"),
-            api_key=get_secret("azure-openai-api-key"),
-        )
-    raise ValueError(f"不支援的 AI_PROVIDER：{provider}")
+    return ActivityPushWriter(create_llm_client(
+        get_secret, timeout=PUSH_TIMEOUT_SECONDS, max_output_tokens=PUSH_MAX_OUTPUT_TOKENS,
+    ))
 
 
 def _text(value) -> str:

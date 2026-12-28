@@ -14,19 +14,19 @@ backend/webhook/
 ├── push_candidates.py        # 新增：訂閱標籤配對、有效性篩選、去重、排序
 ├── push_service.py           # 新增：選定活動、生成、驗證、備援與純文字組裝
 └── llm/
-    ├── activity_push.py      # 新增：輸入／輸出 Schema、提示詞、模型抽象介面
-    ├── gemini_push.py        # 新增：Gemini 推播文案實作
-    ├── azure_push.py         # 新增：Azure OpenAI 推播文案實作
+    ├── activity_push.py      # 新增：輸入／輸出 Schema、提示詞、ActivityPushWriter（持有 LLMClient）
+    ├── azure_client.py       # 共用：Azure OpenAI 的 LLMClient（#54 起三個任務共用）
+    ├── gemini_client.py      # 共用：Gemini 的 LLMClient
     └── activity_query.py     # 修改：提示詞不得將遮罩標記當作查詢條件
 ```
 
 | 檔案                                                         | 類型 | 修改內容與目的                                                                                                                                                |
 | ------------------------------------------------------------ | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [activity_push.py](../backend/webhook/llm/activity_push.py)   | 新增 | 定義精簡輸入、文案輸出、共用抽象介面及提示詞；要求為所有選定活動撰寫文案，限制最多 5 筆，拒絕重複 ID、空白理由及額外欄位                                      |
+| [activity_push.py](../backend/webhook/llm/activity_push.py)   | 新增 | 定義精簡輸入、文案輸出、`ActivityPushWriter`（持有 `LLMClient`）及提示詞；要求為所有選定活動撰寫文案，限制最多 5 筆，拒絕重複 ID、空白理由及額外欄位          |
 | [push_candidates.py](../backend/webhook/push_candidates.py)   | 新增 | 正規化傳入標籤，篩選有效活動、檢查報名與名額、場次去重、排序並限制候選筆數；不讀寫訂閱資料庫                                                                  |
 | [push_service.py](../backend/webhook/push_service.py)         | 新增 | Python 選定最多 5 筆、建立 writer、精簡模型輸入、驗證回傳 ID 完整一致、從原始資料回填事實、固定模板備援及完整訊息 500 字元檢查；個資規則用 `shared.privacy` |
-| [gemini_push.py](../backend/webhook/llm/gemini_push.py)       | 新增 | 實作 Gemini 推播介面，傳送共用 JSON Schema，驗證 JSON 回應，設定逾時及單次嘗試                                                                                |
-| [azure_push.py](../backend/webhook/llm/azure_push.py)         | 新增 | 實作 Azure 推播介面，使用 Responses API 的 `PushDraft` 結構化輸出，設定逾時、不自動重試及 `store=False`                                                   |
+| [gemini_client.py](../backend/webhook/llm/gemini_client.py) | 共用 | Gemini 的 `LLMClient`：傳送 JSON Schema、驗證 JSON 回應、設定逾時及單次嘗試（查詢、補標籤、推播共用，見 ADR 0003） |
+| [azure_client.py](../backend/webhook/llm/azure_client.py) | 共用 | Azure 的 `LLMClient`：Responses API 結構化輸出、不自動重試、`store=False`（查詢、補標籤、推播共用） |
 | [app.py](../backend/webhook/app.py)                           | 修改 | 在 `respond_to_text()` 呼叫 Query provider 前使用 `redact_contacts()`（只遮聯絡方式、不遮稱謂）；原始文字僅留給本機關鍵字備援                               |
 | [activity_query.py](../backend/webhook/llm/activity_query.py) | 修改 | 共用 Query 提示詞補充：不得把「（已遮蔽）」當成名稱、單位、講者或地點等查詢條件                                                                               |
 
@@ -102,7 +102,7 @@ def generate_push(
 | `events`          | 由呼叫端提供的活動 dict 清單；欄位沿用共用 `Event` 模型。此函式不查詢 DynamoDB，也不完整驗證整份 `Event` Schema |
 | `user_tags`       | 使用者已訂閱的標籤，必須為 `list[str]`。移除前後空白、空字串及重複值後配對                                        |
 | `now`             | 必須帶時區；同時作為七天範圍、活動結束與報名期限的判斷依據                                                          |
-| `writer`          | 實作 `ActivityPushWriter` 的模型介面；預設 `None` 表示固定模板模式                                              |
+| `writer`          | 持有 `LLMClient` 的 `ActivityPushWriter` 實例；預設 `None` 表示固定模板模式                                                                         |
 | `candidate_limit` | 候選活動上限，預設 5，必須是正整數；即使調高此值，送給 LLM 的選定活動仍最多 5 筆                                    |
 
 以下活動欄位由 Python 使用，並非全部送進模型：
@@ -239,7 +239,7 @@ sam build 建置 SharedPythonLayer
 
 ## LLM 輸出與驗證
 
-兩家供應商共用 `ActivityPushWriter.generate(request: PushInput) -> PushDraft`。
+`ActivityPushWriter(llm).generate(request: PushInput) -> PushDraft` 只管提示詞與 schema，供應商由傳入的 `LLMClient` 決定（見 `docs/adr/0003-llm-client-layer.md`）。
 
 ```json
 {

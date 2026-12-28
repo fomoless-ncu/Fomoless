@@ -1,8 +1,8 @@
 """AI 推播的資料格式、提示詞與模型介面；不處理活動篩選或 LINE 發送。"""
 
-from abc import ABC, abstractmethod
-
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .client import LLMClient
 
 MAX_RECOMMENDATIONS = 5
 MAX_MESSAGE_CHARS = 500
@@ -73,13 +73,15 @@ class PushDraft(BaseModel):
         return self
 
 
-class ActivityPushWriter(ABC):
-    """服務層只依賴此介面，切換 Gemini／Azure 時不改篩選與組裝流程。"""
+class ActivityPushWriter:
+    """產生推播的開場白與推薦理由。換供應商只要換傳進來的 LLMClient，篩選與組裝流程不變。"""
 
-    @abstractmethod
+    def __init__(self, llm: LLMClient):
+        self.llm = llm
+
     def generate(self, request: PushInput) -> PushDraft:
         """呼叫模型一次並驗證格式；失敗時拋出例外，由服務層統一備援。"""
-        ...
+        return self.llm.structured(instructions=PUSH_PROMPT, input=request.to_prompt(), schema=PushDraft)
 
 
 PUSH_PROMPT = """

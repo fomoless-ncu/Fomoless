@@ -30,9 +30,9 @@ from llm.activity_tagging import (  # noqa: E402
     has_type_tag,
     merge_and_validate_tags,
 )
-from llm.azure_tagging import AzureActivityTagger  # noqa: E402
+from llm.azure_client import AzureLLMClient  # noqa: E402
 from llm.factory import create_activity_tagger  # noqa: E402
-from llm.gemini_tagging import GeminiActivityTagger  # noqa: E402
+from llm.gemini_client import GeminiLLMClient  # noqa: E402
 from shared.adapters.portal import from_portal_crawler  # noqa: E402
 from shared.models import Category, TAG_CATALOG  # noqa: E402
 from shared.privacy import MASK  # noqa: E402
@@ -201,18 +201,20 @@ def test_tagging_output_rejects_extra_fields_and_blank_values():
 def test_azure_tagger_request_response_and_usage():
     req = sample_input()
     expected = TaggingOutput(suggestions=[TagSuggestion(tag="工作坊", evidence="基礎插花教學")])
-    with patch("llm.azure_tagging.OpenAI") as factory:
+    with patch("llm.azure_client.OpenAI") as factory:
         client = factory.return_value.__enter__.return_value
         client.responses.parse.return_value = SimpleNamespace(
             output_parsed=expected,
             usage=SimpleNamespace(input_tokens=500, output_tokens=80, total_tokens=580),
         )
-        tagger = AzureActivityTagger(
+        tagger = ActivityTagger(AzureLLMClient(
             base_url="https://example.test/openai/v1/",
             api_key="test-key",
             deployment="gpt-5-mini",
             timeout=25.0,
-        )
+            max_output_tokens=4096,
+            reasoning_effort="low",
+        ))
         assert isinstance(tagger, ActivityTagger)
         result = tagger.tag(req)
         assert result == expected
@@ -236,7 +238,7 @@ def test_azure_tagger_request_response_and_usage():
 def test_gemini_tagger_request_response_and_usage():
     req = sample_input()
     expected = TaggingOutput(suggestions=[TagSuggestion(tag="餐點", evidence="小點心與飲料")])
-    with patch("llm.gemini_tagging.genai.Client") as factory:
+    with patch("llm.gemini_client.genai.Client") as factory:
         client = factory.return_value.__enter__.return_value
         client.models.generate_content.return_value = SimpleNamespace(
             text=expected.model_dump_json(),
@@ -246,7 +248,7 @@ def test_gemini_tagger_request_response_and_usage():
                 total_token_count=485,
             ),
         )
-        tagger = GeminiActivityTagger(api_key="test-key", model="gemini-3.1-flash-lite", timeout=20.0)
+        tagger = ActivityTagger(GeminiLLMClient(api_key="test-key", model="gemini-3.1-flash-lite", timeout=20.0, max_output_tokens=4096))
         assert isinstance(tagger, ActivityTagger)
         result = tagger.tag(req)
         assert result == expected
@@ -263,8 +265,8 @@ def test_gemini_tagger_request_response_and_usage():
 @pytest.mark.parametrize(
     "provider, cls, secret_name",
     [
-        ("azure", AzureActivityTagger, "azure-openai-api-key"),
-        ("gemini", GeminiActivityTagger, "gemini-api-key"),
+        ("azure", AzureLLMClient, "azure-openai-api-key"),
+        ("gemini", GeminiLLMClient, "gemini-api-key"),
     ],
 )
 def test_create_activity_tagger_factory(monkeypatch, provider, cls, secret_name):
@@ -274,7 +276,7 @@ def test_create_activity_tagger_factory(monkeypatch, provider, cls, secret_name)
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
     get_secret = Mock(return_value="test-key")
     tagger = create_activity_tagger(get_secret)
-    assert isinstance(tagger, cls)
+    assert isinstance(tagger.llm, cls)
     get_secret.assert_called_once_with(secret_name)
 
 
@@ -284,7 +286,7 @@ def test_create_activity_tagger_provider_override(monkeypatch):
     monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENT", "gpt-5-mini")
     get_secret = Mock(return_value="test-key")
     tagger = create_activity_tagger(get_secret, provider="azure")
-    assert isinstance(tagger, AzureActivityTagger)
+    assert isinstance(tagger.llm, AzureLLMClient)
     get_secret.assert_called_once_with("azure-openai-api-key")
 
 

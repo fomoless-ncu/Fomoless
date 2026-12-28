@@ -14,6 +14,10 @@
 #   6. SharedPythonLayer：shared/ 的共用模組（Event 模型、個資遮蔽、Portal 轉換、upsert）
 #   7. IngestFunction：portal/*.json 一上傳就轉換並寫入 EventsTable（程式在 backend/ingest/app.py）
 #   8. 匯入失敗的 DLQ 與告警：IngestDLQ、AlarmTopic、IngestFailedAlarm、IngestStaleAlarm
+#   9. Dashboard：Lambda／DLQ 指標與 LLM 失敗、Jev 路由、匯入結果的 Logs Insights 統計
+#  10. EventsApiFunction：LIFF 網頁用的唯讀活動 API（GET /events、GET /events/{event_id}）
+#  11. 學生端 LIFF 網頁：FrontendBucket（私有 S3）＋ FrontendDistribution（CloudFront，HTTPS）
+#      CI 部署完把 frontend/ 同步上去，說明見 frontend/README.md
 #
 # AI 查詢設定：
 #   透過部署參數選擇 Azure／Gemini 與模型；預設使用 Gemini 解析活動查詢。
@@ -58,12 +62,38 @@ Parameters:
     Default: ""
     Description: Azure OpenAI deployment name
 
+  # Jev 輸入路由（#19）：規則判斷不出來時用 Jev 分類意圖。
+  # jev 模式在 Parameter Store 沒有 /fomoless/{Stage}/jev-api-key 時會自動退回只用規則，部署是安全的。
+  IntentClassifier:
+    Type: String
+    Default: jev
+    AllowedValues: [jev, rules]
+    Description: How the webhook classifies message intent before LLM parsing
+
+  # 換成 OpenRouter：https://openrouter.ai/api/alpha/decisions，模型 ~typesafe/jev-latest
+  JevEndpoint:
+    Type: String
+    Default: https://api.typesafe.ai/v1/systemone
+    Description: Jev (TypeSafe System One) decision endpoint
+
+  JevModel:
+    Type: String
+    Default: jev-latest
+    Description: Jev model name for the configured endpoint
+
   # 可以上傳到 IngestBucket 的 IAM 使用者（使用者與 access key 手動建立，不進範本）。
   # dev 由 samconfig.toml 帶入；prod 留空就不建上傳政策，爬蟲帳號無法寫入 prod。
   CrawlerUploaders:
     Type: CommaDelimitedList
     Default: ""
     Description: IAM user names allowed to upload crawler files to the ingest bucket
+
+  # LIFF 網頁的網域（CORS）。活動資料公開、API 唯讀，網頁部署位置定案前先允許所有網域；
+  # 定案後改成例如 https://xxxx.cloudfront.net,http://localhost:5500
+  FrontendOrigins:
+    Type: CommaDelimitedList
+    Default: "*"
+    Description: Origins allowed to call the events API from a browser (CORS)
 
 Conditions:
   HasCrawlerUploaders: !Not [!Equals [!Join ["", !Ref CrawlerUploaders], ""]]
@@ -86,6 +116,14 @@ Globals:
         SSM_PREFIX: !Sub /fomoless/${Stage}     # 金鑰在 Parameter Store 的路徑，例如 /fomoless/dev
         LINE_CHANNEL_SECRET: ""                 # 本機測試用（sam local 讀 env.json）；部署到 AWS 時是空的，程式會改讀 Parameter Store
         LINE_CHANNEL_ACCESS_TOKEN: ""           # 同上
+  # 自動建立的 HTTP API（ServerlessHttpApi）共用設定：LIFF 網頁從瀏覽器呼叫活動 API 需要 CORS。
+  # LINE 呼叫 /webhook 不帶 Origin，不受影響。
+  HttpApi:
+    CorsConfiguration:
+      AllowOrigins: !Ref FrontendOrigins
+      AllowMethods: [GET]
+      AllowHeaders: [Content-Type]
+      MaxAge: 3600
 
 Resources:
   # -------------------------------------------------------------------
@@ -108,9 +146,13 @@ Resources:
           GEMINI_MODEL: !Ref GeminiModel
           AZURE_OPENAI_BASE_URL: !Ref AzureOpenAIBaseUrl
           AZURE_OPENAI_DEPLOYMENT: !Ref AzureOpenAIDeployment
+          INTENT_CLASSIFIER: !Ref IntentClassifier
+          JEV_ENDPOINT: !Ref JevEndpoint
+          JEV_MODEL: !Ref JevModel
           # 本機 SAM 測試可覆寫；雲端留空時改讀 Parameter Store。
           GEMINI_API_KEY: ""
           AZURE_OPENAI_API_KEY: ""
+          JEV_API_KEY: ""
 
       # 權限：只給這個函式需要的最小權限（SAM 會自動替它建立專屬的 IAM 角色）
       Policies:
@@ -134,6 +176,42 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-line-webhook   # 必須和上面的 FunctionName 對應
+      RetentionInDays: 14
+
+  # -------------------------------------------------------------------
+  # 2b. LIFF 網頁用的唯讀活動 API（程式在 backend/webhook/events_api.py）
+  #     和 webhook 共用程式資料夾，沿用 search.py 的查詢規則，網頁和 LINE 回覆的結果才會一致；
+  #     但是獨立的函式：權限只有讀活動表，webhook 出錯也不影響網頁
+  # -------------------------------------------------------------------
+  EventsApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fomoless-${Stage}-events-api
+      CodeUri: backend/webhook/
+      Handler: events_api.handler
+      Description: Read-only events API for the LIFF web pages
+      Timeout: 10
+      Layers:
+        - !Ref SharedPythonLayer       # shared.models（TAG_CATALOG）
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref EventsTable
+      Events:
+        ListEvents:
+          Type: HttpApi
+          Properties:
+            Path: /events
+            Method: GET
+        GetEvent:
+          Type: HttpApi
+          Properties:
+            Path: /events/{event_id}
+            Method: GET
+
+  EventsApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-events-api
       RetentionInDays: 14
 
   # -------------------------------------------------------------------
@@ -391,6 +469,197 @@ Resources:
       AlarmActions: [!Ref AlarmTopic]
       OKActions: [!Ref AlarmTopic]
 
+  # -------------------------------------------------------------------
+  # 11. 學生端 LIFF 網頁（frontend/）
+  #     S3 bucket 不公開，只讓 CloudFront 用 OAC 讀取；LIFF 的 Endpoint URL 填 FrontendUrl。
+  #     檔案由 CI 在 sam deploy 之後 aws s3 sync 上傳（見 .github/workflows/ci-cd.yml），不進範本。
+  # -------------------------------------------------------------------
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # 不指定名稱：內容隨時可以從 repo 重新上傳，讓 CloudFormation 自動命名避免撞名
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  # 只允許這個 CloudFront distribution 讀取 bucket
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${FrontendBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${FrontendDistribution}
+
+  FrontendOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub fomoless-${Stage}-frontend-oac
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # S3 不會把 /events/ 自動對應到 /events/index.html，用 CloudFront Function 補上
+  FrontendIndexRewrite:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub fomoless-${Stage}-frontend-index
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Append index.html to directory URLs
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          var uri = request.uri;
+          if (uri.endsWith('/')) {
+            request.uri = uri + 'index.html';
+          } else if (uri.split('/').pop().indexOf('.') === -1) {
+            request.uri = uri + '/index.html';
+          }
+          return request;
+        }
+
+  FrontendDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub FomoLess ${Stage} LIFF frontend
+        HttpVersion: http2and3
+        PriceClass: PriceClass_200       # 含亞洲節點；PriceClass_100 只有北美和歐洲
+        DefaultRootObject: index.html
+        Origins:
+          - Id: FrontendS3
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt FrontendOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""   # 用 OAC，不用舊的 OAI
+        DefaultCacheBehavior:
+          TargetOriginId: FrontendS3
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # AWS 管理的 CachingOptimized；CI 上傳後會清快取
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt FrontendIndexRewrite.FunctionMetadata.FunctionARN
+
+  # -------------------------------------------------------------------
+  # 8. 儀表板（#57）：CloudWatch → Dashboards → fomoless-{Stage}
+  #    上半部是 Lambda／SQS 內建指標；下半部用 Logs Insights 直接統計現有 log，不用另外送自訂指標。
+  #    Lambda 的 log 是 JSON 格式（Globals.LoggingConfig），程式的 log 文字在 message 欄位。
+  # -------------------------------------------------------------------
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub fomoless-${Stage}
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric", "x": 0, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "LINE webhook：呼叫、錯誤、限流（每 5 分鐘）",
+                "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 300,
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "${LineWebhookFunction}"],
+                  [".", "Errors", ".", "."],
+                  [".", "Throttles", ".", "."]
+                ]
+              }
+            },
+            {
+              "type": "metric", "x": 12, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "LINE webhook：處理時間（毫秒）",
+                "region": "${AWS::Region}", "view": "timeSeries", "period": 300,
+                "metrics": [
+                  ["AWS/Lambda", "Duration", "FunctionName", "${LineWebhookFunction}", {"stat": "p50", "label": "p50"}],
+                  [".", ".", ".", ".", {"stat": "p95", "label": "p95"}],
+                  [".", ".", ".", ".", {"stat": "Maximum", "label": "最大"}]
+                ]
+              }
+            },
+            {
+              "type": "metric", "x": 0, "y": 6, "width": 8, "height": 6,
+              "properties": {
+                "title": "爬蟲匯入：呼叫、錯誤（每小時）",
+                "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 3600,
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "${IngestFunction}"],
+                  [".", "Errors", ".", "."]
+                ]
+              }
+            },
+            {
+              "type": "metric", "x": 8, "y": 6, "width": 8, "height": 6,
+              "properties": {
+                "title": "爬蟲匯入：處理時間（毫秒），接近紅線代表快逾時",
+                "region": "${AWS::Region}", "view": "timeSeries", "period": 3600,
+                "metrics": [
+                  ["AWS/Lambda", "Duration", "FunctionName", "${IngestFunction}", {"stat": "p95", "label": "p95"}],
+                  [".", ".", ".", ".", {"stat": "Maximum", "label": "最大"}]
+                ],
+                "annotations": {"horizontal": [{"label": "timeout 120 秒", "value": 120000, "color": "#d62728"}]}
+              }
+            },
+            {
+              "type": "metric", "x": 16, "y": 6, "width": 8, "height": 6,
+              "properties": {
+                "title": "匯入失敗佇列（DLQ）積壓：大於 0 代表有檔案重試後仍失敗",
+                "region": "${AWS::Region}", "view": "timeSeries", "stat": "Maximum", "period": 300,
+                "metrics": [
+                  ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${IngestDLQ.QueueName}"]
+                ]
+              }
+            },
+            {
+              "type": "log", "x": 0, "y": 12, "width": 12, "height": 6,
+              "properties": {
+                "title": "查詢處理問題（每天）：LLM 解析失敗、查詢失敗、Flex 退回文字、簽章錯誤",
+                "region": "${AWS::Region}", "view": "table",
+                "query": "SOURCE '${WebhookLogGroup}' | fields @timestamp, message | filter message like /Activity parsing failed|Activity query failed|Flex reply failed|Invalid LINE signature/ | parse message /(?<problem>Activity parsing failed|Activity query failed|Flex reply failed|Invalid LINE signature)/ | stats count() as times by problem, bin(1d) as day | sort day desc"
+              }
+            },
+            {
+              "type": "log", "x": 12, "y": 12, "width": 12, "height": 6,
+              "properties": {
+                "title": "Jev 輸入路由：意圖 × 判斷來源（rule 規則／jev 模型／fallback 退回查詢）",
+                "region": "${AWS::Region}", "view": "table",
+                "query": "SOURCE '${WebhookLogGroup}' | fields @timestamp, message | filter message like /Jev route/ | parse message \"Jev route: intent=* source=*\" as intent, source | stats count() as times by intent, source | sort times desc"
+              }
+            },
+            {
+              "type": "log", "x": 0, "y": 18, "width": 24, "height": 6,
+              "properties": {
+                "title": "最近 20 次爬蟲匯入結果",
+                "region": "${AWS::Region}", "view": "table",
+                "query": "SOURCE '${IngestLogGroup}' | fields @timestamp, message | filter message like /匯入完成/ | parse message \"匯入完成 *：共 * 筆，成功 *、跳過 *；新增 *、更新 *、沒變 *\" as file, total, converted, skipped, created, updated, unchanged | display @timestamp, file, total, converted, skipped, created, updated, unchanged | sort @timestamp desc | limit 20"
+              }
+            }
+          ]
+        }
+
 # ---------------------------------------------------------------------
 # 輸出：部署完成後印在終端機上的資訊
 # ---------------------------------------------------------------------
@@ -399,6 +668,9 @@ Outputs:
     Description: Paste into LINE Developers Console > Messaging API > Webhook URL
     # ServerlessHttpApi 是 SAM 自動建立的 API Gateway；組出完整的 Webhook 網址
     Value: !Sub https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com/webhook
+  EventsApiUrl:
+    Description: Base URL of the read-only events API for the LIFF pages (GET /events, GET /events/{event_id})
+    Value: !Sub https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com
   EventsTableName:
     Description: DynamoDB events table
     Value: !Ref EventsTable
@@ -411,3 +683,15 @@ Outputs:
   AlarmTopicArn:
     Description: SNS topic for alarms; subscribe e-mails manually (see docs/ingest.md)
     Value: !Ref AlarmTopic
+  DashboardUrl:
+    Description: CloudWatch dashboard for the webhook, ingest and LLM health
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/fomoless-${Stage}
+  FrontendUrl:
+    Description: LIFF Endpoint URL base (append a page path, e.g. /subscription/)
+    Value: !Sub https://${FrontendDistribution.DomainName}
+  FrontendBucketName:
+    Description: CI syncs frontend/ here after each deploy
+    Value: !Ref FrontendBucket
+  FrontendDistributionId:
+    Description: CI invalidates this distribution's cache after syncing frontend/
+    Value: !Ref FrontendDistribution

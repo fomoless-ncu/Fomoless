@@ -1,5 +1,7 @@
 """檢查 template.yaml 的 S3 ingest bucket 與匯入 Lambda 設定（不連 AWS，只解析範本）。"""
 
+import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -173,3 +175,125 @@ def test_stale_alarm_fires_after_60_hours_without_upload(resources):
     assert props["TreatMissingData"] == "breaching"   # 沒呼叫就沒有資料點
     # prod 沒有爬蟲上傳，不建這個告警，否則會一直響
     assert alarm["Condition"] == "HasCrawlerUploaders"
+
+
+def test_events_api_is_read_only_and_routed(resources):
+    fn = resources["EventsApiFunction"]["Properties"]
+    assert fn["Handler"] == "events_api.handler"
+    assert fn["CodeUri"] == resources["LineWebhookFunction"]["Properties"]["CodeUri"]
+    policies = [next(iter(p)) for p in fn["Policies"]]
+    assert policies == ["DynamoDBReadPolicy"]  # 只能讀活動表
+    routes = {(e["Properties"]["Method"], e["Properties"]["Path"]) for e in fn["Events"].values()}
+    assert routes == {("GET", "/events"), ("GET", "/events/{event_id}")}
+    assert (TEMPLATE.parent / fn["CodeUri"] / "events_api.py").exists()
+
+
+# ---------------------------------------------------------------------
+# 儀表板（#57）
+# ---------------------------------------------------------------------
+REPO = TEMPLATE.parent
+
+
+def _dashboard_widgets(resources):
+    """把 !Sub 的 ${...} 換成假的值後解析 JSON；JSON 寫壞會直接在這裡失敗。"""
+    import json
+    import re
+
+    body = resources["Dashboard"]["Properties"]["DashboardBody"]["Fn::Sub"]
+    refs = set(re.findall(r"\$\{([A-Za-z0-9:.]+)\}", body))
+    widgets = json.loads(re.sub(r"\$\{[A-Za-z0-9:.]+\}", "X", body))["widgets"]
+    return widgets, refs
+
+
+def test_dashboard_body_is_valid_json_and_refs_exist(resources):
+    widgets, refs = _dashboard_widgets(resources)
+
+    assert len(widgets) == 8
+    for ref in refs:
+        name = ref.split(".")[0]
+        assert name.startswith("AWS::") or name in resources, f"儀表板引用了不存在的資源：{ref}"
+    for widget in widgets:
+        assert {"x", "y", "width", "height"} <= set(widget)
+
+
+def test_dashboard_ingest_timeout_line_matches_function_timeout(resources):
+    """匯入耗時圖的紅線寫死在儀表板裡；改了 IngestFunction 的 Timeout 要一起改。"""
+    widgets, _ = _dashboard_widgets(resources)
+    timeout_ms = resources["IngestFunction"]["Properties"]["Timeout"] * 1000
+    lines = [
+        line["value"]
+        for widget in widgets
+        for line in widget["properties"].get("annotations", {}).get("horizontal", [])
+    ]
+
+    assert lines == [timeout_ms]
+
+
+def test_dashboard_log_queries_match_log_messages_in_code(resources):
+    """儀表板用 log 文字統計；程式改了 log 文字，儀表板會默默變成 0，所以在這裡對照。"""
+    import re
+
+    webhook = (REPO / "backend" / "webhook" / "app.py").read_text(encoding="utf-8")
+    ingest = (REPO / "backend" / "ingest" / "app.py").read_text(encoding="utf-8")
+    widgets, _ = _dashboard_widgets(resources)
+    queries = " ".join(w["properties"]["query"] for w in widgets if w["type"] == "log")
+
+    for problem in ("Activity parsing failed", "Activity query failed", "Flex reply failed", "Invalid LINE signature"):
+        assert problem in queries and problem in webhook, problem
+
+    # 匯入結果：把 logger 的格式字串 %s／%d 換成 *，要等於儀表板的 parse 樣式
+    log_format = re.search(r'"(匯入完成 %s：[^"]+)"', ingest).group(1)
+    assert re.sub(r"%[sd]", "*", log_format) in queries
+
+    # Jev 路由（#46）：jev_router 合併後才有這個 log
+    if (REPO / "backend" / "webhook" / "llm" / "jev_router.py").exists():
+        assert re.search(r'"Jev route: intent=%s source=%s"', webhook)
+
+
+# ---------------------------------------------------------------------
+# 學生端 LIFF 網頁（S3＋CloudFront）
+# ---------------------------------------------------------------------
+def test_frontend_bucket_is_private_and_only_cloudfront_reads(resources):
+    bucket = resources["FrontendBucket"]["Properties"]
+    assert all(bucket["PublicAccessBlockConfiguration"].values())
+    statements = resources["FrontendBucketPolicy"]["Properties"]["PolicyDocument"]["Statement"]
+    assert len(statements) == 1
+    statement = statements[0]
+    assert statement["Principal"] == {"Service": "cloudfront.amazonaws.com"}
+    assert statement["Action"] == "s3:GetObject"
+    assert "FrontendDistribution" in str(statement["Condition"])  # 只有自己的 distribution 能讀
+
+
+def test_frontend_distribution_uses_https_and_oac(resources):
+    config = resources["FrontendDistribution"]["Properties"]["DistributionConfig"]
+    origin = config["Origins"][0]
+    assert origin["OriginAccessControlId"] == {"Fn::GetAtt": ["FrontendOriginAccessControl", "Id"]}
+    behavior = config["DefaultCacheBehavior"]
+    assert behavior["ViewerProtocolPolicy"] == "redirect-to-https"  # LIFF 只接受 HTTPS
+    assert behavior["AllowedMethods"] == ["GET", "HEAD"]
+
+
+def test_ci_uses_frontend_outputs(resources):
+    outputs = load(str(TEMPLATE))["Outputs"]
+    workflow = (TEMPLATE.parent / ".github" / "workflows" / "ci-cd.yml").read_text(encoding="utf-8")
+    for name in ("FrontendBucketName", "FrontendDistributionId", "FrontendUrl", "WebhookUrl"):
+        assert name in outputs
+        assert f"output {name}" in workflow, name
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 執行 CloudFront Function")
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("/", "/index.html"),
+        ("/subscription/", "/subscription/index.html"),
+        ("/subscription", "/subscription/index.html"),
+        ("/subscription/tags.js", "/subscription/tags.js"),
+        ("/config.js", "/config.js"),
+    ],
+)
+def test_frontend_index_rewrite(resources, uri, expected):
+    code = resources["FrontendIndexRewrite"]["Properties"]["FunctionCode"]
+    script = code + f"\nconsole.log(handler({{request: {{uri: {json.dumps(uri)}}}}}).uri);"
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == expected
