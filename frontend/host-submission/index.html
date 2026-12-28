@@ -80,7 +80,7 @@
   .ok-all:disabled{cursor:default;color:var(--muted);opacity:.6}
   .hint{font-size:12px;color:var(--muted);margin:0}
   .field.conflict .hint{color:var(--warn)}
-  input[type=text],input[type=url],input[type=number],input[type=datetime-local],select,textarea{
+  input[type=text],input[type=url],input[type=email],input[type=number],input[type=datetime-local],select,textarea{
     width:100%;font:inherit;font-size:15px;color:var(--text);background:var(--card);
     border:1px solid var(--chip-line);border-radius:10px;padding:10px 12px;min-height:44px}
   textarea{min-height:110px;resize:vertical;line-height:1.6}
@@ -151,7 +151,7 @@
     #step1>:nth-child(4){grid-column:2;grid-row:2}
     #step1>:nth-child(5){grid-column:2;grid-row:3;align-self:end}
     #form{display:grid;grid-template-columns:1fr 1fr;gap:6px 40px;align-items:start}
-    #form>[data-key="title"],#form>[data-key="tags"],#form>[data-key="learning_passport_hours"],#form>[data-key="description"]{grid-column:1/-1}
+    #form>[data-key="title"],#form>[data-key="tags"],#form>[data-key="learning_passport_hours"],#form>[data-key="description"],#form>[data-key="contact_email"]{grid-column:1/-1}
     .bar>div{max-width:960px;flex-direction:row;align-items:center;justify-content:flex-end;padding-inline:32px;gap:16px}
     .bar .left{text-align:right;flex:1}
     .bar .btns .btn{width:auto;flex:0 0 200px}
@@ -260,7 +260,10 @@
     {key: "perks", label: "福利", type: "text", hint: "例如：前 50 名送便當"},
     {key: "registration_url", label: "報名連結", type: "url"},
     {key: "description", label: "活動說明", type: "textarea", hint: "預設放你貼的文案原文，會顯示在活動詳細頁"},
+    // 不是活動欄位：審核結果通知主辦方用，不會顯示在活動頁
+    {key: "contact_email", label: "聯絡 email", type: "email", required: true, hint: "留下你的 email，我們審核完會發送通知給你"},
   ];
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
   let state = {};   // key → {value, src, confirmed, conflict, pick}
 
@@ -285,7 +288,7 @@
     }
     const v = s.value;
     switch (f.type){
-      case "text": case "url":
+      case "text": case "url": case "email":
         body = `<input type="${f.type}" data-in="${f.key}" value="${esc(v)}">`; break;
       case "datetime":
         body = `<input type="datetime-local" data-in="${f.key}" value="${esc(v)}">`; break;
@@ -326,6 +329,7 @@
       if (s.conflict && !s.confirmed) items.push(`${f.label}要選一個`);
       else if (f.required && !String(s.value ?? "").trim()) items.push(`${f.label}還沒填`);
       else if (f.required && s.src && !s.confirmed) items.push(`${f.label}還沒確認`);
+      else if (f.type === "email" && s.value && !EMAIL_RE.test(s.value.trim())) items.push(`${f.label}格式不對`);
     }
     return items;
   }
@@ -343,6 +347,7 @@
       perks: v("perks") || null, registration_url: v("registration_url") || null,
       description: v("description") || null,
       source: "host_submission", status: "draft",
+      contact_email: v("contact_email").trim(),   // 投稿用，不存進 Event
     };
   }
 
