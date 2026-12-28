@@ -19,12 +19,13 @@ from moto import mock_aws
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "backend" / "webhook"))
 
 from shared.build_layer import LAYER_MODULES, build_layer  # noqa: E402
 from shared.seed import create_local_table  # noqa: E402
 from shared import llm_tagging  # noqa: E402
-from backend.webhook.build_tagging_layer import build_layer as build_tagging_layer  # noqa: E402
-from backend.webhook.llm.activity_tagging import TaggingOutput, TagSuggestion  # noqa: E402
+from build_tagging_layer import build_layer as build_tagging_layer  # noqa: E402
+from llm.activity_tagging import TaggingOutput, TagSuggestion  # noqa: E402
 from unittest.mock import Mock  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
@@ -339,8 +340,8 @@ def test_ingest_with_both_layers_is_importable_on_its_own(tmp_path):
     code = (
         "import sys; sys.path[:0] = sys.argv[1:]; "
         "from app import handler; from shared.llm_tagging import suggest_tags; "
-        "from backend.webhook.llm.azure_client import AzureLLMClient; "
-        "from backend.webhook.llm.gemini_client import GeminiLLMClient; "
+        "from llm.azure_client import AzureLLMClient; "
+        "from llm.gemini_client import GeminiLLMClient; "
         "assert callable(handler); assert callable(suggest_tags)"
     )
     # -I 關閉目前目錄與 PYTHONPATH 的隱式載入，明確只加入 ingest 及 Layer 產物路徑。

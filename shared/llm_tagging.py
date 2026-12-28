@@ -18,16 +18,16 @@ from functools import lru_cache
 import boto3
 from botocore.config import Config
 
-# 本機從 repository 載入；Lambda 則由 ActivityTaggingLayer 提供相同套件路徑。
+# 和 webhook 一樣用 llm.* 匯入：測試的搜尋路徑含 backend/webhook，Lambda 由 ActivityTaggingLayer 提供。
 # 重用第一階段的 schema、供應商工廠與驗證規則，避免線上／離線各維護一份實作。
-from backend.webhook.llm.activity_tagging import (
+from llm.activity_tagging import (
     ActivityTagger,
     MAX_TAGS,
     TaggingOutput,
     build_tagging_input_from_event,
     merge_and_validate_tags,
 )
-from backend.webhook.llm.factory import create_activity_tagger
+from llm.factory import create_activity_tagger
 from shared.models import Category, Event, TAG_CATALOG
 
 logger = logging.getLogger(__name__)

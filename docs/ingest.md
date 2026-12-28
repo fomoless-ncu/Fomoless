@@ -121,6 +121,6 @@ ActivityTaggingLayer 的供應商介面，以及 ingest requirements 安裝的�
 
 `backend/ingest/requirements.txt` 安裝 pydantic、Azure OpenAI 與 Gemini SDK。`shared/` 透過 `SharedPythonLayer` 提供：`sam build` 時 `shared/Makefile` 呼叫 `shared/build_layer.py`，只複製 `LAYER_MODULES` 白名單裡的模組。
 
-`ActivityTaggingLayer` 由 `backend/webhook/Makefile` 呼叫 `build_tagging_layer.py`，將既有的 LLM 介面、factory 與兩家供應商的補標模組，複製成 `python/backend/webhook/llm/`。只掛載在 ingest，不包含 LINE webhook、推播或設定檔。新增依賴時需同步更新白名單；`tests/test_ingest.py` 用隔離程序驗證兩個 Layer 及 ingest 能獨立載入。
+`ActivityTaggingLayer` 由 `backend/webhook/Makefile` 呼叫 `build_tagging_layer.py`，將既有的 LLM 介面、factory 與兩家供應商的補標模組，複製成 `python/llm/`（和 webhook 內部一樣用 `llm.*` 匯入）。只掛載在 ingest，不包含 LINE webhook、推播或設定檔。新增依賴時需同步更新白名單；`tests/test_ingest.py` 用隔離程序驗證兩個 Layer 及 ingest 能獨立載入。
 
 補標環境變數、SSM 與快取欄位見 [tagging.md 第二階段](tagging.md#7-第二階段匯入流程)。

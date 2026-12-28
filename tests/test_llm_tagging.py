@@ -16,8 +16,9 @@ import pytest
 from moto import mock_aws
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "webhook"))
 
-from backend.webhook.llm.activity_tagging import TagSuggestion, TaggingOutput
+from llm.activity_tagging import TagSuggestion, TaggingOutput
 from shared import llm_tagging
 from shared.import_portal import UpsertResult, upsert_events
 from shared.llm_tagging import TaggingUnavailable, suggest_tags
