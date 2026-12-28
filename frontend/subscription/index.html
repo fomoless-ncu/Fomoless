@@ -89,13 +89,47 @@
     background:var(--text);color:#fff;border-radius:12px;padding:12px 16px;font-size:14px;width:calc(min(100vw, 480px) - 32px);text-align:center;
     transition:opacity .2s,transform .2s;box-shadow:0 6px 20px rgba(0,0,0,.15)}
   .toast.show{opacity:1;transform:translate(-50%,0)}
+  .groups{display:flex;flex-direction:column;gap:12px}
+  /* 上方選單：跟活動頁（../events/）同一組圖示，這頁是「我的標籤」 */
+  header.top .right{display:flex;align-items:center;gap:2px}
+  .ib{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:var(--muted)}
+  .ib[aria-current="page"]{color:var(--text);background:var(--bg)}
+  .ib svg{width:20px;height:20px}
+  .ib:focus-visible{outline:2px solid var(--muted)}
+  header.top .theme{margin-left:4px}
+  @media (max-width:370px){.ib{width:34px}.theme{padding:0 8px}}
   @media (prefers-reduced-motion:reduce){.toast{transition:none}}
+  /* 電腦（760px 以上）：寬版，照 Figma「電腦｜訂閱標籤 v1」
+     頭像＋統計一排；學習護照佔整排（2×2）；下面 職涯成長｜娛樂與其他、社團｜福利；按鈕靠右 */
+  @media (min-width:760px){
+    body{background:var(--card)}
+    .app{max-width:none}
+    header.top{padding:12px max(32px,calc((100% - 1120px)/2 + 16px));font-size:17px}
+    main{width:100%;max-width:1120px;margin:0 auto;padding:28px 32px 120px;
+      display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:28px 40px;align-items:center}
+    main>*{grid-column:1/-1}
+    main>.prof{grid-column:1}
+    main>.stats{grid-column:2}
+    #sections{display:grid;grid-template-columns:1fr 1fr;gap:32px 48px;align-items:start}
+    .sec-credit_hours{grid-column:1/-1}
+    .sec-credit_hours .groups{display:grid;grid-template-columns:1fr 1fr;gap:12px 48px;align-items:start}
+    .sec-career{order:2}.sec-entertainment_other{order:3}.sec-club{order:4}.sec-free_perks{order:5}
+    .bar>div{max-width:1120px;justify-content:flex-end;padding-inline:32px}
+    .btn.primary{flex:0 0 220px}
+    .toast{width:420px}
+  }
 </style>
 </head>
 <body>
 <div class="app">
   <header class="top">FomoLess
-    <button class="theme" id="theme" type="button" aria-label="切換深色／淺色模式"></button>
+    <div class="right"><nav class="icons" aria-label="主選單" style="display:flex;gap:2px">
+      <a class="ib" href="index.html" aria-current="page" aria-label="我的標籤"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c1.2-3.6 4-5.5 7-5.5s5.8 1.9 7 5.5"/></svg></a>
+      <a class="ib" href="../events/index.html#cal" aria-label="行事曆"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></a>
+      <a class="ib" href="../events/index.html#list" aria-label="找活動"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-6"/></svg></a>
+      <a class="ib" href="../events/index.html#search" aria-label="搜尋"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></a>
+    </nav>
+    <button class="theme" id="theme" type="button" aria-label="切換深色／淺色模式"></button></div>
   </header>
   <!-- 頭像、名字之後用 liff.getProfile()；「可報名的相符活動」「相符活動時數」是假資料 -->
   <main>
@@ -144,9 +178,9 @@
     $("#sections").innerHTML = SECTIONS.map((sec, si) => {
       const all = sec.groups.flatMap(g => g.tags.map(t => valueOf(sec, g, t)));
       const n = all.filter(v => picked.has(v)).length;
-      return `<section style="--c:var(--${sec.key});--c-bg:var(--${sec.key}-bg)">
+      return `<section class="sec-${sec.key}" style="--c:var(--${sec.key});--c-bg:var(--${sec.key}-bg)">
         <h2>${esc(sec.name)}<span class="cnt">${n} / ${all.length}</span></h2>
-        ${sec.groups.map((g, gi) => {
+        <div class="groups">${sec.groups.map((g, gi) => {
           const vals = g.tags.map(t => valueOf(sec, g, t));
           const allOn = vals.every(v => picked.has(v));
           const label = g.name ? `<div class="glabel">${esc(g.name)}${g.selectAll
@@ -154,7 +188,7 @@
           return `<div class="group">${label}<div class="chips">${g.tags.map((t, ti) =>
             `<button type="button" class="chip" data-v="${esc(vals[ti])}" aria-pressed="${picked.has(vals[ti])}"><i></i>${esc(t)}</button>`
           ).join("")}</div></div>`;
-        }).join("")}
+        }).join("")}</div>
       </section>`;
     }).join("");
 
