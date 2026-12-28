@@ -193,8 +193,12 @@ class HourEntry(BaseModel):
     hours: float = Field(ge=0, le=100)
 
 
+# 排除抓取／寫入時會變動的時間、瀏覽數、衍生欄位與 hash 本身。
+# llm_tagging_hash 是「補標前內容的快取標記」，不能再參與最終內容的 hash 計算；
+# tags 與 llm_tag_evidence 仍要參與，因為它們是實際儲存、提供給下游使用的分類結果。
 CONTENT_HASH_EXCLUDE_FIELDS = {
-    "created_at", "updated_at", "scraped_at", "views", "content_hash", "month", "categories", "is_full"
+    "created_at", "updated_at", "scraped_at", "views", "content_hash", "month", "categories", "is_full",
+    "llm_tagging_hash",
 }
 
 
@@ -217,6 +221,9 @@ class Event(BaseModel):
     host: str = Field(min_length=1, max_length=60, description="承辦單位")
     speaker: str | None = Field(default=None, max_length=100)
     description: str | None = Field(default=None, max_length=3000)
+    # 同一活動的不同場次可能有各自的說明；保留獨立欄位，讓 LLM 可讀到場次特有資訊。
+    # Portal adapter 負責擷取與截長，convert_items() 在送模型及入庫前遮蔽個資。
+    session_description: str | None = Field(default=None, max_length=3000)
     image_urls: list[HttpUrl] = Field(default_factory=list, description="附圖網址")
     audience: str | None = Field(default=None, max_length=100, description="參與對象，例如：全部學生")
     contact_email: str | None = Field(default=None, max_length=100, description="單位信箱；不存承辦人姓名")
@@ -261,6 +268,13 @@ class Event(BaseModel):
     updated_at: datetime = Field(default_factory=now_taipei)
     scraped_at: datetime | None = Field(default=None, description="最後抓取時間")
     content_hash: str | None = Field(default=None, max_length=64, description="內容雜湊，用來判斷活動內容是否變更")
+    # 不等於 content_hash：同一份爬蟲資料下次轉換時只會重建規則 tags，
+    # 因此要保存補標前的 hash，才能知道資料沒變，而不是誤把缺少 LLM tags 視為內容更新。
+    # None 代表沒有成功快取標記，例如舊資料、補標停用或這次模型呼叫失敗。
+    llm_tagging_hash: str | None = Field(default=None, max_length=64, description="LLM 補標前的內容雜湊；相同內容直接沿用資料庫結果")
+    # 只保存本次 LLM 新增且通過驗證的標籤，規則標籤不需要虛構一份 LLM 依據。
+    # 使用 default_factory，避免多筆活動共用同一個可變 dict；舊資料未帶此欄位仍可讀取。
+    llm_tag_evidence: dict[str, str] = Field(default_factory=dict, description="LLM 新增標籤及其原文依據")
 
     # ---- 驗證與轉換 ----
     @model_validator(mode="before")

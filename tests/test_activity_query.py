@@ -52,6 +52,21 @@ def test_factory_selects_provider(monkeypatch, provider, parser_type, secret_nam
     get_secret.assert_called_once_with(secret_name)
 
 
+def test_azure_query_uses_low_reasoning_effort(monkeypatch):
+    """Azure 查詢送出 reasoning effort=low，避免預設推理太慢而逾時（#69）。"""
+    monkeypatch.setenv("AI_PROVIDER", "azure")
+    monkeypatch.setenv("AZURE_OPENAI_BASE_URL", "https://example.test/openai/v1/")
+    monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENT", "test-deployment")
+    parser = create_query_parser(Mock(return_value="test-key"))
+
+    with patch("llm.azure_client.OpenAI") as openai:
+        client = openai.return_value.__enter__.return_value
+        client.responses.parse.return_value.output_parsed = ActivityQuery(period="this_week")
+        parser.parse("這週有講座嗎")
+
+    assert client.responses.parse.call_args.kwargs["reasoning"] == {"effort": "low"}
+
+
 @pytest.mark.parametrize(
     "provider, missing_setting",
     [

@@ -2,7 +2,7 @@
 
 ###### tags: `FomoLess` `S3` `Lambda` `CloudWatch`
 
-爬蟲把 JSON 上傳到 S3 的 `portal/` 後，幾秒內就會自動寫進 DynamoDB，不必再手動跑 `import_portal`。上傳端的設定見 [crawler-upload.md](crawler-upload.md)。
+爬蟲把 JSON 上傳到 S3 的 `portal/` 後，會自動完成轉換、規則與 LLM 補標，再寫進 DynamoDB，不必再手動跑 `import_portal`。執行時間取決於需要補標的活動數量。上傳端的設定見 [crawler-upload.md](crawler-upload.md)。
 
 ```
 組員電腦（爬蟲）──PutObject portal/*.json──▶ S3 fomoless-{stage}-ingest-<帳號ID>
@@ -19,11 +19,19 @@
 
 ## 處理規則
 
+<!--
+維護註解：此表同時描述資料轉換、可回退的補標失敗，以及會觸發整批重試的儲存／檔案失敗。
+修改行為時需對照 backend/ingest/app.py 與 shared/import_portal.py。
+LLM 失敗不等於整份 S3 檔案失敗；不要把補標的安全回退描述成一定會進 DLQ。
+-->
+
 | 狀況 | 結果 |
 | --- | --- |
 | 單筆轉換失敗（缺欄位、格式錯誤） | 記 warning（只記第幾筆和 pk），跳過，其他筆照常寫入 |
 | 同一個 `event_id` 出現多次 | 以後出現的為準 |
-| 活動已存在、內容沒變 | 不寫入（比對 `content_hash`） |
+| 活動已存在、內容沒變且已有補標快取 | 不呼叫 LLM、不寫入（比對補標前的 `llm_tagging_hash`） |
+| 舊資料只有規則結果、尚無補標快取 | 補跑一次並儲存快取；即使 LLM 沒新增標籤也會記錄 |
+| LLM 失敗、逾時或補標時間預算不足 | 僅使用規則標籤，其他活動繼續匯入；不快取失敗，下次匯入可重試 |
 | 活動已存在、內容有變 | 更新，保留原本的 `created_at` |
 | 整份檔案失敗：讀不到、JSON 壞掉、DynamoDB 錯誤、**每一筆都轉換失敗** | Lambda 丟出例外 → 自動重試 2 次 → 送進 DLQ → 寄告警信 |
 | `posters/` 或其他路徑、非 `.json` | 不會觸發 |
@@ -100,9 +108,19 @@ aws sns list-subscriptions-by-topic --region ap-east-2 \
 ## 端到端測試
 
 1. 爬蟲上傳一份 JSON 到 `portal/`（或用上面的原地複製重新觸發）。
-2. `aws logs tail /aws/lambda/fomoless-dev-ingest --region ap-east-2 --follow` 應該在幾秒內看到「匯入完成」那一行。
+2. `aws logs tail /aws/lambda/fomoless-dev-ingest --region ap-east-2 --follow` 應該看到「匯入完成」那一行；需要 LLM 補標時可能等待數分鐘。
 3. 在 LINE 問「本週活動」，查得到剛匯入的活動（`status` 是 `published`）。
 
 ## 打包
 
-`backend/ingest/` 只放 `app.py` 和 `requirements.txt`（pydantic）。`shared/` 的程式透過 `SharedPythonLayer` 提供：`sam build` 時 `shared/Makefile` 呼叫 `shared/build_layer.py`，只複製 `LAYER_MODULES` 白名單裡的模組。ingest 新增 `import shared.xxx` 時，要把模組加進白名單，否則部署後會 `ModuleNotFoundError`（`tests/test_ingest.py` 會檢查）。
+<!--
+維護註解：部署必須同時具備三部分：SharedPythonLayer 的協調程式、
+ActivityTaggingLayer 的供應商介面，以及 ingest requirements 安裝的第三方 SDK。
+新增 import 時要檢查兩支白名單建置腳本，並保留 tests/test_ingest.py 的隔離載入驗證。
+-->
+
+`backend/ingest/requirements.txt` 安裝 pydantic、Azure OpenAI 與 Gemini SDK。`shared/` 透過 `SharedPythonLayer` 提供：`sam build` 時 `shared/Makefile` 呼叫 `shared/build_layer.py`，只複製 `LAYER_MODULES` 白名單裡的模組。
+
+`ActivityTaggingLayer` 由 `backend/webhook/Makefile` 呼叫 `build_tagging_layer.py`，將既有的 LLM 介面、factory 與兩家供應商的補標模組，複製成 `python/backend/webhook/llm/`。只掛載在 ingest，不包含 LINE webhook、推播或設定檔。新增依賴時需同步更新白名單；`tests/test_ingest.py` 用隔離程序驗證兩個 Layer 及 ingest 能獨立載入。
+
+補標環境變數、SSM 與快取欄位見 [tagging.md 第二階段](tagging.md#7-第二階段匯入流程)。
