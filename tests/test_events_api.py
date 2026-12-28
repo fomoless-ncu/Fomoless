@@ -167,3 +167,59 @@ def test_unknown_route_and_errors(monkeypatch):
     status, _, body = call("GET /events")
     assert status == 500
     assert "dynamodb" not in json.dumps(body)
+
+
+# ---------------------------------------------------------------------
+# registration_state：後端算好的報名狀態
+# ---------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"registration_status": "open", "capacity": 50, "registered_count": 32}, "open"),
+        # 人數已滿：不採信過時的 open
+        ({"registration_status": "open", "capacity": 50, "registered_count": 50}, "full"),
+        ({"registration_status": "full"}, "full"),
+        # 額滿但備取還有位子
+        ({"registration_status": "full", "waitlist_capacity": 10, "waitlist_count": 3}, "waitlist"),
+        ({"capacity": Decimal("50"), "registered_count": Decimal("50"),
+          "waitlist_capacity": Decimal("10"), "waitlist_count": Decimal("10")}, "full"),
+        ({"registration_status": "full", "waitlist_capacity": 10}, "waitlist"),  # 沒有備取人數視為 0
+        ({"registration_status": "full", "waitlist_capacity": 0}, "full"),
+        ({"registration_status": "closed"}, "closed"),
+        # 報名截止時間已過，就算狀態還寫 open 或額滿可備取也算截止
+        ({"registration_status": "open", "registration_end": "2026-12-08T23:59:00+08:00"}, "closed"),
+        ({"registration_status": "full", "waitlist_capacity": 10,
+          "registration_end": "2026-12-08T23:59:00+08:00"}, "closed"),
+        ({"registration_status": "not_started"}, "not_started"),
+        ({"registration_start": "2026-12-20T09:00:00+08:00", "registration_end": "2026-12-25T09:00:00+08:00"},
+         "not_started"),
+        ({"registration_start": "2026-12-01T09:00:00+08:00", "registration_end": "2026-12-25T09:00:00+08:00"}, "open"),
+        ({"registration_method": "none"}, "open"),  # 免報名，前端看 registration_method 顯示
+        ({}, "unknown"),
+        ({"registration_method": "portal"}, "unknown"),
+    ],
+)
+def test_registration_state(fields, expected):
+    assert events_api.registration_state(fields, NOW) == expected
+
+
+def test_registration_state_matches_open_filter():
+    """state=open 的場次，跟 LINE Bot「開放報名中」查詢（?open=1）結果一致。"""
+    from search import is_registration_open
+
+    samples = [
+        {"registration_status": s, "capacity": c, "registered_count": r, "registration_method": m}
+        for s in (None, "open", "closed", "full", "not_started")
+        for c, r in ((None, None), (50, 10), (50, 50))
+        for m in (None, "portal", "none")
+    ]
+    for event in samples:
+        assert (events_api.registration_state(event, NOW) == "open") == is_registration_open(event, NOW), event
+
+
+def test_list_and_detail_include_registration_state(fake_find, fake_table):
+    _, _, body = call("GET /events")
+    assert all("registration_state" in e for e in body["events"])
+    fake_table({**EVENTS[0], "registration_status": "full", "waitlist_capacity": 5, "waitlist_count": 1})
+    _, _, body = call("GET /events/{event_id}", path={"event_id": "a1"})
+    assert body["event"]["registration_state"] == "waitlist"

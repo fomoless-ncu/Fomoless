@@ -18,7 +18,7 @@ import boto3
 from pydantic import ValidationError
 
 from llm.activity_query import ActivityQuery
-from search import filter_events, find_events_this_week
+from search import _as_datetime, filter_events, find_events_this_week, is_registration_open
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -65,10 +65,41 @@ def _error(status: int, code: str, message: str) -> dict:
     return _response(status, {"error": {"code": code, "message": message}})
 
 
-def to_public(event: dict, *, include_description: bool = True) -> dict:
-    """只留白名單欄位，沒有值的欄位不輸出。"""
+def registration_state(event: dict, now: datetime) -> str:
+    """後端算好的報名狀態，前端直接顯示，不用自己判斷。
+
+    open 可報名／waitlist 額滿可備取／full 已額滿／not_started 尚未開放／closed 已截止／unknown 資料不足。
+    規則和 LINE 卡片、「開放報名中」查詢一致：
+    - 名額已滿以人數為準，不採信可能過時的 registration_status（同 activity_flex._registration）
+    - open 直接沿用 search.is_registration_open()；免報名（registration_method=none）沒被排除時也算 open，
+      前端看 registration_method 顯示「免報名」
+    """
+    status = event.get("registration_status")
+    closes = _as_datetime(event.get("registration_end"))
+    if status == "closed" or (closes is not None and closes <= now):
+        return "closed"
+
+    capacity, registered = event.get("capacity"), event.get("registered_count")
+    if status == "full" or (capacity is not None and registered is not None and registered >= capacity):
+        waitlist_capacity, waitlist_count = event.get("waitlist_capacity"), event.get("waitlist_count")
+        if waitlist_capacity and (waitlist_count or 0) < waitlist_capacity:
+            return "waitlist"
+        return "full"
+
+    opens = _as_datetime(event.get("registration_start"))
+    if status == "not_started" or (opens is not None and opens > now):
+        return "not_started"
+    if is_registration_open(event, now):
+        return "open"
+    return "unknown"
+
+
+def to_public(event: dict, now: datetime, *, include_description: bool = True) -> dict:
+    """只留白名單欄位，沒有值的欄位不輸出；另外加上後端算好的 registration_state。"""
     fields = PUBLIC_FIELDS if include_description else [f for f in PUBLIC_FIELDS if f not in LIST_EXCLUDED]
-    return {f: event[f] for f in fields if event.get(f) not in (None, "", [])}
+    public = {f: event[f] for f in fields if event.get(f) not in (None, "", [])}
+    public["registration_state"] = registration_state(event, now)
+    return public
 
 
 def _flag(params: dict, name: str) -> bool | None:
@@ -113,13 +144,13 @@ def list_events(params: dict, now: datetime | None = None) -> dict:
             "period": query.period,
             "tags": query.tags,
             "count": len(events),
-            "events": [to_public(e, include_description=False) for e in events],
+            "events": [to_public(e, now, include_description=False) for e in events],
         },
         cache=True,
     )
 
 
-def get_event(event_id: str) -> dict:
+def get_event(event_id: str, now: datetime | None = None) -> dict:
     if not EVENT_ID.match(event_id or ""):
         return _error(400, "invalid_event_id", "event_id 格式錯誤")
     if not EVENTS_TABLE:
@@ -127,7 +158,7 @@ def get_event(event_id: str) -> dict:
     item = boto3.resource("dynamodb").Table(EVENTS_TABLE).get_item(Key={"event_id": event_id}).get("Item")
     if not item or item.get("status") != "published":  # 草稿不給學生看，也不透露是否存在
         return _error(404, "not_found", "找不到這個活動")
-    return _response(200, {"event": to_public(item)}, cache=True)
+    return _response(200, {"event": to_public(item, now or datetime.now(timezone.utc))}, cache=True)
 
 
 def handler(event, context):

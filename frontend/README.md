@@ -58,4 +58,17 @@ const res = await fetch(`${API_BASE}/events?period=upcoming&tags=${encodeURIComp
 const { count, events } = await res.json();   // 錯誤時是 { error: { code, message } }
 ```
 
+每個場次都有後端算好的 `registration_state`，**前端直接拿來顯示，不要自己用人數判斷**（規則和 LINE 卡片一致）：
+
+| 值 | 意思 | 建議顯示 |
+| --- | --- | --- |
+| `open` | 現在可以報名 | 去報名（`registration_method` 是 `none` 時顯示「免報名」） |
+| `waitlist` | 額滿，但還能備取 | 可備取 |
+| `full` | 額滿，沒有備取 | 已額滿 |
+| `not_started` | 還沒開放報名 | 尚未開放 |
+| `closed` | 報名已截止 | 已截止 |
+| `unknown` | 資料不足 | 不顯示標記 |
+
+原始數字（`capacity`、`registered_count`、`waitlist_capacity`、`waitlist_count`）照樣保留，可以顯示「32/50 人」。
+
 查詢規則和 LINE Bot 的「本週活動」共用 `backend/webhook/search.py`，兩邊結果一致。
