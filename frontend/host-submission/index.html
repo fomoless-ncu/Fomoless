@@ -371,7 +371,7 @@
     if (submitted){
       next.hidden = true; submit.hidden = false; submit.disabled = true; submit.textContent = "已送出審核";
       submit.classList.add("done");
-      $("#left").textContent = "FomoLess 團隊審核後就會發布，審核期間不能再修改";
+      $("#left").textContent = "FomoLess 團隊審核後會發送通知給你，審核期間不能再修改";
       return;
     }
     if (savedDraft === null){
@@ -444,7 +444,7 @@
     document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === 3));
     document.querySelectorAll("#form input, #form select, #form textarea, #form button, #okAll").forEach(el => { el.disabled = true; });
     refreshBar();
-    toast("已送出，FomoLess 團隊審核後就會發布");
+    toast("已送出，FomoLess 團隊審核後會發送通知給你");
   });
 
   // ---- 步驟 2：表單互動 ----
