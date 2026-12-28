@@ -69,8 +69,15 @@
   .lab .req{color:var(--warn)}
   .src{font-size:11px;font-weight:500;border-radius:999px;padding:2px 8px;border:1px solid var(--chip-line);color:var(--muted)}
   .field.ai .src{border-color:transparent;background:var(--card);color:var(--ai)}
-  .ok{all:unset;cursor:pointer;margin-left:auto;font-size:12px;color:var(--ai);text-decoration:underline;text-underline-offset:2px}
+  .ok{all:unset;cursor:pointer;margin-left:auto;display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ai)}
+  .ok::before{content:"";width:13px;height:13px;box-sizing:border-box;border:1.5px solid currentColor;border-radius:3px}
+  .ok[aria-checked="true"]{color:var(--muted)}
+  .ok[aria-checked="true"]::before{content:"✓";display:grid;place-items:center;font-size:10px;line-height:1;background:var(--muted);border-color:var(--muted);color:var(--card)}
   .ok:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
+  .form-head{display:flex;align-items:center;gap:10px}
+  .form-head .sub{flex:1;margin:0}
+  .ok-all{all:unset;cursor:pointer;flex:none;font-size:12px;font-weight:500;padding:6px 12px;border-radius:999px;border:1px solid var(--chip-line);color:var(--text)}
+  .ok-all:disabled{cursor:default;color:var(--muted);opacity:.6}
   .hint{font-size:12px;color:var(--muted);margin:0}
   .field.conflict .hint{color:var(--warn)}
   input[type=text],input[type=url],input[type=number],input[type=datetime-local],select,textarea{
@@ -180,7 +187,10 @@
     <!-- 步驟 2：表單 -->
     <section id="step2" hidden>
       <h2>檢查表單 <span class="cnt" id="todoCnt"></span></h2>
-      <p class="sub">底色是 AI 幫你填的，看過沒問題就按「確認」，改過也會自動確認。<b>*</b> 是必填。</p>
+      <div class="form-head">
+        <p class="sub">底色是 AI 幫你填的，看過沒問題就勾「確認？」，改過也會自動確認。<b>*</b> 是必填。</p>
+        <button class="ok-all" id="okAll" type="button">全部確認</button>
+      </div>
       <div id="form"></div>
       <details>
         <summary>送出時會存成（給 #49 後端參考）</summary>
@@ -263,7 +273,9 @@
     const s = state[f.key];
     const cls = s.conflict && !s.confirmed ? "conflict" : (s.src && !s.confirmed ? "ai" : "");
     const req = f.required ? '<span class="req">*</span>' : "";
-    const okBtn = (s.src || s.conflict) && !s.confirmed ? `<button class="ok" type="button" data-ok="${f.key}">確認</button>` : "";
+    // AI 填的欄位都有勾選框：「確認？」→ 勾了變「已確認」，再按一次可以取消
+    const okBtn = s.src || s.conflict
+      ? `<button class="ok" type="button" role="checkbox" aria-checked="${s.confirmed}" data-ok="${f.key}">${s.confirmed ? "已確認" : "確認？"}</button>` : "";
     let body = "";
     if (s.conflict && !s.confirmed){
       body = `<p class="hint">文案和海報寫的不一樣，請選一個或自己改</p><div class="choice">` +
@@ -348,6 +360,7 @@
     const now = JSON.stringify(draft(), null, 2);
     const dirty = savedDraft !== null && now !== savedDraft;
     $("#todoCnt").textContent = unconfirmed ? `還有 ${unconfirmed} 欄沒確認` : "全部確認完成";
+    $("#okAll").disabled = submitted || unconfirmed === 0;
     $("#preview").textContent = now;
     const next = $("#next"), submit = $("#submit");
     if (submitted){
@@ -372,7 +385,9 @@
       : dirty ? "草稿有修改，先按「更新草稿」再送出" : "草稿已儲存，可以之後再改，確認沒問題就按「確定送出」";
   }
   function confirm(key){
-    state[key].confirmed = true;
+    const s = state[key];
+    if (s.conflict){ s.value = s.conflict[s.pick].value; s.src = s.conflict[s.pick].src; s.conflict = null; }  // 衝突欄用目前選的值
+    s.confirmed = true;
   }
 
   // ---- 步驟 1 ----
@@ -416,11 +431,13 @@
     toast(first ? "已存成草稿，確認沒問題就按「確定送出」" : "草稿已更新");
   });
 
+  $("#okAll").addEventListener("click", () => { FIELDS.forEach(f => confirm(f.key)); render(); });
+
   // 步驟 4：確定送出，交給 FomoLess 團隊審核（假的，之後改呼叫投稿 API）
   $("#submit").addEventListener("click", () => {
     submitted = true;
     document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === 3));
-    document.querySelectorAll("#form input, #form select, #form textarea, #form button").forEach(el => { el.disabled = true; });
+    document.querySelectorAll("#form input, #form select, #form textarea, #form button, #okAll").forEach(el => { el.disabled = true; });
     refreshBar();
     toast("已送出，FomoLess 團隊審核後就會發布");
   });
@@ -430,9 +447,9 @@
   form.addEventListener("click", e => {
     const ok = e.target.closest("[data-ok]");
     if (ok){
-      const s = state[ok.dataset.ok];
-      if (s.conflict){ s.value = s.conflict[s.pick].value; s.src = s.conflict[s.pick].src; s.conflict = null; }
-      confirm(ok.dataset.ok); render(); return;
+      const key = ok.dataset.ok;
+      if (state[key].confirmed) state[key].confirmed = false; else confirm(key);
+      render(); return;
     }
     const chip = e.target.closest("button[data-tag]");
     if (chip){
@@ -459,7 +476,8 @@
       const was = state[t.dataset.in].confirmed;
       confirm(t.dataset.in);
       if (!was) t.closest(".field").classList.remove("ai");  // 不重畫，避免輸入時游標跳掉
-      const ok = t.closest(".field").querySelector(".ok"); if (ok) ok.remove();
+      const ok = t.closest(".field").querySelector(".ok");
+      if (ok){ ok.setAttribute("aria-checked", "true"); ok.textContent = "已確認"; }
       refreshBar(); return;
     }
     if (t.dataset.h !== undefined){
