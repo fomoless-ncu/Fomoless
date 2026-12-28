@@ -27,7 +27,7 @@
 - `sample-events.js` 是自動產生的假資料（格式跟 API 一樣，含 `registration_state`），不要手動改。改了 `shared/sample_events.json` 後跑 `python scripts/build_frontend_sample.py`，`tests/test_frontend_events.py` 會檢查有沒有同步
 - 標籤「有顏色＝已訂閱」：讀 `subscription/` 存在瀏覽器的訂閱（同一個網域共用 localStorage），標籤分區共用 `subscription/tags.js`
 - 「加入 Google 日曆」的網址規則跟 LINE 卡片一樣（`backend/webhook/activity_flex.py` 的 `google_calendar_url`）
-- 模擬日期：網址加 `?now=2026-09-30`（例如 `https://liff.line.me/{liffId}?now=2026-09-30`），頁面和 API 都會把那天當作今天。只有 dev 有效，prod 和不存在的日期會忽略。只換「現在時間」，報名狀態和人數仍是爬蟲最後一次抓到的資料，所以模擬過去的日期時，有些活動還是會顯示「已截止」或「已額滿」
+- 模擬日期：按左下角的「測試」選日期（只有 dev 會出現，手機的 LIFF 不能改網址時用），或在網址加 `?now=2026-09-30`（例如 `https://liff.line.me/{liffId}?now=2026-09-30`），頁面和 API 都會把那天當作今天。只有 dev 有效，prod 和不存在的日期會忽略。只換「現在時間」，報名狀態和人數仍是爬蟲最後一次抓到的資料，所以模擬過去的日期時，有些活動還是會顯示「已截止」或「已額滿」
 
 ## 本機預覽
 

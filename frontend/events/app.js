@@ -397,6 +397,20 @@
   });
   window.addEventListener("hashchange", () => { render(); $("#scroll").scrollTop = 0; window.scrollTo(0, 0); });
 
+  /* ---------- 測試用：手機的 LIFF 不能改網址，用按鈕改 ?now=（只有 dev 顯示） ---------- */
+  if (CONFIG.stage === "dev") {
+    const box = document.createElement("details");
+    box.className = "devtool";
+    box.innerHTML = `<summary>測試${SIM_DATE ? `：${SIM_DATE}` : ""}</summary>
+      <form><label>把今天當成<input type="date" name="now" value="${SIM_DATE || ""}" required></label>
+        <div><button type="submit">套用</button><button type="button">用真實日期</button></div></form>`;
+    // 換掉整串參數再重新載入：從 LIFF 打開時舊的 now 可能包在 liff.state 裡，留著會還原不了
+    const apply = date => { location.search = date ? "?now=" + date : ""; };
+    box.querySelector("form").addEventListener("submit", ev => { ev.preventDefault(); apply(ev.target.elements.now.value); });
+    box.querySelector('[type="button"]').addEventListener("click", () => apply(""));
+    document.body.append(box);
+  }
+
   /* ---------- 日夜模式：跟 ../subscription/ 共用設定；沒選過就跟手機系統 ---------- */
   const THEME_KEY = "fomoless-theme";
   const SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
