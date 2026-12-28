@@ -218,6 +218,11 @@
   /* 這頁新增 */
   a.ib,a.btn,a.textbtn,a.card,a.row{text-decoration:none;color:inherit}
   a.btn{display:grid;place-items:center;color:var(--on-primary)}
+  .slots{display:grid;gap:6px}
+  .slot{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:inherit;text-decoration:none;font-size:13.5px}
+  .slot b{font-weight:500}
+  .slot .status{flex:none}
+  .slot[aria-current]{border-color:var(--fg);background:var(--chip)}
   .poster img,.card .ph img{width:100%;height:100%;object-fit:cover;display:block}
   .poster{overflow:hidden}
   .card .ph{overflow:hidden}
