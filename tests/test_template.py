@@ -231,6 +231,7 @@ def test_submission_api_cannot_touch_events_table(resources):
     assert [s["Resource"] for s in inline["Statement"]] == [
         {"Fn::GetAtt": ["SubmissionsTable", "Arn"]},
         {"Fn::Sub": "${SubmissionBucket.Arn}/uploads/*"},
+        {"Fn::Sub": "${SubmissionBucket.Arn}/posters/*"},
     ]
     assert not any("Delete" in a or "*" in a for s in inline["Statement"] for a in s["Action"])
     assert [p["SSMParameterReadPolicy"]["ParameterName"]["Fn::Sub"] for p in ssm] == [
@@ -258,7 +259,8 @@ def test_submission_timeouts_fit_http_api_limit(resources):
 def test_submission_data_is_private_and_expires(resources):
     bucket = resources["SubmissionBucket"]["Properties"]
     assert all(bucket["PublicAccessBlockConfiguration"].values())
-    assert bucket["LifecycleConfiguration"]["Rules"][0]["ExpirationInDays"] == 30
+    rules = {r["Prefix"]: r["ExpirationInDays"] for r in bucket["LifecycleConfiguration"]["Rules"]}
+    assert rules == {"uploads/": 1, "posters/": 120}
     ttl = resources["SubmissionsTable"]["Properties"]["TimeToLiveSpecification"]
     assert ttl == {"AttributeName": "expires_at", "Enabled": True}
 

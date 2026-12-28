@@ -10,6 +10,7 @@
 
 import argparse
 import sys
+import unicodedata
 from pathlib import Path
 
 import boto3
@@ -30,8 +31,18 @@ def stack_outputs(stage: str) -> dict[str, str]:
     return {o["OutputKey"]: o["OutputValue"] for o in stack["Stacks"][0]["Outputs"]}
 
 
+def printable(value) -> str:
+    """投稿內容可能藏終端機控制碼或文字方向字元，用來偽造畫面；一律顯示成編碼，換行則縮排。"""
+    lines = str(value).splitlines()
+    clean = (
+        "".join(c.encode("unicode_escape").decode() if unicodedata.category(c)[0] == "C" else c for c in line)
+        for line in lines
+    )
+    return "\n    ".join(clean)
+
+
 def copy_poster(s3, item: dict, outputs: dict[str, str]) -> str | None:
-    """海報搬到永久保存的 posters/；投稿 bucket 的檔案 30 天後會自動刪除。"""
+    """海報搬到永久保存的 posters/；投稿 bucket 的檔案會自動刪除。"""
     source = item.get("poster_key")
     if not source:
         return None
@@ -51,12 +62,22 @@ def copy_poster(s3, item: dict, outputs: dict[str, str]) -> str | None:
 
 
 def show(item: dict, s3, outputs: dict[str, str]) -> None:
-    print(f"編號　　{item['submission_id']}\n狀態　　{item['state']}\n投稿者　{item['submitter_email']}")
+    print(f"編號　　{item['submission_id']}\n狀態　　{item['state']}\n投稿者　{printable(item['submitter_email'])}")
     event = Event.from_dynamo_item(item["event"])
-    hidden = {"event_id", "source", "status", "created_at", "updated_at", "month", "categories", "is_full"}
+    hidden = {
+        "event_id",
+        "source",
+        "status",
+        "created_at",
+        "updated_at",
+        "month",
+        "categories",
+        "is_full",
+        "registration_status",
+    }
     for key, value in event.model_dump(mode="json", exclude=hidden, exclude_none=True).items():
         if value not in ([], {}):
-            print(f"{key}：{value}")
+            print(f"{key}：{printable(value)}")
     if item.get("poster_key"):
         url = s3.generate_presigned_url(
             "get_object",
@@ -70,7 +91,7 @@ def run(args: argparse.Namespace, store: SubmissionStore, s3, outputs: dict[str,
     if args.command == "list":
         items = store.list_submitted()
         for item in items:
-            print(f"{item['submission_id']}  {item['event']['start_at'][:16]}  {item['event']['title']}")
+            print(f"{item['submission_id']}  {item['event']['start_at'][:16]}  {printable(item['event']['title'])}")
         print(f"共 {len(items)} 份待審核")
         return
     item = store.get(args.submission_id)
@@ -86,10 +107,10 @@ def run(args: argparse.Namespace, store: SubmissionStore, s3, outputs: dict[str,
             info_url=f"{outputs['FrontendUrl']}/events/#event/{item['event']['event_id']}",
             poster_key=copy_poster(s3, item, outputs),
         )
-        print(f"已發布：{event.info_url}\n請寄信通知：{item['submitter_email']}")
+        print(f"已發布：{event.info_url}\n請寄信通知：{printable(item['submitter_email'])}")
     else:
         store.reject(item, args.reason, now_taipei())
-        print(f"已退回。請寄信通知：{item['submitter_email']}")
+        print(f"已退回。請寄信通知：{printable(item['submitter_email'])}")
 
 
 def main() -> None:

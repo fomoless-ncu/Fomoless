@@ -12,6 +12,7 @@ log 只記路徑、筆數與錯誤類型，不記文案、欄位內容或錯誤�
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -36,6 +37,7 @@ from shared.models import (
     LEARNING_PASSPORT_CATEGORIES,
     Event,
     RegistrationMethod,
+    RegistrationStatus,
     Source,
     Status,
     now_taipei,
@@ -48,7 +50,8 @@ logger.setLevel(logging.INFO)
 MAX_COPY_CHARS = 3000  # 文案原文會存成活動說明，和 Event.description 的上限一致
 MAX_TAGS = 10
 UPLOAD_SECONDS = 300
-DAILY_LIMITS = {"upload": 200, "prefill": 200, "create": 200}
+DAILY_LIMITS = {"upload": 200, "prefill": 200, "create": 200}  # 全站每日上限，控制 AI 與儲存費用
+CLIENT_DAILY_LIMIT = 40  # 每個來源 IP、每種動作；校園網路多人共用 IP，不能太低
 POSTER_KEY = re.compile(r"^uploads/[0-9a-f]{32}\.(?:jpg|png|webp)$")
 SUBMISSION_ID = re.compile(r"^[0-9a-f]{32}$")
 EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -103,6 +106,12 @@ def _get_secret(name: str) -> str:
     return ssm.get_parameter(Name=f"{os.environ['SSM_PREFIX']}/{name}", WithDecryption=True)["Parameter"]["Value"]
 
 
+def _use_client_quota(action: str, client: str, now: datetime) -> None:
+    """先算個別來源的次數，避免一個人用完全站額度。只存雜湊，兩天後刪除。"""
+    digest = hashlib.sha256(f"{now:%Y-%m-%d}|{client}".encode()).hexdigest()[:32]
+    _store().use_quota(f"{action}#{digest}", CLIENT_DAILY_LIMIT, now)
+
+
 def _bad_request(message: str, fields: list[dict] | None = None) -> SubmissionError:
     return SubmissionError(400, "invalid_input", message, fields)
 
@@ -110,10 +119,11 @@ def _bad_request(message: str, fields: list[dict] | None = None) -> SubmissionEr
 # ---------------------------------------------------------------------------
 # 海報與預填
 # ---------------------------------------------------------------------------
-def create_poster_url(body: dict, now: datetime) -> dict:
+def create_poster_url(body: dict, client: str, now: datetime) -> dict:
     content_type = body.get("content_type")
     if not isinstance(content_type, str) or content_type not in POSTER_TYPES:
         raise _bad_request("海報只接受 JPG、PNG、WebP")
+    _use_client_quota("upload", client, now)
     _store().use_quota("upload", DAILY_LIMITS["upload"], now)
     key = f"uploads/{secrets.token_hex(16)}.{POSTER_TYPES[content_type]}"
     # 用 presigned POST 而不是 PUT：只有 POST 能由 S3 強制檢查檔案大小
@@ -127,10 +137,10 @@ def create_poster_url(body: dict, now: datetime) -> dict:
     return {"poster_key": key, "url": form["url"], "fields": form["fields"]}
 
 
-def _poster_key(body: dict) -> str | None:
+def _poster_key(body: dict, current: str | None = None) -> str | None:
     key = body.get("poster_key")
-    if key is None:
-        return None
+    if key is None or key == current:
+        return current if key else None
     if not isinstance(key, str) or not POSTER_KEY.match(key):
         raise _bad_request("海報編號格式錯誤")
     return key
@@ -150,15 +160,30 @@ def _load_poster(key: str) -> Poster:
         raise _bad_request(str(exc)) from exc
 
 
-def prefill(body: dict, now: datetime) -> dict:
+def _keep_poster(key: str | None, current: str | None = None) -> str | None:
+    """存草稿時把海報重新編碼到新位置，回傳新的編號。
+
+    上傳網址 5 分鐘內可以重複使用；直接用原檔，審核後還能被換成別的內容。
+    重新編碼也會去掉照片的拍攝地點等資訊。
+    """
+    if key is None or key == current:
+        return key
+    kept = f"posters/{secrets.token_hex(16)}.jpg"
+    _s3().put_object(
+        Bucket=os.environ["SUBMISSION_BUCKET"], Key=kept, Body=_load_poster(key).jpeg, ContentType="image/jpeg"
+    )
+    return kept
+
+
+def prefill(body: dict, client: str, now: datetime) -> dict:
     copy, key = body.get("copy") or "", _poster_key(body)
     if not isinstance(copy, str) or len(copy) > MAX_COPY_CHARS:
         raise _bad_request(f"文案最多 {MAX_COPY_CHARS} 字")
     if not copy.strip() and key is None:
         raise _bad_request("文案和海報至少要有一個")
-    store = _store()
-    store.use_quota("prefill", DAILY_LIMITS["prefill"], now)
-    poster = _load_poster(key) if key else None
+    _use_client_quota("prefill", client, now)
+    poster = _load_poster(key) if key else None  # 圖片有問題就不扣全站次數
+    _store().use_quota("prefill", DAILY_LIMITS["prefill"], now)
     redacted = redact_pii(copy) or ""
 
     # 兩個來源同時擷取：HTTP API 約 30 秒就逾時，一個接一個會來不及。各用自己的 client，互不影響。
@@ -218,7 +243,7 @@ def _field_errors(exc: ValidationError) -> list[dict]:
     return errors
 
 
-def _parse_draft(body: dict, event_id: str, now: datetime) -> tuple[Event, str, str | None]:
+def _parse_draft(body: dict, event_id: str, now: datetime) -> tuple[Event, str]:
     data, email = body.get("event"), body.get("submitter_email")
     if not isinstance(data, dict) or set(data) - set(EDITABLE):
         raise _bad_request("活動資料格式錯誤")
@@ -239,6 +264,8 @@ def _parse_draft(body: dict, event_id: str, now: datetime) -> tuple[Event, str, 
                 "registration_method": RegistrationMethod.EXTERNAL
                 if "registration_url" in values
                 else RegistrationMethod.NONE,
+                # 有給連結就是開放報名；不設定的話，詳細頁不會出現「去報名」
+                "registration_status": RegistrationStatus.OPEN if "registration_url" in values else None,
                 "created_at": now,
                 "updated_at": now,
             }
@@ -254,16 +281,29 @@ def _parse_draft(body: dict, event_id: str, now: datetime) -> tuple[Event, str, 
             errors.append({"field": "start_at", "message": "已經過了"})
     if errors or event is None:
         raise _bad_request("有欄位需要修改", errors)
-    return event, email.strip(), _poster_key(body)  # type: ignore[union-attr]
+    return event, email.strip()  # type: ignore[union-attr]
 
 
-def create_draft(body: dict, now: datetime) -> dict:
+def create_draft(body: dict, client: str, now: datetime) -> dict:
     store = _store()
     submission_id, event_id = store.new_id()
-    event, email, poster_key = _parse_draft(body, event_id, now)
+    event, email = _parse_draft(body, event_id, now)
+    key = _poster_key(body)
+    _use_client_quota("create", client, now)
     store.use_quota("create", DAILY_LIMITS["create"], now)
+    poster_key = _keep_poster(key)
     token = store.create(submission_id, event, email, poster_key, now)
-    return {"submission_id": submission_id, "edit_token": token, "state": "draft"}
+    return {"submission_id": submission_id, "edit_token": token, "state": "draft", "poster_key": poster_key}
+
+
+def update_draft(item: dict, body: dict, now: datetime) -> dict:
+    if item["state"] != "draft":
+        raise SubmissionError(409, "invalid_state", "已經送出審核，不能再修改")
+    event, email = _parse_draft(body, item["event"]["event_id"], now)
+    current = item.get("poster_key")
+    poster_key = _keep_poster(_poster_key(body, current), current)
+    _store().update(item, event, email, poster_key, now)
+    return {"submission_id": item["submission_id"], "state": "draft", "poster_key": poster_key}
 
 
 def _public_draft(item: dict) -> dict:
@@ -304,12 +344,13 @@ def _body(event: dict) -> dict:
 
 def _route(event: dict, now: datetime) -> tuple[int, dict]:
     route = event.get("routeKey", "")
+    client = event.get("requestContext", {}).get("http", {}).get("sourceIp", "")
     if route == "POST /submissions/poster-url":
-        return 200, create_poster_url(_body(event), now)
+        return 200, create_poster_url(_body(event), client, now)
     if route == "POST /submissions/prefill":
-        return 200, prefill(_body(event), now)
+        return 200, prefill(_body(event), client, now)
     if route == "POST /submissions":
-        return 201, create_draft(_body(event), now)
+        return 201, create_draft(_body(event), client, now)
 
     submission_id = (event.get("pathParameters") or {}).get("submission_id", "")
     token = (event.get("headers") or {}).get("x-edit-token", "")  # HTTP API 的標頭名稱一律小寫
@@ -320,9 +361,7 @@ def _route(event: dict, now: datetime) -> tuple[int, dict]:
     if route == "GET /submissions/{submission_id}":
         return 200, _public_draft(item)
     if route == "PUT /submissions/{submission_id}":
-        draft, email, poster_key = _parse_draft(_body(event), item["event"]["event_id"], now)
-        store.update(item, draft, email, poster_key, now)
-        return 200, {"submission_id": submission_id, "state": "draft"}
+        return 200, update_draft(item, _body(event), now)
     if route == "POST /submissions/{submission_id}/submit":
         store.submit(item, now)
         return 200, {"submission_id": submission_id, "state": "submitted"}

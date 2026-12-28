@@ -97,12 +97,13 @@ def aws(monkeypatch):
     submission_api._s3.cache_clear()
 
 
-def call(route, body=None, *, submission_id=None, token=None):
+def call(route, body=None, *, submission_id=None, token=None, ip="203.0.113.1"):
     event = {
         "routeKey": route,
         "body": json.dumps(body) if body is not None else None,
         "pathParameters": {"submission_id": submission_id} if submission_id else None,
         "headers": {"x-edit-token": token} if token else {},
+        "requestContext": {"http": {"sourceIp": ip}},
     }
     response = submission_api.handler(event, None)
     return response["statusCode"], json.loads(response["body"])
@@ -167,6 +168,7 @@ def test_whole_flow_from_poster_to_line_card(aws, monkeypatch, capsys):
     public = events_api.get_event(found["event_id"])
     assert public["statusCode"] == 200
     assert "host@example.com" not in public["body"]
+    assert json.loads(public["body"])["event"]["registration_state"] == "open"  # 詳細頁才會有「去報名」
     assert call("GET /submissions/{submission_id}", **mine)[1]["state"] == "approved"
 
 
@@ -294,7 +296,7 @@ def test_submitted_draft_is_locked_and_submit_is_idempotent(aws):
 
 
 def test_unexpected_error_hides_details(aws, monkeypatch, caplog):
-    def broken(body, now):
+    def broken(*args):
         raise RuntimeError("host@example.com")
 
     monkeypatch.setattr(submission_api, "prefill", broken)
@@ -331,9 +333,43 @@ def test_concurrent_approval_publishes_once(aws):
     assert event["info_url"] == FORM["registration_url"]
 
 
-def test_show_and_expired_poster(aws, capsys):
-    mine = create(poster_key="uploads/" + "0" * 32 + ".png")
+def test_client_limit_does_not_use_up_everyone_else(aws, monkeypatch):
+    monkeypatch.setattr(submission_api, "CLIENT_DAILY_LIMIT", 1)
+    assert [call("POST /submissions/prefill", {"copy": "活動"})[0] for _ in range(2)] == [200, 429]
+    assert call("POST /submissions/prefill", {"copy": "活動"}, ip="203.0.113.2")[0] == 200
+    assert "203.0.113" not in json.dumps(aws.Table("submissions").scan()["Items"], default=str)
+
+
+def test_poster_cannot_be_swapped_after_saving(aws):
+    uploaded = upload_poster()
+    mine = create(poster_key=uploaded)
+    kept = call("GET /submissions/{submission_id}", **mine)[1]["poster_key"]
+    before = submission_api._s3().get_object(Bucket="uploads-bucket", Key=kept)["Body"].read()
+    submission_api._s3().put_object(Bucket="uploads-bucket", Key=uploaded, Body=b"swapped")
+    assert kept.startswith("posters/")
+    assert submission_api._s3().get_object(Bucket="uploads-bucket", Key=kept)["Body"].read() == before
+
+    # 更新草稿時沿用自己的海報，但不能指定別人的
+    assert call("PUT /submissions/{submission_id}", draft(kept), **mine)[1]["poster_key"] == kept
+    assert call("PUT /submissions/{submission_id}", draft("posters/" + "0" * 32 + ".jpg"), **mine)[0] == 400
+    assert call("PUT /submissions/{submission_id}", draft(None), **mine)[1]["poster_key"] is None
+
+
+def test_review_output_escapes_terminal_control_codes(aws, capsys):
+    mine = create(title="正常\x1b[2K\u202e標題", description="第一行\n狀態　　approved")
     call("POST /submissions/{submission_id}/submit", **mine)
+    review("list")
+    review("show", mine["submission_id"])
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\u202e" not in out
+    assert "\n    狀態　　approved" in out
+
+
+def test_show_and_expired_poster(aws, capsys):
+    mine = create(poster_key=upload_poster())
+    call("POST /submissions/{submission_id}/submit", **mine)
+    kept = SubmissionStore(aws.Table("submissions")).get(mine["submission_id"])["poster_key"]
+    submission_api._s3().delete_object(Bucket="uploads-bucket", Key=kept)
     review("show", mine["submission_id"])
     assert "host@example.com" in capsys.readouterr().out
     review("approve", mine["submission_id"])

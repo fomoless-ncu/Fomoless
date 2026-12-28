@@ -755,10 +755,14 @@ Resources:
             MaxAge: 3600
       LifecycleConfiguration:
         Rules:
-          - Id: ExpireUploads
+          - Id: ExpireUploads          # 瀏覽器剛上傳的原檔，存草稿時會重新編碼到 posters/
             Status: Enabled
             Prefix: uploads/
-            ExpirationInDays: 30
+            ExpirationInDays: 1
+          - Id: ExpireDraftPosters
+            Status: Enabled
+            Prefix: posters/
+            ExpirationInDays: 120
 
   SubmissionBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -811,6 +815,10 @@ Resources:
               Effect: Allow
               Action: [s3:GetObject, s3:PutObject]
               Resource: !Sub ${SubmissionBucket.Arn}/uploads/*
+            - Sid: KeepDraftPosters
+              Effect: Allow
+              Action: [s3:PutObject]
+              Resource: !Sub ${SubmissionBucket.Arn}/posters/*
         - SSMParameterReadPolicy:
             ParameterName: !Sub fomoless/${Stage}/azure-openai-api-key
         - SSMParameterReadPolicy:

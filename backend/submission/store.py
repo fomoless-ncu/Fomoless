@@ -53,7 +53,7 @@ class SubmissionStore:
 
     # ---- 主辦方 ----
     def use_quota(self, action: str, limit: int, now: datetime) -> None:
-        """全站每日次數上限；API 不用登入，這是避免 AI 費用失控的最後一道。"""
+        """每日次數上限；API 不用登入，要避免 AI 費用失控。"""
         try:
             self.table.update_item(
                 Key={"submission_id": f"{QUOTA_PREFIX}{action}#{now:%Y-%m-%d}"},
@@ -64,7 +64,7 @@ class SubmissionStore:
         except ClientError as exc:
             if not _is_condition_failure(exc):
                 raise
-            raise SubmissionError(429, "daily_limit", "今天的投稿次數已達上限，請明天再試") from None
+            raise SubmissionError(429, "daily_limit", "今天的次數已達上限，請明天再試") from None
 
     @staticmethod
     def new_id() -> tuple[str, str]:
