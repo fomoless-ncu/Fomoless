@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>投稿活動｜FomoLess</title>
+<!--
+  #49（LB-7）主辦方投稿表單：純 HTML/CSS/JS，假資料，不連 API。
+  流程照 #49：貼文案／傳海報 → AI 預填（每欄標來源）→ 主辦方檢查修改 → 存草稿（status=draft）→ 審核後發布
+  欄位照 shared/models.py 的 PosterExtraction；必填照 Event（title、host、start_at）。
+  還沒定案（#49）：主辦方身分驗證、誰審核、擷取格式要不要加 field_evidence／conflicts。
+  之後接後端：「AI 預填」改呼叫士育的投稿 API；海報改用 presigned URL 上傳。
+-->
+<style>
+  :root{
+    --bg:#F7F7F6; --card:#FFFFFF; --text:#1D1F22; --muted:#6B6F76; --line:#E3E4E2;
+    --chip-bg:#FFFFFF; --chip-line:#DCDDD9; --dot:#B9BBB6;
+    --ai:#8A6420; --ai-bg:#FBF4E6;          /* AI 預填、還沒確認 */
+    --warn:#A3402E; --warn-bg:#FBEBE7;      /* 文案和海報不一致 */
+    --credit_hours:#3E6A36;        --credit_hours-bg:#E3ECDF;
+    --free_perks:#8A6420;          --free_perks-bg:#F2E9D8;
+    --career:#35558F;              --career-bg:#E2E8F3;
+    --entertainment_other:#8A3F69; --entertainment_other-bg:#EFE3EA;
+    --club:#2E6E66;                --club-bg:#DFEEEC;
+    --format:#4A4D52;              --format-bg:#E9EAE8;
+  }
+  :root[data-theme="dark"]{
+    --bg:#141517; --card:#1C1D20; --text:#E8E9EB; --muted:#9A9EA6; --line:#2D2F33;
+    --chip-bg:#1C1D20; --chip-line:#3A3C41; --dot:#5C6068;
+    --ai:#E9C47E; --ai-bg:#2E2717;
+    --warn:#F0A493; --warn-bg:#3A221D;
+    --credit_hours:#A5D398;        --credit_hours-bg:#24331F;
+    --free_perks:#E9C47E;          --free_perks-bg:#3A2F1A;
+    --career:#9FBAF0;              --career-bg:#1F2A3D;
+    --entertainment_other:#EAA3CB; --entertainment_other-bg:#3A2231;
+    --club:#8FD6CB;                --club-bg:#1B3330;
+    --format:#C9CBCF;              --format-bg:#2D2F33;
+  }
+  :root[data-theme="dark"] .btn.primary{color:var(--bg)}
+  :root[data-theme="dark"] .toast{color:var(--bg)}
+  :root[data-theme="dark"] .bar{background:linear-gradient(to top,var(--card) 70%,rgba(28,29,32,0))}
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--bg);color:var(--text);
+    font-family:"Noto Sans TC",-apple-system,BlinkMacSystemFont,"PingFang TC","Microsoft JhengHei",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .app{max-width:480px;margin:0 auto;min-height:100vh;background:var(--card);display:flex;flex-direction:column}
+  header.top{position:sticky;top:0;z-index:2;background:var(--card);border-bottom:1px solid var(--line);
+    padding:14px 16px;font-weight:700;font-size:16px;display:flex;justify-content:space-between;align-items:center}
+  .theme{all:unset;cursor:pointer;height:32px;padding:0 10px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;border:1px solid var(--line)}
+  .theme:focus-visible{outline:2px solid var(--muted)}
+  .theme svg{width:16px;height:16px}
+  main{padding:20px 16px 130px;display:flex;flex-direction:column;gap:26px}
+  h1{font-size:24px;margin:0 0 4px}
+  h2{font-size:15px;margin:0;display:flex;justify-content:space-between;align-items:baseline}
+  h2 .cnt{font-size:12px;color:var(--muted);font-weight:400}
+  .sub{color:var(--muted);font-size:12px;margin:0;line-height:1.6}
+  section{display:flex;flex-direction:column;gap:14px}
+  .steps{display:flex;gap:6px;font-size:12px;color:var(--muted)}
+  .steps span{flex:1;border-top:3px solid var(--line);padding-top:6px}
+  .steps span.on{border-color:var(--text);color:var(--text);font-weight:500}
+
+  /* 欄位 */
+  .field{display:flex;flex-direction:column;gap:6px;border-radius:12px;padding:10px;margin:0 -10px;transition:background .2s}
+  .field.ai{background:var(--ai-bg)}
+  .field.conflict{background:var(--warn-bg)}
+  .lab{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;flex-wrap:wrap}
+  .lab .req{color:var(--warn)}
+  .src{font-size:11px;font-weight:500;border-radius:999px;padding:2px 8px;border:1px solid var(--chip-line);color:var(--muted)}
+  .field.ai .src{border-color:transparent;background:var(--card);color:var(--ai)}
+  .ok{all:unset;cursor:pointer;margin-left:auto;font-size:12px;color:var(--ai);text-decoration:underline;text-underline-offset:2px}
+  .ok:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
+  .hint{font-size:12px;color:var(--muted);margin:0}
+  .field.conflict .hint{color:var(--warn)}
+  input[type=text],input[type=url],input[type=number],input[type=datetime-local],select,textarea{
+    width:100%;font:inherit;font-size:15px;color:var(--text);background:var(--card);
+    border:1px solid var(--chip-line);border-radius:10px;padding:10px 12px;min-height:44px}
+  textarea{min-height:110px;resize:vertical;line-height:1.6}
+  input:focus,select:focus,textarea:focus{outline:none}
+  input:focus,select:focus,textarea:focus{border-color:var(--text)}
+  .row{display:flex;gap:8px;align-items:center}
+  .row>*{min-width:0}
+  .seg{display:flex;border:1px solid var(--chip-line);border-radius:10px;overflow:hidden}
+  .seg label{flex:1;text-align:center;font-size:14px;padding:10px 0;cursor:pointer;border-left:1px solid var(--chip-line)}
+  .seg label:first-child{border-left:0}
+  .seg input{position:absolute;opacity:0;pointer-events:none}
+  .seg label:has(input:checked){background:var(--text);color:var(--card)}
+  .choice{display:flex;flex-direction:column;gap:8px}
+  .choice label{display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--chip-line);border-radius:10px;padding:10px 12px;font-size:14px;cursor:pointer}
+  .choice label:has(input:checked){border-color:var(--text)}
+  .choice small{color:var(--muted);margin-left:auto;font-size:12px}
+
+  /* 上傳 */
+  .drop{display:flex;align-items:center;gap:12px;border:1px dashed var(--chip-line);border-radius:12px;padding:12px;cursor:pointer}
+  .drop .ph{width:64px;height:84px;border-radius:8px;background:var(--bg);display:grid;place-items:center;color:var(--muted);font-size:12px;flex:none;overflow:hidden}
+  .drop img{width:100%;height:100%;object-fit:cover}
+  .drop div{font-size:13px;color:var(--muted);line-height:1.6}
+
+  /* 標籤 */
+  .tgroup{display:flex;flex-direction:column;gap:8px}
+  .glabel{font-size:12px;font-weight:500;color:var(--muted)}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{appearance:none;border:1px solid var(--chip-line);background:var(--chip-bg);color:var(--text);
+    border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;min-height:34px}
+  .chip i{width:6px;height:6px;border-radius:50%;background:var(--dot)}
+  .chip[aria-pressed="true"]{border-color:transparent;background:var(--c-bg);color:var(--c)}
+  .chip[aria-pressed="true"] i{background:var(--c)}
+  .chip:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
+  .chip.static{cursor:default}
+
+  .x{all:unset;cursor:pointer;color:var(--muted);font-size:20px;width:32px;text-align:center;flex:none}
+  .add{all:unset;cursor:pointer;font-size:13px;color:var(--text);text-decoration:underline;text-underline-offset:2px}
+
+  .bar{position:fixed;left:0;right:0;bottom:0;z-index:3;display:flex;justify-content:center;
+    background:linear-gradient(to top,var(--card) 70%,rgba(255,255,255,0))}
+  .bar>div{width:100%;max-width:480px;display:flex;flex-direction:column;gap:6px;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
+  .bar .left{font-size:12px;color:var(--muted);text-align:center}
+  .btn{appearance:none;border-radius:12px;font:inherit;font-size:15px;font-weight:500;padding:12px 16px;cursor:pointer;width:100%}
+  .btn.ghost{background:var(--card);border:1px solid var(--chip-line);color:var(--text)}
+  .btn.primary{background:var(--text);color:#fff;border:1px solid var(--text)}
+  .btn:disabled{opacity:.4;cursor:default}
+  [hidden]{display:none !important}
+  details{font-size:12px;color:var(--muted)}
+  details pre{background:var(--bg);padding:10px;border-radius:8px;white-space:pre-wrap;word-break:break-all;color:var(--text)}
+  .toast{position:fixed;left:50%;bottom:110px;transform:translate(-50%,20px);opacity:0;pointer-events:none;
+    background:var(--text);color:#fff;border-radius:12px;padding:12px 16px;font-size:14px;width:calc(min(100vw, 480px) - 32px);text-align:center;
+    transition:opacity .2s,transform .2s;box-shadow:0 6px 20px rgba(0,0,0,.15)}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  @media (prefers-reduced-motion:reduce){.toast,.field{transition:none}}
+  /* 電腦（760px 以上）：寬版。步驟 1 文案在左、海報在右；步驟 2 表單兩欄，長欄位佔整排；按鈕靠右 */
+  @media (min-width:760px){
+    body{background:var(--card)}
+    .app{max-width:none}
+    header.top{padding:12px max(32px,calc((100% - 960px)/2 + 32px));font-size:17px}
+    main{width:100%;max-width:960px;margin:0 auto;padding:28px 32px 130px}
+    #step1:not([hidden]){display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px 32px;align-items:start}
+    #step1>:nth-child(1){grid-column:1;grid-row:1}
+    #step1>:nth-child(2){grid-column:1;grid-row:2/span 2;min-height:240px;height:100%}
+    #step1>:nth-child(3){grid-column:2;grid-row:1}
+    #step1>:nth-child(4){grid-column:2;grid-row:2}
+    #step1>:nth-child(5){grid-column:2;grid-row:3;align-self:end}
+    #form{display:grid;grid-template-columns:1fr 1fr;gap:6px 40px;align-items:start}
+    #form>[data-key="title"],#form>[data-key="tags"],#form>[data-key="learning_passport_hours"],#form>[data-key="description"]{grid-column:1/-1}
+    .bar>div{max-width:960px;flex-direction:row;align-items:center;justify-content:flex-end;padding-inline:32px;gap:16px}
+    .bar .left{text-align:right;flex:1}
+    .bar .btn{width:auto;flex:0 0 220px}
+    .toast{width:420px}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">FomoLess
+    <button class="theme" id="theme" type="button"></button>
+  </header>
+  <main>
+    <div>
+      <h1>投稿活動</h1>
+      <p class="sub">貼上活動文案或上傳海報，AI 會先幫你填好表單。送出後會先存成草稿，團隊審核後才會出現在 FomoLess。</p>
+    </div>
+    <div class="steps" id="steps"><span class="on">1 文案／海報</span><span>2 檢查表單</span><span>3 存草稿</span></div>
+
+    <!-- 步驟 1：文案、海報（至少一個） -->
+    <section id="step1">
+      <h2>活動文案</h2>
+      <textarea id="copy" placeholder="把活動貼文整段貼上，例如 FB、IG 或 Email 的公告"></textarea>
+      <h2>活動海報 <span class="cnt">選填</span></h2>
+      <label class="drop">
+        <div class="ph" id="posterPh">海報</div>
+        <div>點這裡上傳海報（JPG、PNG）<br>海報上的 QR code 也會一起讀</div>
+        <input type="file" id="poster" accept="image/jpeg,image/png,image/webp" hidden>
+      </label>
+      <button class="btn ghost" id="demo" type="button">填入範例文案（Demo 用）</button>
+    </section>
+
+    <!-- 步驟 2：表單 -->
+    <section id="step2" hidden>
+      <h2>檢查表單 <span class="cnt" id="todoCnt"></span></h2>
+      <p class="sub">底色是 AI 幫你填的，看過沒問題就按「確認」，改過也會自動確認。<b>*</b> 是必填。</p>
+      <div id="form"></div>
+      <details>
+        <summary>送出時會存成（給 #49 後端參考）</summary>
+        <pre id="preview"></pre>
+      </details>
+    </section>
+  </main>
+  <div class="bar"><div>
+    <div class="left" id="left"></div>
+    <button class="btn primary" id="next" type="button" disabled>AI 預填表單</button>
+  </div></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="../subscription/tags.js"></script>
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const SECTIONS = window.FOMO_TAG_SECTIONS;
+  const PASSPORT = SECTIONS.find(s => s.key === "credit_hours").groups.flatMap(g => g.tags);
+
+  // 標籤選單：學習護照由時數自動帶入，不在這裡選；講座、工作坊、競賽在兩區重複，活動上只存名稱，所以合成一區
+  const formatTags = [...new Set(SECTIONS.flatMap(s => s.groups.filter(g => g.format).flatMap(g => g.tags)))];
+  const TAG_GROUPS = [
+    ...SECTIONS.filter(s => !["credit_hours"].includes(s.key)).map(s => ({
+      name: s.name, key: s.key, tags: s.groups.filter(g => !g.format).flatMap(g => g.tags)
+    })),
+    {name: "活動形式", key: "format", tags: formatTags},
+  ];
+  const MAX_TAGS = 10;  // Event.tags 最多 10 個
+
+  // ---- 假的 AI 預填結果（之後改成呼叫投稿 API）----
+  // value：預填值；src：來源；conflict：文案和海報不一樣時兩個值都列出來，預設選文案（#49 第 2 點）
+  const DEMO_COPY = "【AI 時代的職涯選擇】工作坊\n講者：王小明（某科技公司資深工程師）\n時間：12/18（五）19:00–21:00\n地點：工程五館 E1-101\n現場提供餐盒，完成可認證學習護照「自我探索與生涯規劃」2 小時\n報名：https://forms.gle/example";
+  const fake = () => ({
+    title:   {value: "AI 時代的職涯選擇", src: "文案"},
+    host:    {value: "", src: null},  // 文案和海報都沒寫，要主辦方自己填
+    speaker: {value: "王小明（某科技公司資深工程師）", src: "文案"},
+    start_at:{conflict: [
+      {value: "2026-12-18T19:00", src: "文案"},
+      {value: "2026-12-17T19:00", src: "海報"},
+    ]},
+    end_at:  {value: "2026-12-18T21:00", src: "文案"},
+    location:{value: "工程五館 E1-101", src: "文案"},
+    mode:    {value: "onsite", src: "文案"},
+    tags:    {value: ["工作坊", "職涯", "AI／科技", "餐點"], src: "文案"},
+    learning_passport_hours: {value: [{category: "自我探索與生涯規劃", hours: 2}], src: "文案"},
+    perks:   {value: "現場提供餐盒", src: "文案"},
+    registration_url: {value: "https://forms.gle/example", src: "QR code"},
+    description: {value: $("#copy").value, src: "文案原文"},
+  });
+
+  // 欄位定義：照 PosterExtraction；required 照 Event 的必填
+  const FIELDS = [
+    {key: "title", label: "活動名稱", type: "text", required: true},
+    {key: "host", label: "主辦單位", type: "text", required: true, hint: "例如：資管系學會、課外活動組"},
+    {key: "speaker", label: "講者", type: "text"},
+    {key: "start_at", label: "開始時間", type: "datetime", required: true},
+    {key: "end_at", label: "結束時間", type: "datetime"},
+    {key: "location", label: "地點", type: "text"},
+    {key: "mode", label: "活動方式", type: "mode"},
+    {key: "tags", label: "標籤", type: "tags", hint: `最多 ${MAX_TAGS} 個；學習護照類別會依下面的時數自動帶入`},
+    {key: "learning_passport_hours", label: "學習護照時數", type: "hours"},
+    {key: "perks", label: "福利", type: "text", hint: "例如：前 50 名送便當"},
+    {key: "registration_url", label: "報名連結", type: "url"},
+    {key: "description", label: "活動說明", type: "textarea", hint: "預設放你貼的文案原文，會顯示在活動詳細頁"},
+  ];
+
+  let state = {};   // key → {value, src, confirmed, conflict, pick}
+
+  function sourceBadge(f, s){
+    if (!s.src) return "";
+    return `<span class="src">AI 預填・${esc(s.src)}</span>`;
+  }
+
+  function fieldHTML(f){
+    const s = state[f.key];
+    const cls = s.conflict && !s.confirmed ? "conflict" : (s.src && !s.confirmed ? "ai" : "");
+    const req = f.required ? '<span class="req">*</span>' : "";
+    const okBtn = (s.src || s.conflict) && !s.confirmed ? `<button class="ok" type="button" data-ok="${f.key}">確認</button>` : "";
+    let body = "";
+    if (s.conflict && !s.confirmed){
+      body = `<p class="hint">文案和海報寫的不一樣，請選一個或自己改</p><div class="choice">` +
+        s.conflict.map((c, i) => `<label><input type="radio" name="pick-${f.key}" value="${i}" ${s.pick === i ? "checked" : ""}>${esc(fmtDT(c.value))}<small>${esc(c.src)}</small></label>`).join("") +
+        `</div>`;
+      return `<div class="field ${cls}" data-key="${f.key}"><div class="lab">${esc(f.label)}${req}<span class="src">文案、海報不一致</span>${okBtn}</div>${body}</div>`;
+    }
+    const v = s.value;
+    switch (f.type){
+      case "text": case "url":
+        body = `<input type="${f.type}" data-in="${f.key}" value="${esc(v)}">`; break;
+      case "datetime":
+        body = `<input type="datetime-local" data-in="${f.key}" value="${esc(v)}">`; break;
+      case "textarea":
+        body = `<textarea data-in="${f.key}">${esc(v)}</textarea>`; break;
+      case "mode":
+        body = `<div class="seg">` + [["onsite","實體"],["online","線上"],["hybrid","混合"]].map(([k,n]) =>
+          `<label><input type="radio" name="mode" value="${k}" ${v === k ? "checked" : ""}>${n}</label>`).join("") + `</div>`; break;
+      case "tags":
+        body = TAG_GROUPS.map(g => `<div class="tgroup"><div class="glabel">${esc(g.name)}</div><div class="chips">` +
+          g.tags.map(t => `<button type="button" class="chip" data-tag="${esc(t)}" aria-pressed="${v.includes(t)}" style="--c:var(--${g.key});--c-bg:var(--${g.key}-bg)"><i></i>${esc(t)}</button>`).join("") +
+          `</div></div>`).join("");
+        const auto = [...new Set(state.learning_passport_hours.value.map(h => h.category))];
+        if (auto.length) body += `<div class="tgroup"><div class="glabel">學習護照（自動帶入）</div><div class="chips">` +
+          auto.map(t => `<span class="chip static" aria-pressed="true" style="--c:var(--credit_hours);--c-bg:var(--credit_hours-bg)"><i></i>${esc(t)}</span>`).join("") + `</div></div>`;
+        break;
+      case "hours":
+        body = v.map((h, i) => `<div class="row">
+            <select data-h="${i}" data-hf="category" aria-label="類別">${PASSPORT.map(c => `<option ${c === h.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+            <input type="number" min="0" max="100" step="0.5" data-h="${i}" data-hf="hours" value="${h.hours}" style="width:90px" aria-label="時數">
+            <button type="button" class="x" data-hdel="${i}" aria-label="刪除">×</button></div>`).join("") +
+          `<button type="button" class="add" data-hadd>＋ 新增時數</button>`; break;
+    }
+    const hint = f.hint ? `<p class="hint">${esc(f.hint)}</p>` : "";
+    return `<div class="field ${cls}" data-key="${f.key}"><div class="lab">${esc(f.label)}${req}${sourceBadge(f, s)}${okBtn}</div>${body}${hint}</div>`;
+  }
+
+  function fmtDT(v){
+    if (!v) return "";
+    const d = new Date(v);
+    return `${d.getMonth()+1}/${d.getDate()}（${"日一二三四五六"[d.getDay()]}）${v.slice(11,16)}`;
+  }
+
+  function todo(){
+    const items = [];
+    for (const f of FIELDS){
+      const s = state[f.key];
+      if (s.conflict && !s.confirmed) items.push(`${f.label}要選一個`);
+      else if (f.required && !String(s.value ?? "").trim()) items.push(`${f.label}還沒填`);
+      else if (f.required && s.src && !s.confirmed) items.push(`${f.label}還沒確認`);
+    }
+    return items;
+  }
+
+  function draft(){
+    // 對應 Event：source=host_submission、status=draft；時間補上 +08:00
+    const tz = v => v ? `${v}:00+08:00` : null;
+    const v = k => state[k].value;
+    const tags = [...new Set([...v("tags"), ...v("learning_passport_hours").map(h => h.category)])];
+    return {
+      title: v("title"), host: v("host"), speaker: v("speaker") || null,
+      start_at: tz(v("start_at")), end_at: tz(v("end_at")),
+      location: v("location") || null, mode: v("mode"),
+      tags, learning_passport_hours: v("learning_passport_hours"),
+      perks: v("perks") || null, registration_url: v("registration_url") || null,
+      description: v("description") || null,
+      source: "host_submission", status: "draft",
+    };
+  }
+
+  function render(){
+    $("#form").innerHTML = FIELDS.map(fieldHTML).join("");
+    refreshBar();
+  }
+  function refreshBar(){
+    const t = todo();
+    const unconfirmed = FIELDS.filter(f => (state[f.key].src || state[f.key].conflict) && !state[f.key].confirmed).length;
+    $("#todoCnt").textContent = unconfirmed ? `還有 ${unconfirmed} 欄沒確認` : "全部確認完成";
+    $("#left").textContent = t.length ? `還不能送出：${t.join("、")}` : "";
+    $("#next").disabled = t.length > 0;
+    $("#preview").textContent = JSON.stringify(draft(), null, 2);
+  }
+  function confirm(key){
+    state[key].confirmed = true;
+  }
+
+  // ---- 步驟 1 ----
+  let step = 1;
+  function canPrefill(){ return $("#copy").value.trim() || $("#poster").files.length; }
+  function step1Bar(){ $("#next").disabled = !canPrefill(); $("#left").textContent = canPrefill() ? "" : "文案和海報至少要有一個"; }
+  $("#copy").addEventListener("input", step1Bar);
+  $("#poster").addEventListener("change", e => {
+    const f = e.target.files[0];
+    if (f) $("#posterPh").innerHTML = `<img alt="海報預覽" src="${URL.createObjectURL(f)}">`;
+    step1Bar();
+  });
+  $("#demo").addEventListener("click", () => { $("#copy").value = DEMO_COPY; step1Bar(); });
+
+  $("#next").addEventListener("click", () => {
+    if (step === 1){
+      $("#next").disabled = true; $("#next").textContent = "AI 預填中…";
+      setTimeout(() => {   // 假裝在等 API
+        const r = fake();
+        state = {};
+        for (const f of FIELDS){
+          const x = r[f.key] || {value: f.type === "tags" || f.type === "hours" ? [] : "", src: null};
+          state[f.key] = x.conflict
+            ? {conflict: x.conflict, pick: 0, value: x.conflict[0].value, src: null, confirmed: false}
+            : {value: x.value, src: x.src, confirmed: !x.src};
+        }
+        step = 2;
+        $("#step1").hidden = true; $("#step2").hidden = false;
+        document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === 1));
+        $("#next").textContent = "存成草稿";
+        render();
+        window.scrollTo(0, 0);
+      }, 700);
+      return;
+    }
+    // 步驟 3：存草稿（假的，之後改呼叫投稿 API，後端再用 Event 模型驗證）
+    document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === 2));
+    toast("已存成草稿，團隊審核後就會出現在 FomoLess");
+  });
+
+  // ---- 步驟 2：表單互動 ----
+  const form = $("#form");
+  form.addEventListener("click", e => {
+    const ok = e.target.closest("[data-ok]");
+    if (ok){
+      const s = state[ok.dataset.ok];
+      if (s.conflict){ s.value = s.conflict[s.pick].value; s.src = s.conflict[s.pick].src; s.conflict = null; }
+      confirm(ok.dataset.ok); render(); return;
+    }
+    const chip = e.target.closest("button[data-tag]");
+    if (chip){
+      const tags = state.tags.value, t = chip.dataset.tag;
+      if (tags.includes(t)) tags.splice(tags.indexOf(t), 1);
+      else if (tags.length >= MAX_TAGS) return toast(`標籤最多 ${MAX_TAGS} 個`);
+      else tags.push(t);
+      confirm("tags"); render(); return;
+    }
+    if (e.target.closest("[data-hadd]")){
+      state.learning_passport_hours.value.push({category: PASSPORT[0], hours: 1});
+      confirm("learning_passport_hours"); render(); return;
+    }
+    const del = e.target.closest("[data-hdel]");
+    if (del){
+      state.learning_passport_hours.value.splice(+del.dataset.hdel, 1);
+      confirm("learning_passport_hours"); render();
+    }
+  });
+  form.addEventListener("input", e => {
+    const t = e.target;
+    if (t.dataset.in){
+      state[t.dataset.in].value = t.value;
+      const was = state[t.dataset.in].confirmed;
+      confirm(t.dataset.in);
+      if (!was) t.closest(".field").classList.remove("ai");  // 不重畫，避免輸入時游標跳掉
+      const ok = t.closest(".field").querySelector(".ok"); if (ok) ok.remove();
+      refreshBar(); return;
+    }
+    if (t.dataset.h !== undefined){
+      const h = state.learning_passport_hours.value[+t.dataset.h];
+      h[t.dataset.hf] = t.dataset.hf === "hours" ? Number(t.value) : t.value;
+      confirm("learning_passport_hours"); render(); return;
+    }
+  });
+  form.addEventListener("change", e => {
+    const t = e.target;
+    if (t.name === "mode"){ state.mode.value = t.value; confirm("mode"); render(); }
+    if (t.name && t.name.startsWith("pick-")){
+      const s = state[t.name.slice(5)]; s.pick = +t.value; s.value = s.conflict[s.pick].value; refreshBar();
+    }
+  });
+
+  let timer;
+  function toast(msg){
+    const el = $("#toast"); el.textContent = msg; el.classList.add("show");
+    clearTimeout(timer); timer = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+
+  // 日夜模式：跟訂閱頁共用同一個設定
+  const THEME_KEY = "fomoless-theme";
+  const SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  const MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
+  function applyTheme(t){
+    document.documentElement.dataset.theme = t;
+    $("#theme").innerHTML = t === "dark" ? SUN + "淺色模式" : MOON + "深色模式";
+    $("#theme").setAttribute("aria-label", t === "dark" ? "切換成淺色模式" : "切換成深色模式");
+  }
+  let theme = null;
+  try { theme = localStorage.getItem(THEME_KEY); } catch (e) {}
+  if (!theme) theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  applyTheme(theme);
+  $("#theme").addEventListener("click", () => {
+    theme = theme === "dark" ? "light" : "dark";
+    try { localStorage.setItem(THEME_KEY, theme); } catch (e) {}
+    applyTheme(theme);
+  });
+
+  step1Bar();
+})();
+</script>
+</body>
+</html>

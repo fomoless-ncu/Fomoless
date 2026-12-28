@@ -18,10 +18,11 @@
 | 資料夾 | 頁面 | issue | 狀態 |
 | --- | --- | --- | --- |
 | `subscription/` | 我的標籤（訂閱標籤） | #23 FE-1 | 假資料，存在瀏覽器 localStorage；右上角可切換深色／淺色（預設跟手機系統） |
+| `host-submission/` | 主辦方投稿表單（貼文案／傳海報 → AI 預填 → 檢查 → 存草稿） | #49 LB-7 | 假資料，AI 預填是寫死的範例，不連 API；電腦寬版、手機直立 |
 
 ## 本機預覽
 
-直接用瀏覽器打開 `frontend/subscription/index.html` 就可以（雙擊檔案）。
+直接用瀏覽器打開 `frontend/subscription/index.html`、`frontend/host-submission/index.html` 就可以（雙擊檔案）。
 
 ## 部署（S3＋CloudFront）
 
