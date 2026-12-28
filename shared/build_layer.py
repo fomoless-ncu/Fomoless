@@ -23,6 +23,7 @@ LAYER_MODULES = (
     "__init__.py",
     "models.py",
     "privacy.py",
+    "tagging.py",             # infer_tags()：Portal adapter 與 webhook 的否定詞共用
     "import_portal.py",       # convert_items()、upsert_events()
     "llm_tagging.py",         # 匯入時補標與驗證（供應商程式由 ActivityTaggingLayer 提供）
     "adapters/__init__.py",

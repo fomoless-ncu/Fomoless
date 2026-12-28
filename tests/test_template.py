@@ -4,6 +4,8 @@
 這些測試驗證部署宣告；Layer 內模組能否獨立載入則由 test_ingest.py 的隔離程序驗證。
 """
 
+import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -195,6 +197,17 @@ def test_stale_alarm_fires_after_60_hours_without_upload(resources):
     assert alarm["Condition"] == "HasCrawlerUploaders"
 
 
+def test_events_api_is_read_only_and_routed(resources):
+    fn = resources["EventsApiFunction"]["Properties"]
+    assert fn["Handler"] == "events_api.handler"
+    assert fn["CodeUri"] == resources["LineWebhookFunction"]["Properties"]["CodeUri"]
+    policies = [next(iter(p)) for p in fn["Policies"]]
+    assert policies == ["DynamoDBReadPolicy"]  # 只能讀活動表
+    routes = {(e["Properties"]["Method"], e["Properties"]["Path"]) for e in fn["Events"].values()}
+    assert routes == {("GET", "/events"), ("GET", "/events/{event_id}")}
+    assert (TEMPLATE.parent / fn["CodeUri"] / "events_api.py").exists()
+
+
 # ---------------------------------------------------------------------
 # 儀表板（#57）
 # ---------------------------------------------------------------------
@@ -255,3 +268,52 @@ def test_dashboard_log_queries_match_log_messages_in_code(resources):
     # Jev 路由（#46）：jev_router 合併後才有這個 log
     if (REPO / "backend" / "webhook" / "llm" / "jev_router.py").exists():
         assert re.search(r'"Jev route: intent=%s source=%s"', webhook)
+
+
+# ---------------------------------------------------------------------
+# 學生端 LIFF 網頁（S3＋CloudFront）
+# ---------------------------------------------------------------------
+def test_frontend_bucket_is_private_and_only_cloudfront_reads(resources):
+    bucket = resources["FrontendBucket"]["Properties"]
+    assert all(bucket["PublicAccessBlockConfiguration"].values())
+    statements = resources["FrontendBucketPolicy"]["Properties"]["PolicyDocument"]["Statement"]
+    assert len(statements) == 1
+    statement = statements[0]
+    assert statement["Principal"] == {"Service": "cloudfront.amazonaws.com"}
+    assert statement["Action"] == "s3:GetObject"
+    assert "FrontendDistribution" in str(statement["Condition"])  # 只有自己的 distribution 能讀
+
+
+def test_frontend_distribution_uses_https_and_oac(resources):
+    config = resources["FrontendDistribution"]["Properties"]["DistributionConfig"]
+    origin = config["Origins"][0]
+    assert origin["OriginAccessControlId"] == {"Fn::GetAtt": ["FrontendOriginAccessControl", "Id"]}
+    behavior = config["DefaultCacheBehavior"]
+    assert behavior["ViewerProtocolPolicy"] == "redirect-to-https"  # LIFF 只接受 HTTPS
+    assert behavior["AllowedMethods"] == ["GET", "HEAD"]
+
+
+def test_ci_uses_frontend_outputs(resources):
+    outputs = load(str(TEMPLATE))["Outputs"]
+    workflow = (TEMPLATE.parent / ".github" / "workflows" / "ci-cd.yml").read_text(encoding="utf-8")
+    for name in ("FrontendBucketName", "FrontendDistributionId", "FrontendUrl", "WebhookUrl"):
+        assert name in outputs
+        assert f"output {name}" in workflow, name
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 執行 CloudFront Function")
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("/", "/index.html"),
+        ("/subscription/", "/subscription/index.html"),
+        ("/subscription", "/subscription/index.html"),
+        ("/subscription/tags.js", "/subscription/tags.js"),
+        ("/config.js", "/config.js"),
+    ],
+)
+def test_frontend_index_rewrite(resources, uri, expected):
+    code = resources["FrontendIndexRewrite"]["Properties"]["FunctionCode"]
+    script = code + f"\nconsole.log(handler({{request: {{uri: {json.dumps(uri)}}}}}).uri);"
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == expected
