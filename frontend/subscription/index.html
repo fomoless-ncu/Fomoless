@@ -35,7 +35,7 @@
   :root[data-theme="dark"] .toast{color:var(--bg)}
   :root[data-theme="dark"] .bar{background:linear-gradient(to top,var(--card) 70%,rgba(28,29,32,0))}
   header.top{display:flex;justify-content:space-between;align-items:center}
-  .theme{all:unset;cursor:pointer;height:32px;padding:0 10px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;border:1px solid var(--line)}
+  .theme{all:unset;cursor:pointer;height:32px;width:32px;justify-content:center;border-radius:8px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;border:1px solid var(--line)}
   .theme:hover{background:var(--bg)}
   .theme:focus-visible{outline:2px solid var(--muted)}
   .theme svg{width:16px;height:16px}
@@ -97,7 +97,7 @@
   .ib svg{width:20px;height:20px}
   .ib:focus-visible{outline:2px solid var(--muted)}
   header.top .theme{margin-left:4px}
-  @media (max-width:370px){.ib{width:34px}.theme{padding:0 8px}}
+  @media (max-width:370px){.ib{width:34px}}
   @media (prefers-reduced-motion:reduce){.toast{transition:none}}
   /* 電腦（760px 以上）：寬版，照 Figma「電腦｜訂閱標籤 v1」
      頭像＋統計一排；學習護照佔整排（2×2）；下面 職涯成長｜娛樂與其他、社團｜福利；按鈕靠右 */
@@ -236,8 +236,9 @@
   function applyTheme(t){
     document.documentElement.dataset.theme = t;
     // 按鈕顯示「按下去會切到哪個模式」
-    $("#theme").innerHTML = t === "dark" ? SUN + "淺色模式" : MOON + "深色模式";
-    $("#theme").setAttribute("aria-label", t === "dark" ? "切換成淺色模式" : "切換成深色模式");
+    $("#theme").innerHTML = t === "dark" ? SUN : MOON;
+    const label = t === "dark" ? "切換成淺色模式" : "切換成深色模式";
+    $("#theme").setAttribute("aria-label", label); $("#theme").title = label;
   }
   let theme = null;
   try { theme = localStorage.getItem(THEME_KEY); } catch (e) {}
