@@ -355,6 +355,18 @@ def test_poster_cannot_be_swapped_after_saving(aws):
     assert call("PUT /submissions/{submission_id}", draft(None), **mine)[1]["poster_key"] is None
 
 
+def test_updating_poster_repeatedly_is_limited(aws, monkeypatch):
+    uploaded, mine = upload_poster(), create()
+    monkeypatch.setattr(submission_api, "CLIENT_DAILY_LIMIT", 2)
+    codes = [call("PUT /submissions/{submission_id}", draft(uploaded), **mine)[0] for _ in range(3)]
+    assert codes == [200, 200, 429]
+    kept = submission_api._s3().list_objects_v2(Bucket="uploads-bucket", Prefix="posters/")
+    assert kept["KeyCount"] == 2
+    # 沒換海報的更新不受影響
+    current = call("GET /submissions/{submission_id}", **mine)[1]["poster_key"]
+    assert call("PUT /submissions/{submission_id}", draft(current), **mine)[0] == 200
+
+
 def test_review_output_escapes_terminal_control_codes(aws, capsys):
     mine = create(title="正常\x1b[2K\u202e標題", description="第一行\n狀態　　approved")
     call("POST /submissions/{submission_id}/submit", **mine)

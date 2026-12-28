@@ -50,7 +50,7 @@ logger.setLevel(logging.INFO)
 MAX_COPY_CHARS = 3000  # 文案原文會存成活動說明，和 Event.description 的上限一致
 MAX_TAGS = 10
 UPLOAD_SECONDS = 300
-DAILY_LIMITS = {"upload": 200, "prefill": 200, "create": 200}  # 全站每日上限，控制 AI 與儲存費用
+DAILY_LIMITS = {"upload": 200, "prefill": 200, "create": 200, "poster": 200}  # 全站每日上限，控制 AI 與儲存費用
 CLIENT_DAILY_LIMIT = 40  # 每個來源 IP、每種動作；校園網路多人共用 IP，不能太低
 POSTER_KEY = re.compile(r"^uploads/[0-9a-f]{32}\.(?:jpg|png|webp)$")
 SUBMISSION_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -160,7 +160,7 @@ def _load_poster(key: str) -> Poster:
         raise _bad_request(str(exc)) from exc
 
 
-def _keep_poster(key: str | None, current: str | None = None) -> str | None:
+def _keep_poster(key: str | None, client: str, now: datetime, current: str | None = None) -> str | None:
     """存草稿時把海報重新編碼到新位置，回傳新的編號。
 
     上傳網址 5 分鐘內可以重複使用；直接用原檔，審核後還能被換成別的內容。
@@ -168,6 +168,9 @@ def _keep_poster(key: str | None, current: str | None = None) -> str | None:
     """
     if key is None or key == current:
         return key
+    # 每次都會重新編碼並多存一個檔案，更新草稿也要限制次數
+    _use_client_quota("poster", client, now)
+    _store().use_quota("poster", DAILY_LIMITS["poster"], now)
     kept = f"posters/{secrets.token_hex(16)}.jpg"
     _s3().put_object(
         Bucket=os.environ["SUBMISSION_BUCKET"], Key=kept, Body=_load_poster(key).jpeg, ContentType="image/jpeg"
@@ -291,17 +294,17 @@ def create_draft(body: dict, client: str, now: datetime) -> dict:
     key = _poster_key(body)
     _use_client_quota("create", client, now)
     store.use_quota("create", DAILY_LIMITS["create"], now)
-    poster_key = _keep_poster(key)
+    poster_key = _keep_poster(key, client, now)
     token = store.create(submission_id, event, email, poster_key, now)
     return {"submission_id": submission_id, "edit_token": token, "state": "draft", "poster_key": poster_key}
 
 
-def update_draft(item: dict, body: dict, now: datetime) -> dict:
+def update_draft(item: dict, body: dict, client: str, now: datetime) -> dict:
     if item["state"] != "draft":
         raise SubmissionError(409, "invalid_state", "已經送出審核，不能再修改")
     event, email = _parse_draft(body, item["event"]["event_id"], now)
     current = item.get("poster_key")
-    poster_key = _keep_poster(_poster_key(body, current), current)
+    poster_key = _keep_poster(_poster_key(body, current), client, now, current)
     _store().update(item, event, email, poster_key, now)
     return {"submission_id": item["submission_id"], "state": "draft", "poster_key": poster_key}
 
@@ -361,7 +364,7 @@ def _route(event: dict, now: datetime) -> tuple[int, dict]:
     if route == "GET /submissions/{submission_id}":
         return 200, _public_draft(item)
     if route == "PUT /submissions/{submission_id}":
-        return 200, update_draft(item, _body(event), now)
+        return 200, update_draft(item, _body(event), client, now)
     if route == "POST /submissions/{submission_id}/submit":
         store.submit(item, now)
         return 200, {"submission_id": submission_id, "state": "submitted"}
