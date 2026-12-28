@@ -203,7 +203,6 @@ CONTENT_HASH_EXCLUDE_FIELDS = {
     "views",
     "content_hash",
     "month",
-    "categories",
     "is_full",
     "llm_tagging_hash",
 }
