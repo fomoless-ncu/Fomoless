@@ -6,7 +6,8 @@
 <title>投稿活動｜FomoLess</title>
 <!--
   #49（LB-7）主辦方投稿表單：純 HTML/CSS/JS，假資料，不連 API。
-  流程照 #49：貼文案／傳海報 → AI 預填（每欄標來源）→ 主辦方檢查修改 → 存草稿（status=draft）→ 審核後發布
+  流程照 #49：貼文案／傳海報 → AI 預填（每欄標來源）→ 主辦方檢查修改 → 存草稿（status=draft，可以再更新）
+  → 確定送出給 FomoLess 團隊審核 → 審核後發布。「送審中」後端要用什麼狀態還沒定（Event.status 目前沒有這個值）。
   欄位照 shared/models.py 的 PosterExtraction；必填照 Event（title、host、start_at）。
   還沒定案（#49）：主辦方身分驗證、誰審核、擷取格式要不要加 field_evidence／conflicts。
   之後接後端：「AI 預填」改呼叫士育的投稿 API；海報改用 presigned URL 上傳。
@@ -115,6 +116,9 @@
     background:linear-gradient(to top,var(--card) 70%,rgba(255,255,255,0))}
   .bar>div{width:100%;max-width:480px;display:flex;flex-direction:column;gap:6px;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
   .bar .left{font-size:12px;color:var(--muted);text-align:center}
+  .btns{display:flex;gap:10px}
+  .btns .btn{flex:1}
+  .btn.done:disabled{opacity:1;color:var(--muted)}
   .btn{appearance:none;border-radius:12px;font:inherit;font-size:15px;font-weight:500;padding:12px 16px;cursor:pointer;width:100%}
   .btn.ghost{background:var(--card);border:1px solid var(--chip-line);color:var(--text)}
   .btn.primary{background:var(--text);color:#fff;border:1px solid var(--text)}
@@ -143,7 +147,7 @@
     #form>[data-key="title"],#form>[data-key="tags"],#form>[data-key="learning_passport_hours"],#form>[data-key="description"]{grid-column:1/-1}
     .bar>div{max-width:960px;flex-direction:row;align-items:center;justify-content:flex-end;padding-inline:32px;gap:16px}
     .bar .left{text-align:right;flex:1}
-    .bar .btn{width:auto;flex:0 0 220px}
+    .bar .btns .btn{width:auto;flex:0 0 200px}
     .toast{width:420px}
   }
 </style>
@@ -158,7 +162,7 @@
       <h1>投稿活動</h1>
       <p class="sub">貼上活動文案或上傳海報，AI 會先幫你填好表單。送出後會先存成草稿，團隊審核後才會出現在 FomoLess。</p>
     </div>
-    <div class="steps" id="steps"><span class="on">1 文案／海報</span><span>2 檢查表單</span><span>3 存草稿</span></div>
+    <div class="steps" id="steps"><span class="on">1 文案／海報</span><span>2 檢查表單</span><span>3 存草稿</span><span>4 送出審核</span></div>
 
     <!-- 步驟 1：文案、海報（至少一個） -->
     <section id="step1">
@@ -186,7 +190,10 @@
   </main>
   <div class="bar"><div>
     <div class="left" id="left"></div>
-    <button class="btn primary" id="next" type="button" disabled>AI 預填表單</button>
+    <div class="btns">
+      <button class="btn primary" id="next" type="button" disabled>AI 預填表單</button>
+      <button class="btn primary" id="submit" type="button" hidden>確定送出</button>
+    </div>
   </div></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
@@ -331,13 +338,38 @@
     $("#form").innerHTML = FIELDS.map(fieldHTML).join("");
     refreshBar();
   }
+  // 存草稿之後：沒改過＝「已儲存草稿」（不能按）；改過＝「更新草稿」。
+  // 「確定送出」把草稿交給 FomoLess 團隊審核，草稿有沒存的修改時要先更新。
+  let savedDraft = null;      // 上次存的草稿（JSON 字串）；null＝還沒存過
+  let submitted = false;
   function refreshBar(){
     const t = todo();
     const unconfirmed = FIELDS.filter(f => (state[f.key].src || state[f.key].conflict) && !state[f.key].confirmed).length;
+    const now = JSON.stringify(draft(), null, 2);
+    const dirty = savedDraft !== null && now !== savedDraft;
     $("#todoCnt").textContent = unconfirmed ? `還有 ${unconfirmed} 欄沒確認` : "全部確認完成";
-    $("#left").textContent = t.length ? `還不能送出：${t.join("、")}` : "";
-    $("#next").disabled = t.length > 0;
-    $("#preview").textContent = JSON.stringify(draft(), null, 2);
+    $("#preview").textContent = now;
+    const next = $("#next"), submit = $("#submit");
+    if (submitted){
+      next.hidden = true; submit.hidden = false; submit.disabled = true; submit.textContent = "已送出審核";
+      submit.classList.add("done");
+      $("#left").textContent = "FomoLess 團隊審核後就會發布，審核期間不能再修改";
+      return;
+    }
+    if (savedDraft === null){
+      next.textContent = "存成草稿"; next.disabled = t.length > 0; next.classList.remove("done");
+      submit.hidden = true;
+      $("#left").textContent = t.length ? `還不能存：${t.join("、")}` : "";
+      return;
+    }
+    next.textContent = dirty ? "更新草稿" : "已儲存草稿";
+    next.disabled = !dirty || t.length > 0;
+    next.classList.toggle("done", !dirty);
+    next.classList.replace("primary", "ghost");
+    submit.hidden = false;
+    submit.disabled = dirty || t.length > 0;
+    $("#left").textContent = t.length ? `還不能存：${t.join("、")}`
+      : dirty ? "草稿有修改，先按「更新草稿」再送出" : "草稿已儲存，可以之後再改，確認沒問題就按「確定送出」";
   }
   function confirm(key){
     state[key].confirmed = true;
@@ -376,9 +408,21 @@
       }, 700);
       return;
     }
-    // 步驟 3：存草稿（假的，之後改呼叫投稿 API，後端再用 Event 模型驗證）
+    // 步驟 3：存草稿／更新草稿（假的，之後改呼叫投稿 API，後端再用 Event 模型驗證）
+    const first = savedDraft === null;
+    savedDraft = JSON.stringify(draft(), null, 2);
     document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === 2));
-    toast("已存成草稿，團隊審核後就會出現在 FomoLess");
+    refreshBar();
+    toast(first ? "已存成草稿，確認沒問題就按「確定送出」" : "草稿已更新");
+  });
+
+  // 步驟 4：確定送出，交給 FomoLess 團隊審核（假的，之後改呼叫投稿 API）
+  $("#submit").addEventListener("click", () => {
+    submitted = true;
+    document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === 3));
+    document.querySelectorAll("#form input, #form select, #form textarea, #form button").forEach(el => { el.disabled = true; });
+    refreshBar();
+    toast("已送出，FomoLess 團隊審核後就會發布");
   });
 
   // ---- 步驟 2：表單互動 ----
