@@ -63,12 +63,21 @@ const { count, events } = await res.json();   // 錯誤時是 { error: { code, m
 | 值 | 意思 | 建議顯示 |
 | --- | --- | --- |
 | `open` | 現在可以報名 | 去報名（`registration_method` 是 `none` 時顯示「免報名」） |
-| `waitlist` | 額滿，但還能備取 | 可備取 |
-| `full` | 額滿，沒有備取 | 已額滿 |
+| `waitlist` | 額滿，但還能候補 | 可候補 |
+| `full` | 額滿，沒有候補 | 已額滿 |
 | `not_started` | 還沒開放報名 | 尚未開放 |
 | `closed` | 報名已截止 | 已截止 |
 | `unknown` | 資料不足 | 不顯示標記 |
 
 原始數字（`capacity`、`registered_count`、`waitlist_capacity`、`waitlist_count`）照樣保留，可以顯示「32/50 人」。
+
+`waitlist` 時要同時讓學生知道「已額滿」和「可以候補」，例如：
+
+```
+[可候補]  正取 50/50 人・候補 3/10 人      按鈕：去候補（registration_url）
+```
+
+- 人數有值才顯示：正取用 `registered_count`/`capacity`，候補用 `waitlist_count`/`waitlist_capacity`
+- 按鈕：`open` 顯示「去報名」、`waitlist` 顯示「去候補」；`full`、`closed`、`not_started` 不顯示報名按鈕
 
 查詢規則和 LINE Bot 的「本週活動」共用 `backend/webhook/search.py`，兩邊結果一致。

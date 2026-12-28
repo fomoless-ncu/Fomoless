@@ -68,7 +68,7 @@ def _error(status: int, code: str, message: str) -> dict:
 def registration_state(event: dict, now: datetime) -> str:
     """後端算好的報名狀態，前端直接顯示，不用自己判斷。
 
-    open 可報名／waitlist 額滿可備取／full 已額滿／not_started 尚未開放／closed 已截止／unknown 資料不足。
+    open 可報名／waitlist 額滿可候補／full 已額滿／not_started 尚未開放／closed 已截止／unknown 資料不足。
     規則和 LINE 卡片、「開放報名中」查詢一致：
     - 名額已滿以人數為準，不採信可能過時的 registration_status（同 activity_flex._registration）
     - open 直接沿用 search.is_registration_open()；免報名（registration_method=none）沒被排除時也算 open，

@@ -179,14 +179,14 @@ def test_unknown_route_and_errors(monkeypatch):
         # 人數已滿：不採信過時的 open
         ({"registration_status": "open", "capacity": 50, "registered_count": 50}, "full"),
         ({"registration_status": "full"}, "full"),
-        # 額滿但備取還有位子
+        # 額滿但候補還有位子
         ({"registration_status": "full", "waitlist_capacity": 10, "waitlist_count": 3}, "waitlist"),
         ({"capacity": Decimal("50"), "registered_count": Decimal("50"),
           "waitlist_capacity": Decimal("10"), "waitlist_count": Decimal("10")}, "full"),
-        ({"registration_status": "full", "waitlist_capacity": 10}, "waitlist"),  # 沒有備取人數視為 0
+        ({"registration_status": "full", "waitlist_capacity": 10}, "waitlist"),  # 沒有候補人數視為 0
         ({"registration_status": "full", "waitlist_capacity": 0}, "full"),
         ({"registration_status": "closed"}, "closed"),
-        # 報名截止時間已過，就算狀態還寫 open 或額滿可備取也算截止
+        # 報名截止時間已過，就算狀態還寫 open 或額滿可候補也算截止
         ({"registration_status": "open", "registration_end": "2026-12-08T23:59:00+08:00"}, "closed"),
         ({"registration_status": "full", "waitlist_capacity": 10,
           "registration_end": "2026-12-08T23:59:00+08:00"}, "closed"),
