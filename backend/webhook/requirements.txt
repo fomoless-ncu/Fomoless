@@ -1,4 +1,4 @@
-line-bot-sdk==3.26.0
+line-bot-sdk==3.27.0
 # boto3 is provided by the Lambda runtime; install it locally for tests: pip install boto3
 
 # Azure OpenAI SDK
@@ -8,7 +8,7 @@ openai==3.76.1
 google-genai==3.12.0
 
 # Shared structured query validation
-pydantic==2.14.3
+pydantic==2.14.4
 
 # boto3 is provided by the Lambda runtime.
 # Install local development dependencies through requirements-dev.txt.
