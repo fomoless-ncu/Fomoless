@@ -27,6 +27,7 @@
 - `sample-events.js` 是自動產生的假資料（格式跟 API 一樣，含 `registration_state`），不要手動改。改了 `shared/sample_events.json` 後跑 `python scripts/build_frontend_sample.py`，`tests/test_frontend_events.py` 會檢查有沒有同步
 - 標籤「有顏色＝已訂閱」：讀 `subscription/` 存在瀏覽器的訂閱（同一個網域共用 localStorage），標籤分區共用 `subscription/tags.js`
 - 「加入 Google 日曆」的網址規則跟 LINE 卡片一樣（`backend/webhook/activity_flex.py` 的 `google_calendar_url`）
+- 模擬日期：網址加 `?now=2026-09-30`（例如 `https://liff.line.me/{liffId}?now=2026-09-30`），頁面和 API 都會把那天當作今天。只有 dev 的 API 會照做
 
 ## 本機預覽
 
@@ -76,6 +77,7 @@
 | `tag_match` | `any`（符合任一個）、`all`（全部符合） | `any` |
 | `open` | `1`：只要現在可以報名的 | 不限 |
 | `new` | `1`：只要 7 天內新上架的 | 不限 |
+| `now` | **只有 dev 有效**：`2026-09-30` 把「現在時間」當成那天 00:00（台灣時間），期末也能模擬學期中；`GET /events/{event_id}` 也接受。prod 會忽略 | 真實時間 |
 
 ```js
 const res = await fetch(`${API_BASE}/events?period=upcoming&tags=${encodeURIComponent("餐點,講座")}&open=1`);

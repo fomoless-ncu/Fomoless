@@ -11,7 +11,7 @@ import json
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import boto3
@@ -28,6 +28,7 @@ EVENTS_TABLE = os.environ.get("EVENTS_TABLE", "")
 PERIODS = ("this_week", "next_week", "upcoming")
 EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 CACHE_SECONDS = 300  # 資料每天更新一次，瀏覽器快取 5 分鐘就夠
+TAIPEI = timezone(timedelta(hours=8))
 
 # 回給前端的欄位白名單；content_hash、scraped_at、views 等內部欄位不輸出
 PUBLIC_FIELDS = (
@@ -131,6 +132,21 @@ def build_query(params: dict) -> ActivityQuery:
         raise ValueError("查詢參數格式錯誤") from exc
 
 
+def simulated_now(params: dict) -> datetime | None:
+    """?now=2026-09-30 把「現在時間」換成那天（台灣時間 00:00），期末也能模擬學期中的畫面。
+
+    只在 dev 生效：prod 一律用真實時間，學生不會看到模擬的結果。格式錯誤拋出 ValueError。
+    """
+    raw = (params.get("now") or "").strip()
+    if not raw or os.environ.get("STAGE") == "prod":
+        return None
+    try:
+        value = datetime.fromisoformat(raw)
+    except ValueError as exc:
+        raise ValueError("now 要是 YYYY-MM-DD 或帶時區的 ISO 時間") from exc
+    return value if value.tzinfo else value.replace(tzinfo=TAIPEI)
+
+
 def list_events(params: dict, now: datetime | None = None) -> dict:
     try:
         query = build_query(params)
@@ -164,11 +180,16 @@ def get_event(event_id: str, now: datetime | None = None) -> dict:
 def handler(event, context):
     """API Gateway HTTP API（payload 2.0）的進入點，依 routeKey 分派。"""
     route = event.get("routeKey", "")
+    params = event.get("queryStringParameters") or {}
     try:
+        try:
+            now = simulated_now(params)
+        except ValueError as exc:
+            return _error(400, "invalid_query", str(exc))
         if route == "GET /events":
-            return list_events(event.get("queryStringParameters") or {})
+            return list_events(params, now)
         if route == "GET /events/{event_id}":
-            return get_event((event.get("pathParameters") or {}).get("event_id", ""))
+            return get_event((event.get("pathParameters") or {}).get("event_id", ""), now)
         return _error(404, "not_found", "沒有這個路徑")
     except Exception:
         logger.exception("Events API failed: %s", route)

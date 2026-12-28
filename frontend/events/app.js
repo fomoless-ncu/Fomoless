@@ -10,10 +10,22 @@
   const SAMPLE = window.FOMO_SAMPLE || { now: null, events: [] };
   const USE_API = Boolean(API_BASE);
 
+  // 模擬日期：網址加 ?now=2026-09-30，就當作今天是那天（期末也能看學期中的畫面，只有 dev 的 API 會照做）。
+  // 從 LIFF 網址（liff.line.me/{liffId}?now=…）打開時，參數會包在 liff.state 裡
+  function simulatedDate() {
+    const q = new URLSearchParams(location.search);
+    const state = q.get("liff.state") || "";
+    const v = q.get("now") || new URLSearchParams(state.slice(state.indexOf("?") + 1)).get("now");
+    return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+  }
+  const SIM_DATE = simulatedDate();
+
   // 假資料的日期都已經過了，用假資料自己的「現在時間」，報名狀態和行事曆才看得出差別
-  const NOW = USE_API || !SAMPLE.now ? new Date() : new Date(SAMPLE.now);
+  const NOW = SIM_DATE ? new Date(SIM_DATE + "T00:00:00+08:00")
+    : USE_API || !SAMPLE.now ? new Date() : new Date(SAMPLE.now);
 
   async function getJSON(path) {
+    if (SIM_DATE) path += (path.includes("?") ? "&" : "?") + "now=" + SIM_DATE;
     const res = await fetch(API_BASE + path);
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(body.error?.message || "載入失敗"), { status: res.status });
