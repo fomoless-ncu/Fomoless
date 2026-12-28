@@ -316,10 +316,14 @@
     if (g.length < 2 || !g.some(x => x.event_id === e.event_id)) return "";
     const title = groupTitle(g);
     return `<div><h2>當天時段（${g.length}）</h2><div class="slots">${g.map(x => {
-      // 場次名稱除了時間還有別的字才顯示，例如「下午場」
-      const name = (x.title || "").startsWith(title) ? x.title.slice(title.length).replace(/^[\s｜]+/, "") : "";
+      // 場次名稱除了時間還有別的字才顯示，例如「下午場」；標題沒有共同開頭時顯示完整標題
+      const full = x.title || "";
+      const name = full.startsWith(title) ? full.slice(title.length).replace(/^[\s｜]+/, "") : full;
+      // 地點、講者在各時段不同時才顯示，同時間的場次才分得出來
+      const extra = ["location", "speaker"].filter(k => x[k] && !full.includes(x[k]) && g.some(y => y[k] !== x[k])).map(k => x[k]);
+      const label = [/\p{L}/u.test(name) ? name : "", ...extra].filter(Boolean).join("・");
       return `<a class="slot" data-slot href="#event/${encodeURIComponent(x.event_id)}" ${x.event_id === e.event_id ? 'aria-current="true"' : ""}>
-        <span><b class="num">${timeRange(x)}</b>${/\p{L}/u.test(name) ? ` ${esc(name)}` : ""}</span>${stateTag(x)}</a>`;
+        <span><b class="num">${timeRange(x)}</b>${label ? ` ${esc(label)}` : ""}</span>${stateTag(x)}</a>`;
     }).join("")}</div></div>`;
   }
 
@@ -379,6 +383,13 @@
   let renderId = 0;
   let cameFromList = false;
 
+  // 詳細頁和列表共用同一個進行中的請求，載入到一半切換畫面不會重新等一次
+  let listRequest = null;
+  function loadList() {
+    if (!listRequest) listRequest = loadEvents().then(list => { events = list; }).finally(() => { listRequest = null; });
+    return listRequest;
+  }
+
   async function render() {
     const id = ++renderId;
     const hash = decodeURIComponent((location.hash || "#list").slice(1));
@@ -395,12 +406,16 @@
       sc.innerHTML = known ? viewEvent(known) : stateBox("載入中…");
       document.title = (known ? known.title + "｜" : "") + "FomoLess";
       try {
-        // 從 LINE 直接開詳細頁時還沒有列表，一起載入才知道同一天有哪些時段；列表失敗不影響詳情
-        const [e, list] = await Promise.all([loadEvent(eventId), events || loadEvents().catch(() => null)]);
-        events = events || list;
+        // 從 LINE 直接開詳細頁時還沒有列表，一起載入才知道同一天有哪些時段；列表很慢或失敗都不影響詳情
+        const listLoaded = events ? null : loadList().catch(() => {});
+        const e = await loadEvent(eventId);
         if (id !== renderId) return;
         sc.innerHTML = e ? viewEvent(e) : stateBox("找不到這個活動，可能已經下架了。");
         document.title = (e ? e.title + "｜" : "") + "FomoLess";
+        // 詳情先顯示，列表比較晚到時只補上「當天時段」，不重畫整頁
+        if (e && !events) listLoaded.then(() => {
+          if (id === renderId) sc.querySelector(".chips").insertAdjacentHTML("afterend", slotsHTML(e));
+        });
       } catch (err) {
         if (id !== renderId) return;
         if (!known) sc.innerHTML = stateBox("活動載入失敗，請稍後再試。", true);
@@ -413,7 +428,7 @@
     if (!events) {
       sc.innerHTML = loadError ? stateBox("活動載入失敗，請稍後再試。", true) : stateBox("載入中…");
       if (loadError) return bindRetry();
-      try { events = await loadEvents(); } catch (err) { loadError = true; }
+      try { await loadList(); } catch (err) { loadError = true; }
       if (id !== renderId) return;
       return render();
     }
