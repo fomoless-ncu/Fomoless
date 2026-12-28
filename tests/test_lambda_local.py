@@ -8,16 +8,11 @@ import base64
 import hashlib
 import hmac
 import json
-import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))  # shared.privacy；直接執行 pytest 時也能找到共用套件。
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
 
 import app
 import search
@@ -26,12 +21,11 @@ from shared.adapters.portal import from_portal_crawler
 from shared.privacy import MASK, redact_contacts
 from week import week_range
 
-
 SECRET = "local-test-channel-secret"
 
 # 固定「現在」為月中週三（台北 12:00），本週與下週都在同一個月，
 # 避免月底執行時跨月查兩次，讓 query 呼叫次數不受實際執行日期影響。
-FIXED_NOW = datetime(2026, 11, 11, 4, 0, tzinfo=timezone.utc)
+FIXED_NOW = datetime(2026, 11, 11, 4, 0, tzinfo=UTC)
 
 
 def signed_event(text: str, encoded: bool = False) -> dict:
@@ -41,7 +35,7 @@ def signed_event(text: str, encoded: bool = False) -> dict:
         "events": [{
             "type": "message",
             "mode": "active",
-            "timestamp": int(datetime.now(timezone.utc).timestamp() * 1000),
+            "timestamp": int(datetime.now(UTC).timestamp() * 1000),
             "webhookEventId": "01LOCALTEST0000000000000000",
             "deliveryContext": {"isRedelivery": False},
             "replyToken": "00000000000000000000000000000000",
@@ -197,8 +191,8 @@ def test_fixed_this_week_query_reports_no_matches_without_ai(local_services):
 
 
 @pytest.mark.parametrize("local_services", [
-    datetime(2026, 11, 25, 6, tzinfo=timezone.utc),
-    datetime(2026, 12, 29, 6, tzinfo=timezone.utc),
+    datetime(2026, 11, 25, 6, tzinfo=UTC),
+    datetime(2026, 12, 29, 6, tzinfo=UTC),
 ], indirect=True)
 def test_week_query_reads_both_months(local_services):
     """月底及年底的七天範圍都應查詢兩個月份，這不是重複查詢或備援重試。"""

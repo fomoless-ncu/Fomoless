@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend" / "webhook")]
 
-import events_api  # noqa: E402
+import events_api
 
 SOURCE = ROOT / "shared" / "sample_events.json"
 TARGET = ROOT / "frontend" / "events" / "sample-events.js"

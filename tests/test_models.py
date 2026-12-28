@@ -1,14 +1,10 @@
-import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from shared.models import (  # noqa: E402
+from shared.models import (
     CATEGORY_LABELS,
     LEARNING_PASSPORT_CATEGORIES,
     LEARNING_PASSPORT_GROUPS,
@@ -52,7 +48,7 @@ def test_naive_datetime_rejected():
 
 def test_utc_converted_to_taipei_and_month():
     # 2026-11-30 17:00 UTC = 2026-12-01 01:00 台灣時間 → 屬於 12 月
-    e = Event(**base(start_at=datetime(2026, 11, 30, 17, 0, tzinfo=timezone.utc)))
+    e = Event(**base(start_at=datetime(2026, 11, 30, 17, 0, tzinfo=UTC)))
     assert e.start_at.isoformat() == "2026-12-01T01:00:00+08:00"
     assert e.month == "2026-12"
 

@@ -109,7 +109,7 @@ def build_push_input(events: list[dict], user_tags: list[str]) -> PushInput:
         passport = None
         if hours:
             condition = CONDITION_LABELS.get(
-                event.get("learning_passport_condition"), "認證條件待確認",
+                event.get("learning_passport_condition") or "", "認證條件待確認",
             )
             passport = f"{_hours_text(hours)}（{condition}）"
         soft = event.get("soft_skill_hours") or []
@@ -168,7 +168,7 @@ def _event_block(event: dict, reason: str | None = None) -> str | None:
         lines.append(f"  福利：{_text(event['perks'])}")
     if event.get("learning_passport_hours"):
         condition = CONDITION_LABELS.get(
-            event.get("learning_passport_condition"), "認證條件待確認",
+            event.get("learning_passport_condition") or "", "認證條件待確認",
         )
         lines.append(f"  學習護照：{_hours_text(event['learning_passport_hours'])}（{condition}）")
     if event.get("soft_skill_hours"):
@@ -294,7 +294,7 @@ def generate_push(
         return PushResult("skipped", None, [], "no_candidates")
 
     limit = min(candidate_limit, MAX_RECOMMENDATIONS)
-    sendable = []
+    sendable: list[dict] = []
     for event in candidates:
         if len(sendable) >= limit:
             break

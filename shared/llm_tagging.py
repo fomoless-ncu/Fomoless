@@ -21,14 +21,14 @@ from botocore.config import Config
 # 和 webhook 一樣用 llm.* 匯入：測試的搜尋路徑含 backend/webhook，Lambda 由 ActivityTaggingLayer 提供。
 # 重用第一階段的 schema、供應商工廠與驗證規則，避免線上／離線各維護一份實作。
 from llm.activity_tagging import (
-    ActivityTagger,
     MAX_TAGS,
+    ActivityTagger,
     TaggingOutput,
     build_tagging_input_from_event,
     merge_and_validate_tags,
 )
 from llm.factory import create_activity_tagger
-from shared.models import Category, Event, TAG_CATALOG
+from shared.models import TAG_CATALOG, Category, Event
 
 logger = logging.getLogger(__name__)
 

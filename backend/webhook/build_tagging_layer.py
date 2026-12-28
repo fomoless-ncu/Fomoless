@@ -6,9 +6,9 @@ Lambda 掛載 Layer 後，python/ 會加入模組搜尋路徑，無需手動修�
 此 Layer 只有 Python 原始碼，OpenAI／Gemini SDK 由 ingest 的 requirements.txt 安裝。
 """
 
-from pathlib import Path
 import shutil
 import sys
+from pathlib import Path
 
 # 明確列出依賴，而不是複製整個 webhook 目錄，避免帶入 app.py、推播與本機設定。
 # activity_query.py 也必須包含：共用 factory 在模組載入時會 import ActivityQueryParser，

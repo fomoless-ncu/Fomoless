@@ -2,13 +2,13 @@
 
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
 
 from llm.activity_query import ActivityQuery
-from shared.models import Category, TAG_CATALOG
+from shared.models import TAG_CATALOG, Category
 from shared.tagging import NEGATION
 from week import has_ended, months_between, query_bounds, week_range
 
@@ -37,7 +37,7 @@ def find_events_this_week(
     """
     if not EVENTS_TABLE:  # 本機測試沒設定資料表時，直接回傳空清單
         return []
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     start, end = week_range(now)
 
     if period == "next_week":
@@ -178,7 +178,7 @@ def filter_events(
 ) -> list[dict]:
     """依文字、代碼、福利、時數類別、報名狀態及上架時間篩選，同一場次須符合所有條件。"""
     matched = events
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
 
     # 報名狀態與上架時間（#47：問卷反映查到的活動常已截止，也想看新上架的活動）
     if query.registration_open:
@@ -246,5 +246,5 @@ def search_events(
     """查出指定期間的活動，再套用查詢條件。"""
     if query.period == "unsupported":
         return []
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     return filter_events(find_events_this_week(now, period=query.period), query, now)

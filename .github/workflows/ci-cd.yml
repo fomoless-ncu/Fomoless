@@ -42,6 +42,16 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
+      # 規則見 pyproject.toml 與 AGENTS.md；本機先跑 ruff check --fix . && ruff format .
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Format check (ruff)
+        run: ruff format --check .
+
+      - name: Type check (mypy)
+        run: mypy
+
       # 實際執行 SAM 使用的 Makefile target，避免僅驗證 repo 內可以 import。
       - name: Build shared Python layer
         run: make -C shared build-SharedPythonLayer ARTIFACTS_DIR="$RUNNER_TEMP/fomoless-shared-layer"

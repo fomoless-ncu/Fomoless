@@ -1,11 +1,10 @@
 """把活動查詢結果（場次清單）組成 LINE Flex Message 活動卡片。"""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 from urllib.parse import quote, urlencode, urlsplit
 
 from linebot.v3.messaging import FlexContainer, FlexMessage, TextMessage
-
 
 BURGUNDY = "#800020"
 WHITE = "#FFFFFF"
@@ -91,7 +90,7 @@ def google_calendar_url(session: dict, activity_url: str | None = None) -> str |
         end = start + timedelta(minutes=DEFAULT_EVENT_MINUTES)
 
     def utc(moment: datetime) -> str:
-        return moment.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        return moment.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
     title = session.get("title") or session.get("activity_title") or "校園活動"
     location = session.get("location") or ""
@@ -125,14 +124,13 @@ def _activity_url(sessions: list[dict]) -> str | None:
 def _registration(session: dict) -> str | None:
     """報名狀態；名額已滿時一律顯示「已額滿」，不採信可能過時的 registration_status。"""
     cap, cnt = session.get("capacity"), session.get("registered_count")
-    has_count = cap is not None and cnt is not None
-    if has_count and cnt >= cap:
+    status = REGISTRATION_LABELS.get(session.get("registration_status") or "")
+    if cap is None or cnt is None:
+        return status
+    if cnt >= cap:
         return "已額滿"
-    status = REGISTRATION_LABELS.get(session.get("registration_status"))
-    if has_count:
-        seats = f"{float(cnt):g}/{float(cap):g} 人"
-        return f"{status}（{seats}）" if status else seats
-    return status
+    seats = f"{float(cnt):g}/{float(cap):g} 人"
+    return f"{status}（{seats}）" if status else seats
 
 
 def _passport_credits(session: dict) -> str | None:

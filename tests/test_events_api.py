@@ -1,20 +1,14 @@
 """LIFF 唯讀活動 API（backend/webhook/events_api.py）：路由、參數驗證、欄位白名單。不連 AWS。"""
 
 import json
-import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
+import events_api
 
-import events_api  # noqa: E402
-
-NOW = datetime(2026, 12, 9, 4, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 9, 4, tzinfo=UTC)
 
 EVENTS = [
     {

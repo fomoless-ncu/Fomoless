@@ -1,17 +1,11 @@
 """驗證標籤查詢與未指定標籤時的行為。"""
 
-import sys
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import UTC, datetime
 
 import pytest
 from pydantic import ValidationError
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
-
-from llm.activity_query import ActivityQuery, QUERY_PROMPT
+from llm.activity_query import QUERY_PROMPT, ActivityQuery
 from shared.models import TAG_CATALOG
 
 
@@ -52,7 +46,7 @@ def test_prompt_includes_current_catalog():
 def test_search_events_filters_each_session(monkeypatch, conditions, expected):
     import search
 
-    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 2, tzinfo=UTC)
     events = [
         {"title": "職涯分享", "host": "文學院", "tags": ["講座", "抽獎"]},
         {"title": "國際交流", "host": "管理學院", "tags": ["講座"], "activity_id": "1"},
@@ -104,7 +98,7 @@ def test_perk_tag_matching(tag, event, expected):
 # ---------------------------------------------------------------------
 # #47 開放報名中與新上架
 # ---------------------------------------------------------------------
-NOW = datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc)   # 台北 12/4 12:00
+NOW = datetime(2026, 12, 4, 4, 0, tzinfo=UTC)   # 台北 12/4 12:00
 
 
 def open_event(**overrides):
@@ -194,7 +188,7 @@ def test_upcoming_queries_30_days_across_months_and_all_pages(monkeypatch):
 
     import search
 
-    now = datetime(2026, 12, 20, 4, 0, tzinfo=timezone.utc)   # 12/20～1/18
+    now = datetime(2026, 12, 20, 4, 0, tzinfo=UTC)   # 12/20～1/18
     table = Mock()
     table.query.side_effect = [
         {"Items": [{"title": "十二月第一頁", "start_at": "2026-12-21T10:00:00+08:00"}], "LastEvaluatedKey": {"k": 1}},

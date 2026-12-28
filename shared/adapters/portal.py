@@ -4,20 +4,20 @@ import re
 
 from pydantic import ValidationError
 
-from shared.privacy import redact_pii
-from shared.tagging import infer_tags
 from shared.models import (
+    LEARNING_PASSPORT_CATEGORIES,
     Event,
     HourEntry,
-    Source,
+    Mode,
+    PassportCondition,
     RegistrationMethod,
     RegistrationStatus,
-    PassportCondition,
+    Source,
     Status,
-    Mode,
-    LEARNING_PASSPORT_CATEGORIES,
     make_event_id,
 )
+from shared.privacy import redact_pii
+from shared.tagging import infer_tags
 
 # Portal 沒有「實體／線上」欄位，從地點欄判斷（#41）。比對前會先轉小寫。
 ONLINE_LOCATION_KEYWORDS: tuple[str, ...] = (
@@ -192,7 +192,7 @@ def from_portal_crawler(item: dict) -> Event:
     soft_skill_hours = _hour_entries(item.get("soft_skill_hours"), None, warn=False)
     hour_tags = _hour_entries(item.get("hour_tags"), None, warn=False)
 
-    passport_cond_str = item.get("learning_passport_condition", None)
+    passport_cond_str = item.get("learning_passport_condition")
     need_sign_in, need_sign_out, need_other = False, False, False
     if isinstance(passport_cond_str, str):
         passport_cond_str = passport_cond_str.replace("、", "")
@@ -235,9 +235,10 @@ def from_portal_crawler(item: dict) -> Event:
         # use square brackets to raise error if pk is missing
         activity_id=item.get("activity_id"),
         session_id=item.get("session_id"),
-        title=session_title,
+        # title、host、start_at 可能是 None：刻意交給 Event 驗證，缺資料的場次整筆拒絕（匯入時跳過並記 warning）
+        title=session_title,  # type: ignore[arg-type]
         activity_title=item.get("title"),
-        host=_truncate(host, 60),
+        host=_truncate(host, 60),  # type: ignore[arg-type]
         contact_email=None,
         speaker=item.get("speaker"),
         location=item.get("location"),
@@ -250,7 +251,7 @@ def from_portal_crawler(item: dict) -> Event:
         info_url=item.get("url"),
         source_url=item.get("url"),
         image_urls=item.get("image_url") or item.get("image_urls") or [],
-        start_at=event_start,
+        start_at=event_start,  # type: ignore[arg-type]
         end_at=event_end,
         registration_method=reg_method,
         registration_url=item.get("registration_url"),

@@ -305,7 +305,7 @@ pytest tests -q -p no:cacheprovider
 pytest tests/test_activity_push.py tests/test_lambda_local.py tests/test_privacy.py tests/test_shared_layer.py -q -p no:cacheprovider
 ```
 
-測試明確設定 repo 根目錄與 `backend/webhook` 的搜尋路徑，避免只在 `python -m pytest` 下成功。`-p no:cacheprovider` 僅停用 pytest 快取，測試案例不變。
+`pyproject.toml` 的 `pythonpath` 設定 repo 根目錄與 `backend/webhook` 的搜尋路徑，避免只在 `python -m pytest` 下成功。`-p no:cacheprovider` 僅停用 pytest 快取，測試案例不變。
 
 ### 離線測試資料與外部服務替身
 

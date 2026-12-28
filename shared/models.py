@@ -311,7 +311,7 @@ class Event(BaseModel):
         return list(dict.fromkeys(v))
 
     @model_validator(mode="after")
-    def _check_and_derive(self) -> "Event":
+    def _check_and_derive(self) -> Event:
         if self.end_at and self.end_at < self.start_at:
             raise ValueError("end_at 不能早於 start_at")
         if self.registration_start and self.registration_end and self.registration_end < self.registration_start:
@@ -350,7 +350,7 @@ class Event(BaseModel):
         return _floats_to_decimal(self.model_dump(mode="json", exclude_none=True))
 
     @classmethod
-    def from_dynamo_item(cls, item: dict[str, Any]) -> "Event":
+    def from_dynamo_item(cls, item: dict[str, Any]) -> Event:
         return cls.model_validate(_decimals_to_float(item))
 
     def compute_content_hash(self) -> str:
@@ -388,7 +388,7 @@ class PosterExtraction(BaseModel):
 # ---------------------------------------------------------------------------
 def make_event_id(source: Source, unique_key: str) -> str:
     """產生穩定的 event_id。同一來源、同一 key（例如場次編號或原始網址）永遠得到同一個 id，可用來去重。"""
-    digest = hashlib.sha1(f"{source.value}|{unique_key}".encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha1(f"{source.value}|{unique_key}".encode()).hexdigest()[:12]
     return f"{source.value}-{digest}"
 
 

@@ -37,7 +37,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from http.cookiejar import MozillaCookieJar
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -361,7 +361,7 @@ def build_record(item: dict, d: dict) -> dict:
         "soft_skill_hours": d["soft_skill_hours"],
         "sdgs_tag": item["sdgs_tag"],
         "raw_fields": d["raw_fields"],  # 內頁畫面上顯示的原始資料（含活動內容）
-        "scraped_at": datetime.now(timezone.utc).isoformat(),  # 這筆資料是什麼時候爬的（UTC）
+        "scraped_at": datetime.now(UTC).isoformat(),  # 這筆資料是什麼時候爬的（UTC）
     }
 
 
@@ -394,7 +394,7 @@ def crawl(limit: int | None = None, max_pages: int = 50, store=None, include_end
     s = load_session()
     items = collect_new(s, max_pages, store)
     print(f"[list] 這次要抓 {len(items)} 則活動內頁")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     results = []
     for it in items[:limit] if limit else items:
         it["url"] = f"{LIST_URL}/{it['activity_id']}"

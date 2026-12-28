@@ -1,6 +1,5 @@
 """scripts/smoke_test_webhook.py 的測試：本機起一個假的 webhook，不連外部網路。"""
 
-import sys
 import threading
 import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -8,9 +7,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-
-import smoke_test_webhook as smoke  # noqa: E402
+import smoke_test_webhook as smoke
 
 
 @pytest.fixture

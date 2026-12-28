@@ -1,14 +1,10 @@
 """活動卡片的「加入行事曆」按鈕（#58）：Google 日曆新增活動的網址。不連網路。"""
 
-import sys
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "webhook"))
-
-from activity_flex import MAX_URI_CHARS, _activity_card, google_calendar_url  # noqa: E402
+from activity_flex import MAX_URI_CHARS, _activity_card, google_calendar_url
 
 
 def session(**overrides):

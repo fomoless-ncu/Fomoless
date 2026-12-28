@@ -1,12 +1,9 @@
 """LB-2：用真實 Portal 樣本與邊界資料檢查活動卡片與文字回覆格式。"""
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "webhook"))
 
 import app
 from activity_flex import MAX_TITLE_CHARS, build_activity_reply

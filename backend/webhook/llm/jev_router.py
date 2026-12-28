@@ -29,7 +29,7 @@ import urllib.request
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal, get_args
+from typing import Literal, cast, get_args
 
 from shared.models import TAG_CATALOG
 from shared.privacy import redact_contacts
@@ -142,18 +142,18 @@ def route_message(
         return Route("activity_query", "fallback")
 
     try:
-        intent, confidence = classifier.classify(text)
+        choice, confidence = classifier.classify(text)
     except Exception as error:
         # 只記錯誤類型；錯誤訊息可能夾帶請求內容
         logger.warning("Jev routing failed: %s", type(error).__name__)
         return Route("activity_query", "fallback")
 
-    if intent not in INTENTS:
+    if choice not in INTENTS:
         logger.warning("Jev returned an unknown intent")
         return Route("activity_query", "fallback")
     if confidence is not None and confidence < min_confidence:
         return Route("activity_query", "fallback", confidence)
-    return Route(intent, "jev", confidence)
+    return Route(cast(Intent, choice), "jev", confidence)
 
 
 # =====================================================================

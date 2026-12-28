@@ -11,7 +11,7 @@ import json
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import boto3
@@ -121,9 +121,9 @@ def build_query(params: dict) -> ActivityQuery:
     try:
         # 目錄外的標籤會被 ActivityQuery 略過（同 LINE Bot 的行為），不讓整個查詢失敗
         return ActivityQuery(
-            period=period,
+            period=period,  # type: ignore[arg-type]  # 上面已檢查過是合法值
             tags=tags,
-            tag_match=tag_match,
+            tag_match=tag_match,  # type: ignore[arg-type]  # 同上
             registration_open=_flag(params, "open"),
             newly_listed=_flag(params, "new"),
         )
@@ -136,7 +136,7 @@ def list_events(params: dict, now: datetime | None = None) -> dict:
         query = build_query(params)
     except ValueError as exc:
         return _error(400, "invalid_query", str(exc))
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     events = filter_events(find_events_this_week(now, period=query.period), query, now)
     return _response(
         200,
@@ -158,7 +158,7 @@ def get_event(event_id: str, now: datetime | None = None) -> dict:
     item = boto3.resource("dynamodb").Table(EVENTS_TABLE).get_item(Key={"event_id": event_id}).get("Item")
     if not item or item.get("status") != "published":  # 草稿不給學生看，也不透露是否存在
         return _error(404, "not_found", "找不到這個活動")
-    return _response(200, {"event": to_public(item, now or datetime.now(timezone.utc))}, cache=True)
+    return _response(200, {"event": to_public(item, now or datetime.now(UTC))}, cache=True)
 
 
 def handler(event, context):

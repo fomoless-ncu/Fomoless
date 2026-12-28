@@ -57,7 +57,7 @@ Query 在 `app.respond_to_text()` 呼叫模型之前使用 `redact_contacts()`�
 
 Query 的遮罩放在服務入口，因此 Gemini／Azure provider 實作與模型設定不需要為此修改；若其他程式直接呼叫 `parser.parse()`，應先使用同一個 `redact_contacts()` 處理輸入。原始訊息只保留給本機關鍵字備援，不直接傳給模型。
 
-Lambda 透過 `SharedPythonLayer` 載入共用套件，打包方式見 [AI Push Writer](ai-push-writer.md#共用個資遮罩與-lambda-打包)。本機測試明確把 repo 根目錄及 `backend/webhook` 加進搜尋路徑，避免直接執行 `pytest` 與 `python -m pytest` 時的匯入差異。
+Lambda 透過 `SharedPythonLayer` 載入共用套件，打包方式見 [AI Push Writer](ai-push-writer.md#共用個資遮罩與-lambda-打包)。本機測試由 `pyproject.toml` 的 `pythonpath` 把 repo 根目錄及 `backend/webhook` 加進搜尋路徑，避免直接執行 `pytest` 與 `python -m pytest` 時的匯入差異。
 
 新增的 LINE 入口測試會檢查兩家模型 SDK 實際收到的文字，所有 API、DynamoDB 與 LINE 發送仍使用 mock 與假金鑰，不連線真實服務。
 

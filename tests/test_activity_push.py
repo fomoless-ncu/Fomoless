@@ -3,10 +3,8 @@
 import copy
 import json
 import socket
-import sys
 from datetime import datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
@@ -14,17 +12,13 @@ from google.genai.errors import ClientError as GeminiClientError
 from openai import AuthenticationError, RateLimitError
 from pydantic import ValidationError
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
-
-from llm.activity_push import ActivityPushWriter, PUSH_PROMPT, PushDraft  # noqa: E402
-from llm.azure_client import AzureLLMClient  # noqa: E402
-from llm.gemini_client import GeminiLLMClient  # noqa: E402
-from push_candidates import select_push_candidates  # noqa: E402
-from push_service import build_push_input, create_push_writer, generate_push  # noqa: E402
-from shared.models import Category, TAG_CATALOG  # noqa: E402
-from shared.privacy import MASK, contains_pii, redact_pii  # noqa: E402
+from llm.activity_push import PUSH_PROMPT, ActivityPushWriter, PushDraft
+from llm.azure_client import AzureLLMClient
+from llm.gemini_client import GeminiLLMClient
+from push_candidates import select_push_candidates
+from push_service import build_push_input, create_push_writer, generate_push
+from shared.models import TAG_CATALOG, Category
+from shared.privacy import MASK, contains_pii, redact_pii
 
 NOW = datetime.fromisoformat("2026-11-25T09:00:00+08:00")
 

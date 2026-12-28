@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from shared.models import Category, TAG_CATALOG
+from shared.models import TAG_CATALOG, Category
 from shared.privacy import MASK, redact_pii
 
 from .client import LLMClient, TokenUsage
@@ -218,10 +218,7 @@ def evidence_exists_in_source(evidence: str, source_texts: Iterable[str]) -> boo
     if not _MEANINGFUL_CHAR_RE.search(normalized):
         return False
 
-    for text in source_texts:
-        if normalized in normalize_text(text):
-            return True
-    return False
+    return any(normalized in normalize_text(text) for text in source_texts)
 
 
 def merge_and_validate_tags(

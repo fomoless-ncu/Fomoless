@@ -14,6 +14,8 @@
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 pytest                      # 在 repo 根目錄跑，不要用 python -m pytest（CI 用的是 pytest）
+ruff check --fix . && ruff format .   # lint＋格式化，設定在 pyproject.toml
+mypy                        # 型別檢查
 cfn-lint template.yaml      # 有改 template.yaml 才需要
 ```
 

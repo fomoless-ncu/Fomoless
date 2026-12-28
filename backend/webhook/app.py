@@ -15,17 +15,17 @@ API Gateway 收到後交給這支 Lambda 處理：
 """
 
 # ---------- 匯入套件 ----------
-import base64       # 解碼 API Gateway 可能用 base64 包裝的請求內容
+import base64  # 解碼 API Gateway 可能用 base64 包裝的請求內容
 import json
-import logging      # 寫日誌，可用 `sam logs` 或 CloudWatch 查看
-import os           # 讀取環境變數（template.yaml 裡設定的 EVENTS_TABLE 等）
+import logging  # 寫日誌，可用 `sam logs` 或 CloudWatch 查看
+import os  # 讀取環境變數（template.yaml 裡設定的 EVENTS_TABLE 等）
 import re
-from functools import lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
+from functools import cache, lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
 
-import boto3        # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
-from linebot.v3 import WebhookParser                      # LINE SDK：驗證簽章並解析事件
+import boto3  # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
+from linebot.v3 import WebhookParser  # LINE SDK：驗證簽章並解析事件
 from linebot.v3.exceptions import InvalidSignatureError
-from linebot.v3.messaging import (                        # LINE SDK：送出回覆訊息
+from linebot.v3.messaging import (  # LINE SDK：送出回覆訊息
     ApiClient,
     Configuration,
     FlexMessage,
@@ -36,11 +36,10 @@ from linebot.v3.messaging import (                        # LINE SDK：送出回
 from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
 
 from activity_flex import ActivityReply, build_activity_reply
-from search import find_events_this_week, search_events
-
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_intent_classifier, create_query_parser
 from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message
+from search import find_events_this_week, search_events
 from shared.privacy import redact_contacts
 
 # ---------- 全域設定 ----------
@@ -117,7 +116,7 @@ JEV_MIN_CONFIDENCE = float(os.environ.get("JEV_MIN_CONFIDENCE") or DEFAULT_MIN_C
 # 一、讀取金鑰
 # LINE 的金鑰不寫在程式碼裡（會被 commit 到 GitHub），而是存在 AWS Parameter Store。
 # =====================================================================
-@lru_cache(maxsize=None)
+@cache
 def get_secret(name: str) -> str:
     """讀取金鑰：本機測試時優先讀環境變數，部署到 AWS 後讀 Parameter Store。
 
@@ -133,13 +132,13 @@ def get_secret(name: str) -> str:
     return resp["Parameter"]["Value"]
 
 
-@lru_cache(maxsize=None)
+@cache
 def get_parser() -> WebhookParser:
     """簽章驗證器：用 Channel secret 檢查請求是否真的來自 LINE。"""
     return WebhookParser(get_secret("line-channel-secret"))
 
 
-@lru_cache(maxsize=None)
+@cache
 def get_line_config() -> Configuration:
     """回覆訊息用的設定：用 Channel access token 呼叫 LINE API。"""
     return Configuration(access_token=get_secret("line-channel-access-token"))

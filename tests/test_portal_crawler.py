@@ -1,12 +1,8 @@
 """iNCU 活動報名爬蟲（crawler/portal_activity_crawler.py）的單元測試：只測純函式和 HTML 解析，不連網路。"""
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "crawler"))
-
-import portal_activity_crawler as pac  # noqa: E402
+import portal_activity_crawler as pac
 
 
 # ---- iso_range --------------------------------------------------------------

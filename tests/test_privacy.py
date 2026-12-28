@@ -1,13 +1,9 @@
 """shared/privacy.py 的測試。範例改寫自 Portal 活動內文的常見寫法（值皆為假資料）。"""
 
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from shared.privacy import MASK, contains_pii, redact_contacts, redact_pii  # noqa: E402
+from shared.privacy import MASK, contains_pii, redact_contacts, redact_pii
 
 
 @pytest.mark.parametrize(

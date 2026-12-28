@@ -2,15 +2,12 @@
 
 import json
 import logging
-import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
 
 from llm import jev_router  # noqa: E402
 from llm.factory import create_intent_classifier  # noqa: E402
@@ -188,9 +185,11 @@ def test_jev_request_format_and_answer():
 def test_jev_rejects_unknown_choice():
     classifier = JevIntentClassifier(api_key="test-key")
 
-    with patch.object(jev_router.urllib.request, "urlopen", return_value=jev_response(choice="refund")):
-        with pytest.raises(ValueError):
-            classifier.classify("幫我寫作業")
+    with (
+        patch.object(jev_router.urllib.request, "urlopen", return_value=jev_response(choice="refund")),
+        pytest.raises(ValueError),
+    ):
+        classifier.classify("幫我寫作業")
 
 
 def test_jev_requires_api_key():

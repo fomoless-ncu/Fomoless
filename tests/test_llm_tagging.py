@@ -7,22 +7,17 @@
 
 import logging
 import socket
-import sys
-from pathlib import Path
 from unittest.mock import Mock
 
 import boto3
 import pytest
 from moto import mock_aws
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "webhook"))
-
-from llm.activity_tagging import TagSuggestion, TaggingOutput
+from llm.activity_tagging import TaggingOutput, TagSuggestion
 from shared import llm_tagging
 from shared.import_portal import UpsertResult, upsert_events
 from shared.llm_tagging import TaggingUnavailable, suggest_tags
-from shared.models import Event, LEARNING_PASSPORT_CATEGORIES, Source
+from shared.models import LEARNING_PASSPORT_CATEGORIES, Event, Source
 from shared.seed import create_local_table
 
 
@@ -204,7 +199,10 @@ def test_persistent_cache_preserves_tags_evidence_and_created_at(table, monkeypa
     """驗證首次補標、同內容跨呼叫沿用，以及內容變更後重算的完整生命週期。"""
     tagger = fake_tagger(("工作坊", "動手製作信心娃娃"))
     monkeypatch.setattr(llm_tagging, "create_activity_tagger", Mock(return_value=tagger))
-    enrich = lambda ev, tags: suggest_tags(ev, tags, raise_on_error=True)
+
+    def enrich(ev, tags):
+        return suggest_tags(ev, tags, raise_on_error=True)
+
     original = event(created_at="2026-11-01T10:00:00+08:00")
     assert upsert_events(table, [original], tag_suggester=enrich) == UpsertResult(1, 0, 0)
     stored = table.get_item(Key={"event_id": original.event_id})["Item"]

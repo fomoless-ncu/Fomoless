@@ -7,7 +7,7 @@
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
-from shared.models import Category, TAG_CATALOG
+from shared.models import TAG_CATALOG, Category
 from week import week_range
 
 CAREER_SECTION_PREFIX = "職涯成長:"

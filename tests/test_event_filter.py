@@ -1,17 +1,11 @@
 """使用模擬場次驗證活動條件篩選，無須連線資料庫或 AI。"""
 
-import sys
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))  # app.py 透過 shared.privacy 使用共用遮罩。
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
-
-from search import activity_has_perk, filter_events
 from llm.activity_query import ActivityQuery
+from search import activity_has_perk, filter_events
 
 
 @pytest.mark.parametrize(

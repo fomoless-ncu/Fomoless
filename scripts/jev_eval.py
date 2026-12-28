@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend" / "webhook"))
 
-from llm.jev_router import (  # noqa: E402
+from llm.jev_router import (
     DEFAULT_JEV_ENDPOINT,
     DEFAULT_JEV_MODEL,
     DEFAULT_MIN_CONFIDENCE,
@@ -72,13 +72,13 @@ class MeasuredJev(IntentClassifier):
 
 
 def report(title: str, labeled: list[dict], predicted: list[str]) -> None:
-    correct = sum(item["intent"] == guess for item, guess in zip(labeled, predicted))
+    correct = sum(item["intent"] == guess for item, guess in zip(labeled, predicted, strict=True))
     print(f"\n## {title}：{correct}/{len(labeled)} 正確（{correct / len(labeled):.0%}）")
     print("答案 \\ 預測".ljust(16) + "".join(intent[:10].ljust(12) for intent in INTENTS))
-    pairs = Counter(zip((item["intent"] for item in labeled), predicted))
+    pairs = Counter(zip((item["intent"] for item in labeled), predicted, strict=True))
     for actual in INTENTS:
         print(actual.ljust(16) + "".join(str(pairs[(actual, guess)]).ljust(12) for guess in INTENTS))
-    wrong = [(item["text"], item["intent"], guess) for item, guess in zip(labeled, predicted) if item["intent"] != guess]
+    wrong = [(item["text"], item["intent"], guess) for item, guess in zip(labeled, predicted, strict=True) if item["intent"] != guess]
     for text, actual, guess in wrong:
         print(f"  ✗ {text}（答案 {actual}，判成 {guess}）")
 

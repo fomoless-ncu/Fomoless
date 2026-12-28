@@ -1,18 +1,12 @@
 """scripts/query_eval.py 的測試：標準答案本身要合法，計分邏輯要正確。不連網路。"""
 
 import json
-import sys
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
-
-from llm.activity_query import ActivityQuery  # noqa: E402
-from scripts.query_eval import DEFAULT_CASES, alternatives, normalize, score  # noqa: E402
-from shared.models import TAG_CATALOG  # noqa: E402
+from llm.activity_query import ActivityQuery
+from scripts.query_eval import DEFAULT_CASES, alternatives, normalize, score
+from shared.models import TAG_CATALOG
 
 CASES = json.loads(DEFAULT_CASES.read_text(encoding="utf-8"))
 

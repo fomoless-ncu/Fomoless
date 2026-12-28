@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend" / "webhook"))
 
-from llm.activity_query import ActivityQuery  # noqa: E402
+from llm.activity_query import ActivityQuery
 
 DEFAULT_CASES = ROOT / "tests" / "fixtures" / "query_cases.json"
 

@@ -1,12 +1,8 @@
 """shared/tagging.py：關鍵字規則、否定處理與 TAG_CATALOG 一致性（DB-4，#21）。"""
 
 import re
-import sys
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from shared.models import TAG_CATALOG, Category
 from shared.tagging import (

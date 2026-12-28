@@ -119,7 +119,7 @@ def convert_items(items: Iterable[Any], convert: Converter) -> tuple[list[Event]
 # ---------------------------------------------------------------------------
 # DynamoDB
 # ---------------------------------------------------------------------------
-def write_events(table: "TableResource", events: Iterable[Event]) -> int:
+def write_events(table: TableResource, events: Iterable[Event]) -> int:
     """批次寫入；同 event_id 直接覆寫。回傳寫入筆數。"""
     count = 0
     with table.batch_writer(overwrite_by_pkeys=["event_id"]) as batch:
@@ -130,7 +130,7 @@ def write_events(table: "TableResource", events: Iterable[Event]) -> int:
     return count
 
 
-def _batch_get_existing(table: "TableResource", event_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+def _batch_get_existing(table: TableResource, event_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
     """每批最多讀 100 筆，只取得識別、建立時間與兩種 hash。
 
     快取命中時整筆略過，不會重寫既有 tags／依據，因此這裡不必把活動內文讀回來。
@@ -166,7 +166,7 @@ def _batch_get_existing(table: "TableResource", event_ids: Iterable[str]) -> dic
 
 
 def upsert_events(
-    table: "TableResource", events: Iterable[Event], *, tag_suggester: TagSuggester | None = None,
+    table: TableResource, events: Iterable[Event], *, tag_suggester: TagSuggester | None = None,
 ) -> UpsertResult:
     """批次 upsert：先判斷補標快取，再合併新增標籤，最後決定是否寫入。
 
