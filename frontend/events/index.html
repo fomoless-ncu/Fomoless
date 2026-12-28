@@ -53,6 +53,8 @@
   .ib{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:var(--muted)}
   .ib[aria-current="page"]{color:var(--fg);background:var(--chip)}
   .ib svg{width:20px;height:20px}
+  .icons .ib:has(span){width:auto;display:inline-flex;gap:4px;padding:0 8px;font-size:13px;white-space:nowrap}
+  .icons .ib:has(span) svg{width:18px;height:18px}
   .scroll{flex:1;overflow-y:auto;overscroll-behavior:contain}
   .view{padding:16px 16px 24px;display:flex;flex-direction:column;gap:18px}
 
@@ -175,10 +177,23 @@
   .calbox{display:flex;flex-direction:column;gap:8px}
   .daylist h2{margin:4px 0 0}
 
-  .theme{height:32px;padding:0 10px;margin-left:4px;border-radius:8px;display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:12.5px;border:1px solid var(--line);white-space:nowrap}
+  .theme{height:32px;width:32px;justify-content:center;margin-left:4px;border-radius:8px;display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:12.5px;border:1px solid var(--line);white-space:nowrap}
   .theme svg{width:15px;height:15px}
   .topnav .right{display:flex;align-items:center}
-  @media (max-width:370px){.theme{padding:0 8px}.ib{width:34px}}
+  @media (max-width:430px){
+    .topnav{padding-inline:8px}
+    .ib{width:32px}
+    .icons .ib:has(span){padding:0 5px;gap:3px;font-size:12px}
+    .icons .ib:has(span) svg{width:16px;height:16px}
+    .theme{margin-left:2px}
+  }
+  @media (max-width:370px){
+    .brand{font-size:14px;padding-left:2px}
+    .ib{width:28px}
+    .icons .ib:has(span){padding:0 3px;gap:2px;font-size:11.5px}
+    .icons .ib:has(span) svg{width:14px;height:14px}
+    .theme{width:28px}
+  }
   /* ---- desktop: a normal wide website ---- */
   @media (min-width:760px){
     body{background:var(--screen)}
@@ -235,7 +250,8 @@
       <div class="right"><nav class="icons" aria-label="主選單">
         <a class="ib" href="../subscription/index.html" aria-label="我的標籤"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c1.2-3.6 4-5.5 7-5.5s5.8 1.9 7 5.5"/></svg></a>
         <a class="ib" href="#cal" data-nav="cal" aria-label="行事曆"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></a>
-        <a class="ib" href="#search" data-nav="search" aria-label="搜尋"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></a>
+        <a class="ib" href="#search" data-nav="search" ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><span>我要找活動</span></a>
+        <a class="ib" href="../host-submission/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2h5c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></svg><span>我要辦活動</span></a>
       </nav>
       <button class="theme" id="theme" type="button"></button>
       </div>

@@ -404,8 +404,9 @@
   function applyTheme(t) {
     document.documentElement.dataset.theme = t;
     // 按鈕顯示「按下去會切到哪個模式」
-    $("#theme").innerHTML = t === "dark" ? SUN + "淺色模式" : MOON + "深色模式";
-    $("#theme").setAttribute("aria-label", t === "dark" ? "切換成淺色模式" : "切換成深色模式");
+    $("#theme").innerHTML = t === "dark" ? SUN : MOON;
+    const label = t === "dark" ? "切換成淺色模式" : "切換成深色模式";
+    $("#theme").setAttribute("aria-label", label); $("#theme").title = label;
   }
   let theme = null;
   try { theme = localStorage.getItem(THEME_KEY); } catch (e) {}
