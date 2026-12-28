@@ -75,7 +75,9 @@ def parse_items(body: bytes) -> list[Any]:
     raise IngestError(f"JSON 最外層必須是 list 或 dict，實際是 {type(data).__name__}")
 
 
-def process_object(s3, table, bucket: str, key: str, *, context: Any = None, deadline: float | None = None) -> dict[str, Any]:
+def process_object(
+    s3, table, bucket: str, key: str, *, context: Any = None, deadline: float | None = None
+) -> dict[str, Any]:
     """匯入一個 S3 物件，回傳轉換與資料庫寫入筆數。
 
     handler 會傳入整次 invocation 共用的 deadline；直接呼叫此函式時才自行建立。
@@ -122,8 +124,13 @@ def process_object(s3, table, bucket: str, key: str, *, context: Any = None, dea
     }
     logger.info(
         "匯入完成 %s：共 %d 筆，成功 %d、跳過 %d；新增 %d、更新 %d、沒變 %d",
-        key, summary["total"], summary["converted"], summary["skipped"],
-        summary["created"], summary["updated"], summary["unchanged"],
+        key,
+        summary["total"],
+        summary["converted"],
+        summary["skipped"],
+        summary["created"],
+        summary["updated"],
+        summary["unchanged"],
         extra={"ingest": summary},
     )
     return summary

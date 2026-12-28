@@ -30,22 +30,25 @@ FIXED_NOW = datetime(2026, 11, 11, 4, 0, tzinfo=UTC)
 
 def signed_event(text: str, encoded: bool = False) -> dict:
     """產生和 API Gateway 相同形狀的事件，使用測試 channel secret 計算簽章。"""
-    body = json.dumps({
-        "destination": "Udeadbeefdeadbeefdeadbeefdeadbeef",
-        "events": [{
-            "type": "message",
-            "mode": "active",
-            "timestamp": int(datetime.now(UTC).timestamp() * 1000),
-            "webhookEventId": "01LOCALTEST0000000000000000",
-            "deliveryContext": {"isRedelivery": False},
-            "replyToken": "00000000000000000000000000000000",
-            "source": {"type": "user", "userId": "U00000000000000000000000000000000"},
-            "message": {"id": "1", "type": "text", "quoteToken": "q", "text": text},
-        }],
-    }, ensure_ascii=False)
-    signature = base64.b64encode(
-        hmac.new(SECRET.encode(), body.encode(), hashlib.sha256).digest()
-    ).decode()
+    body = json.dumps(
+        {
+            "destination": "Udeadbeefdeadbeefdeadbeefdeadbeef",
+            "events": [
+                {
+                    "type": "message",
+                    "mode": "active",
+                    "timestamp": int(datetime.now(UTC).timestamp() * 1000),
+                    "webhookEventId": "01LOCALTEST0000000000000000",
+                    "deliveryContext": {"isRedelivery": False},
+                    "replyToken": "00000000000000000000000000000000",
+                    "source": {"type": "user", "userId": "U00000000000000000000000000000000"},
+                    "message": {"id": "1", "type": "text", "quoteToken": "q", "text": text},
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+    signature = base64.b64encode(hmac.new(SECRET.encode(), body.encode(), hashlib.sha256).digest()).decode()
     return {
         "version": "2.0",
         "headers": {"X-Line-Signature": signature},
@@ -70,9 +73,12 @@ def local_services(monkeypatch, request):
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(search, "EVENTS_TABLE", "local-test-events")
-    monkeypatch.delenv("INTENT_CLASSIFIER", raising=False)   # Jev 輸入路由只用規則，不連外部服務
+    monkeypatch.delenv("INTENT_CLASSIFIER", raising=False)  # Jev 輸入路由只用規則，不連外部服務
     caches = (
-        app.get_secret, app.get_parser, app.get_line_config, app.get_query_parser,
+        app.get_secret,
+        app.get_parser,
+        app.get_line_config,
+        app.get_query_parser,
         app._build_intent_classifier,
     )
     for cached in caches:
@@ -86,7 +92,9 @@ def local_services(monkeypatch, request):
     start, _ = week_range(now)
     next_monday = start + timedelta(days=7 - start.weekday())
     matching = {
-        "title": "文學院講座", "host": "文學院", "perks": "提供便當",
+        "title": "文學院講座",
+        "host": "文學院",
+        "perks": "提供便當",
         "start_at": (next_monday + timedelta(days=1, hours=12)).isoformat(),
         "status": "published",
     }
@@ -94,19 +102,26 @@ def local_services(monkeypatch, request):
     table.query.return_value = {"Items": [matching, {**matching, "title": "管理學院講座", "host": "管理學院"}]}
     query = ActivityQuery(period="next_week", host="文學院", perks=["便當"])
 
-    with patch.object(search.boto3, "resource") as dynamodb, \
-         patch.object(app, "MessagingApi") as messaging, \
-         patch("llm.gemini_client.genai.Client") as gemini, \
-         patch("llm.azure_client.OpenAI") as azure, \
-         patch.object(search, "query_bounds", wraps=search.query_bounds) as bounds:
+    with (
+        patch.object(search.boto3, "resource") as dynamodb,
+        patch.object(app, "MessagingApi") as messaging,
+        patch("llm.gemini_client.genai.Client") as gemini,
+        patch("llm.azure_client.OpenAI") as azure,
+        patch.object(search, "query_bounds", wraps=search.query_bounds) as bounds,
+    ):
         dynamodb.return_value.Table.return_value = table
         gemini_client = gemini.return_value.__enter__.return_value
         gemini_client.models.generate_content.return_value.text = query.model_dump_json()
         azure.return_value.__enter__.return_value.responses.parse.return_value.output_parsed = query
         yield {
-            "table": table, "dynamodb": dynamodb, "messaging": messaging,
-            "gemini": gemini, "gemini_client": gemini_client, "azure": azure,
-            "bounds": bounds, "next_monday": next_monday,
+            "table": table,
+            "dynamodb": dynamodb,
+            "messaging": messaging,
+            "gemini": gemini,
+            "gemini_client": gemini_client,
+            "azure": azure,
+            "bounds": bounds,
+            "next_monday": next_monday,
         }
 
     for cached in caches:
@@ -129,7 +144,8 @@ def test_signed_lambda_query(local_services, monkeypatch, provider, encoded):
     assert "管理學院講座" not in text
     local_services["dynamodb"].assert_called_once_with("dynamodb")
     assert local_services["bounds"].call_args.args == (
-        local_services["next_monday"], local_services["next_monday"] + timedelta(days=7),
+        local_services["next_monday"],
+        local_services["next_monday"] + timedelta(days=7),
     )
     expression = local_services["table"].query.call_args.kwargs["FilterExpression"]
     assert expression.get_expression()["values"][1] == "published"
@@ -137,12 +153,15 @@ def test_signed_lambda_query(local_services, monkeypatch, provider, encoded):
 
 
 @pytest.mark.parametrize("provider", ["gemini", "azure"])
-@pytest.mark.parametrize("text", [
-    "下週文學院主辦且提供便當的活動，聯絡王小姐 test@example.org 0912-345-678 分機12345",
-    "下週文學院主辦且提供便當的活動",
-    "下週文學院主辦的活動，網址 https://example.org/?id=0912345678",
-    "有關專員培訓的講座",  # 稱謂規則會誤遮這句，查詢只遮聯絡方式
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "下週文學院主辦且提供便當的活動，聯絡王小姐 test@example.org 0912-345-678 分機12345",
+        "下週文學院主辦且提供便當的活動",
+        "下週文學院主辦的活動，網址 https://example.org/?id=0912345678",
+        "有關專員培訓的講座",  # 稱謂規則會誤遮這句，查詢只遮聯絡方式
+    ],
+)
 def test_query_uses_shared_redaction_before_provider(local_services, monkeypatch, provider, text):
     """從 LINE 入口檢查兩家 SDK 的實際輸入；全部 API 與資料庫仍使用 mock。"""
     monkeypatch.setenv("AI_PROVIDER", provider)
@@ -190,10 +209,14 @@ def test_fixed_this_week_query_reports_no_matches_without_ai(local_services):
     assert request.messages[0].text == "接下來 7 天沒有符合查詢條件的活動。"
 
 
-@pytest.mark.parametrize("local_services", [
-    datetime(2026, 11, 25, 6, tzinfo=UTC),
-    datetime(2026, 12, 29, 6, tzinfo=UTC),
-], indirect=True)
+@pytest.mark.parametrize(
+    "local_services",
+    [
+        datetime(2026, 11, 25, 6, tzinfo=UTC),
+        datetime(2026, 12, 29, 6, tzinfo=UTC),
+    ],
+    indirect=True,
+)
 def test_week_query_reads_both_months(local_services):
     """月底及年底的七天範圍都應查詢兩個月份，這不是重複查詢或備援重試。"""
     local_services["table"].query.return_value = {"Items": []}
@@ -206,15 +229,20 @@ def test_week_query_reads_both_months(local_services):
 def test_this_week_tag_query_replies_with_matching_flex_card(local_services):
     tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
     matching = {
-        "title": "職涯分享", "tags": ["講座", "抽獎"],
-        "start_at": (tomorrow + timedelta(hours=13)).isoformat(), "status": "published",
+        "title": "職涯分享",
+        "tags": ["講座", "抽獎"],
+        "start_at": (tomorrow + timedelta(hours=13)).isoformat(),
+        "status": "published",
     }
     local_services["table"].query.return_value = {
         "Items": [matching, {**matching, "title": "國際交流", "tags": ["講座"]}],
     }
-    local_services["gemini_client"].models.generate_content.return_value.text = json.dumps({
-        "period": "this_week", "tags": ["講座", "抽獎"],
-    })
+    local_services["gemini_client"].models.generate_content.return_value.text = json.dumps(
+        {
+            "period": "this_week",
+            "tags": ["講座", "抽獎"],
+        }
+    )
 
     response = app.handler(signed_event("這週有抽獎的講座嗎？"), None)
 
@@ -292,12 +320,27 @@ def test_demo_filtered_query_returns_only_matching_flex_without_ai(local_service
     tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
     start_at = (tomorrow + timedelta(hours=9)).isoformat()
     events = [
-        {"title": "生涯實體工作坊", "start_at": start_at, "host": "學務處職涯發展中心", "mode": "onsite",
-         "learning_passport_hours": [{"category": "自我探索與生涯規劃", "hours": 1}]},
-        {"title": "線上藝術講座", "start_at": start_at, "host": "文學院", "mode": "online",
-         "learning_passport_hours": [{"category": "人文藝術", "hours": 2}]},
-        {"title": "混合藝術活動", "start_at": start_at, "host": "外語中心", "mode": "hybrid",
-         "learning_passport_hours": [{"category": "人文藝術", "hours": 0}]},
+        {
+            "title": "生涯實體工作坊",
+            "start_at": start_at,
+            "host": "學務處職涯發展中心",
+            "mode": "onsite",
+            "learning_passport_hours": [{"category": "自我探索與生涯規劃", "hours": 1}],
+        },
+        {
+            "title": "線上藝術講座",
+            "start_at": start_at,
+            "host": "文學院",
+            "mode": "online",
+            "learning_passport_hours": [{"category": "人文藝術", "hours": 2}],
+        },
+        {
+            "title": "混合藝術活動",
+            "start_at": start_at,
+            "host": "外語中心",
+            "mode": "hybrid",
+            "learning_passport_hours": [{"category": "人文藝術", "hours": 0}],
+        },
     ]
     local_services["table"].query.return_value = {"Items": events}
     local_services["gemini_client"].models.generate_content.side_effect = TimeoutError()
@@ -316,24 +359,35 @@ def test_this_week_groups_matching_sessions_in_one_card(local_services):
     """同活動的多場次合併成一張卡，逐場列出時間與地點。"""
     tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
     session = {
-        "event_id": "portal-1", "activity_id": "100", "source": "crawler_portal",
-        "activity_title": "CPR 急救訓練", "title": "CPR 第一場",
+        "event_id": "portal-1",
+        "activity_id": "100",
+        "source": "crawler_portal",
+        "activity_title": "CPR 急救訓練",
+        "title": "CPR 第一場",
         "start_at": (tomorrow + timedelta(hours=9)).isoformat(),
-        "location": "第一教室", "status": "published",
+        "location": "第一教室",
+        "status": "published",
     }
     second = {
-        **session, "event_id": "portal-2", "title": "CPR 第二場",
-        "start_at": (tomorrow + timedelta(hours=14)).isoformat(), "location": "第二教室",
+        **session,
+        "event_id": "portal-2",
+        "title": "CPR 第二場",
+        "start_at": (tomorrow + timedelta(hours=14)).isoformat(),
+        "location": "第二教室",
     }
     other = {
-        **session, "event_id": "manual-1", "activity_id": None, "activity_title": None,
-        "title": "職涯分享", "start_at": (tomorrow + timedelta(days=1, hours=9)).isoformat(),
+        **session,
+        "event_id": "manual-1",
+        "activity_id": None,
+        "activity_title": None,
+        "title": "職涯分享",
+        "start_at": (tomorrow + timedelta(days=1, hours=9)).isoformat(),
         "location": None,
     }
     local_services["table"].query.return_value = {"Items": [second, other, session]}
-    local_services["gemini_client"].models.generate_content.return_value.text = (
-        ActivityQuery(period="this_week").model_dump_json()
-    )
+    local_services["gemini_client"].models.generate_content.return_value.text = ActivityQuery(
+        period="this_week"
+    ).model_dump_json()
 
     assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
@@ -363,9 +417,9 @@ def test_this_week_counts_hidden_activities_after_grouping(local_services):
     ]
     extra_session = {**events[0], "event_id": "extra-session"}
     local_services["table"].query.return_value = {"Items": [extra_session, *events]}
-    local_services["gemini_client"].models.generate_content.return_value.text = (
-        ActivityQuery(period="this_week").model_dump_json()
-    )
+    local_services["gemini_client"].models.generate_content.return_value.text = ActivityQuery(
+        period="this_week"
+    ).model_dump_json()
 
     assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
@@ -378,13 +432,17 @@ def test_this_week_counts_hidden_activities_after_grouping(local_services):
 def test_this_week_paraphrase_also_gets_flex(local_services):
     """一般活動問句由 AI 解析，篩選後用卡片呈現。"""
     tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
-    event = {"title": "線上職涯分享", "start_at": (tomorrow + timedelta(hours=9)).isoformat(),
-             "status": "published", "mode": "online"}
+    event = {
+        "title": "線上職涯分享",
+        "start_at": (tomorrow + timedelta(hours=9)).isoformat(),
+        "status": "published",
+        "mode": "online",
+    }
     onsite = {**event, "title": "實體職涯分享", "mode": "onsite"}
     local_services["table"].query.return_value = {"Items": [event, onsite]}
-    local_services["gemini_client"].models.generate_content.return_value.text = (
-        ActivityQuery(period="this_week", mode="online").model_dump_json()
-    )
+    local_services["gemini_client"].models.generate_content.return_value.text = ActivityQuery(
+        period="this_week", mode="online"
+    ).model_dump_json()
 
     assert app.handler(signed_event("我想找這週能線上參加的活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
@@ -399,9 +457,9 @@ def test_flex_rejected_falls_back_to_text(local_services):
     tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
     event = {"title": "職涯分享", "start_at": (tomorrow + timedelta(hours=9)).isoformat(), "status": "published"}
     local_services["table"].query.return_value = {"Items": [event]}
-    local_services["gemini_client"].models.generate_content.return_value.text = (
-        ActivityQuery(period="this_week").model_dump_json()
-    )
+    local_services["gemini_client"].models.generate_content.return_value.text = ActivityQuery(
+        period="this_week"
+    ).model_dump_json()
     reply_message = local_services["messaging"].return_value.reply_message
     reply_message.side_effect = [RuntimeError("400 Bad Request"), None]
 
@@ -450,12 +508,15 @@ def test_ai_failure_without_keyword_sends_retry_message(local_services):
 # ---------------------------------------------------------------------
 # Jev 輸入路由（#19）
 # ---------------------------------------------------------------------
-@pytest.mark.parametrize("text, expected", [
-    ("你好", app.WELCOME_TEXT),
-    ("哈囉～", app.WELCOME_TEXT),
-    ("怎麼用？", app.HELP_TEXT),
-    ("你好，可以做什麼？", app.HELP_TEXT),
-])
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("你好", app.WELCOME_TEXT),
+        ("哈囉～", app.WELCOME_TEXT),
+        ("怎麼用？", app.HELP_TEXT),
+        ("你好，可以做什麼？", app.HELP_TEXT),
+    ],
+)
 def test_greeting_and_help_reply_without_ai_or_database(local_services, text, expected):
     """打招呼、問用法由規則判斷，直接回固定文字，不呼叫 LLM、不查資料庫。"""
     assert app.handler(signed_event(text), None)["statusCode"] == 200
@@ -505,7 +566,7 @@ def test_jev_without_api_key_routes_with_rules_only(local_services, monkeypatch)
 
     def get_secret_without_jev(name):
         if name == "jev-api-key":
-            raise KeyError(name)       # 模擬 Parameter Store 找不到這個金鑰
+            raise KeyError(name)  # 模擬 Parameter Store 找不到這個金鑰
         return real_get_secret(name)
 
     monkeypatch.setattr(app, "get_secret", get_secret_without_jev)
@@ -533,7 +594,7 @@ def test_jev_key_failure_is_retried_on_next_message(local_services, monkeypatch)
 
     assert app.get_intent_classifier() is None
     assert app.get_intent_classifier() is not None
-    assert app.get_intent_classifier() is app.get_intent_classifier()   # 成功後才快取
+    assert app.get_intent_classifier() is app.get_intent_classifier()  # 成功後才快取
     assert len(attempts) == 2
 
 
@@ -580,8 +641,13 @@ def test_open_registration_query_lists_only_open_sessions_without_ai(local_servi
     """問卷：「問這週有什麼活動可能已經截止」→ 只列還能報名的，下個月的也查得到。"""
     upcoming_items(
         local_services,
-        session("下個月工作坊", 20, registration_status="open",
-                registration_start="2026-11-01T12:00:00+08:00", registration_end="2026-12-01T12:00:00+08:00"),
+        session(
+            "下個月工作坊",
+            20,
+            registration_status="open",
+            registration_start="2026-11-01T12:00:00+08:00",
+            registration_end="2026-12-01T12:00:00+08:00",
+        ),
         session("已截止講座", 2, registration_status="closed"),
         session("額滿說明會", 3, registration_status="open", capacity=30, registered_count=30),
     )
@@ -592,7 +658,7 @@ def test_open_registration_query_lists_only_open_sessions_without_ai(local_servi
     assert "已截止講座" not in reply and "額滿說明會" not in reply
     assert "接下來 30 天開放報名中" in reply
     local_services["gemini"].assert_not_called()
-    assert local_services["table"].query.call_count == 2    # 11 月與 12 月
+    assert local_services["table"].query.call_count == 2  # 11 月與 12 月
 
 
 def test_newly_listed_query_without_ai(local_services):
@@ -620,13 +686,19 @@ def test_open_registration_with_no_match_says_so(local_services):
 
 def test_llm_parsed_registration_condition_is_applied(local_services):
     """LLM 解析出「這週」＋「還能報名」時，只查本週並套用報名狀態。"""
-    local_services["table"].query.return_value = {"Items": [
-        session("本週開放", 1, registration_status="open", registration_end="2026-11-20T12:00:00+08:00"),
-        session("本週截止", 2, registration_status="closed"),
-    ]}
-    local_services["gemini_client"].models.generate_content.return_value.text = json.dumps({
-        "period": "this_week", "tags": ["講座"], "registration_open": True,
-    })
+    local_services["table"].query.return_value = {
+        "Items": [
+            session("本週開放", 1, registration_status="open", registration_end="2026-11-20T12:00:00+08:00"),
+            session("本週截止", 2, registration_status="closed"),
+        ]
+    }
+    local_services["gemini_client"].models.generate_content.return_value.text = json.dumps(
+        {
+            "period": "this_week",
+            "tags": ["講座"],
+            "registration_open": True,
+        }
+    )
     for item in local_services["table"].query.return_value["Items"]:
         item["tags"] = ["講座"]
 

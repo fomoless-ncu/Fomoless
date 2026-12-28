@@ -41,15 +41,17 @@ body = json.dumps(
 )
 signature = base64.b64encode(hmac.new(secret.encode(), body.encode(), hashlib.sha256).digest()).decode()
 
-print(json.dumps(
-    {
-        "version": "2.0",
-        "routeKey": "POST /webhook",
-        "rawPath": "/webhook",
-        "headers": {"content-type": "application/json", "x-line-signature": signature},
-        "body": body,
-        "isBase64Encoded": False,
-    },
-    ensure_ascii=False,
-    indent=2,
-))
+print(
+    json.dumps(
+        {
+            "version": "2.0",
+            "routeKey": "POST /webhook",
+            "rawPath": "/webhook",
+            "headers": {"content-type": "application/json", "x-line-signature": signature},
+            "body": body,
+            "isBase64Encoded": False,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+)

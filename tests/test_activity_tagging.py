@@ -202,14 +202,16 @@ def test_azure_tagger_request_response_and_usage():
             output_parsed=expected,
             usage=SimpleNamespace(input_tokens=500, output_tokens=80, total_tokens=580),
         )
-        tagger = ActivityTagger(AzureLLMClient(
-            base_url="https://example.test/openai/v1/",
-            api_key="test-key",
-            deployment="gpt-5-mini",
-            timeout=25.0,
-            max_output_tokens=4096,
-            reasoning_effort="low",
-        ))
+        tagger = ActivityTagger(
+            AzureLLMClient(
+                base_url="https://example.test/openai/v1/",
+                api_key="test-key",
+                deployment="gpt-5-mini",
+                timeout=25.0,
+                max_output_tokens=4096,
+                reasoning_effort="low",
+            )
+        )
         assert isinstance(tagger, ActivityTagger)
         result = tagger.tag(req)
         assert result == expected
@@ -243,7 +245,9 @@ def test_gemini_tagger_request_response_and_usage():
                 total_token_count=485,
             ),
         )
-        tagger = ActivityTagger(GeminiLLMClient(api_key="test-key", model="gemini-3.1-flash-lite", timeout=20.0, max_output_tokens=4096))
+        tagger = ActivityTagger(
+            GeminiLLMClient(api_key="test-key", model="gemini-3.1-flash-lite", timeout=20.0, max_output_tokens=4096)
+        )
         assert isinstance(tagger, ActivityTagger)
         result = tagger.tag(req)
         assert result == expected
@@ -344,7 +348,13 @@ def test_experiment_runner_only_calls_llm_for_untagged_and_evaluates():
 
     # 模擬人工標註評估
     annotated = [
-        {"event_id": "1", "title": "A", "llm_called": "yes", "final_tags": "身心健康、餐點、人文藝術", "manual_tags": "身心健康、講座"},
+        {
+            "event_id": "1",
+            "title": "A",
+            "llm_called": "yes",
+            "final_tags": "身心健康、餐點、人文藝術",
+            "manual_tags": "身心健康、講座",
+        },
         {"event_id": "2", "title": "B", "llm_called": "yes", "final_tags": "", "manual_tags": "無"},
         {"event_id": "3", "title": "C", "llm_called": "yes", "final_tags": "電影", "manual_tags": ""},  # 空白略過
     ]
@@ -354,4 +364,3 @@ def test_experiment_runner_only_calls_llm_for_untagged_and_evaluates():
     assert metrics.micro_precision == pytest.approx(0.5)
     assert metrics.micro_recall == pytest.approx(0.5)
     assert metrics.exact_match_rate == pytest.approx(0.5)
-

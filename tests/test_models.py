@@ -121,11 +121,15 @@ def test_unknown_field_rejected():
 
 
 def test_dynamo_roundtrip():
-    e = Event(**base(
-        learning_passport_hours=[{"category": "院週會", "hours": 2}],
-        soft_skill_hours=[{"category": "批判思考", "hours": 0.66}],
-        capacity=120, registered_count=7, status=Status.PUBLISHED,
-    ))
+    e = Event(
+        **base(
+            learning_passport_hours=[{"category": "院週會", "hours": 2}],
+            soft_skill_hours=[{"category": "批判思考", "hours": 0.66}],
+            capacity=120,
+            registered_count=7,
+            status=Status.PUBLISHED,
+        )
+    )
     item = e.to_dynamo_item()
     assert item["month"] == "2026-11"
     assert item["soft_skill_hours"][0]["hours"] == Decimal("0.66")
@@ -167,16 +171,18 @@ def test_empty_tags_allowed():
 
 
 def test_new_optional_fields_populated_and_dynamo_roundtrip():
-    e = Event(**base(
-        session_id="115A03001",
-        activity_title="前瞻系列講座",
-        image_urls=["https://example.com/poster.jpg"],
-        registration_status=RegistrationStatus.OPEN,
-        sdgs_tags=["SDG 4 優質教育"],
-        hour_tags=[{"category": "自我探索與生涯規劃", "hours": 2.0}],
-        views=150,
-        scraped_at="2026-11-12T10:00:00+08:00",
-    ))
+    e = Event(
+        **base(
+            session_id="115A03001",
+            activity_title="前瞻系列講座",
+            image_urls=["https://example.com/poster.jpg"],
+            registration_status=RegistrationStatus.OPEN,
+            sdgs_tags=["SDG 4 優質教育"],
+            hour_tags=[{"category": "自我探索與生涯規劃", "hours": 2.0}],
+            views=150,
+            scraped_at="2026-11-12T10:00:00+08:00",
+        )
+    )
     assert e.session_id == "115A03001"
     assert e.activity_title == "前瞻系列講座"
     assert str(e.image_urls[0]) == "https://example.com/poster.jpg"
@@ -202,23 +208,26 @@ def test_registration_status_values():
 
 
 def test_content_hash_excludes_volatile_fields():
-    e1 = Event(**base(
-        created_at="2026-11-01T10:00:00+08:00",
-        updated_at="2026-11-01T10:00:00+08:00",
-        scraped_at="2026-11-01T10:00:00+08:00",
-        views=10,
-    ))
+    e1 = Event(
+        **base(
+            created_at="2026-11-01T10:00:00+08:00",
+            updated_at="2026-11-01T10:00:00+08:00",
+            scraped_at="2026-11-01T10:00:00+08:00",
+            views=10,
+        )
+    )
     assert e1.content_hash is None
 
-    e2 = Event(**base(
-        created_at="2026-11-02T12:00:00+08:00",
-        updated_at="2026-11-02T12:00:00+08:00",
-        scraped_at="2026-11-02T12:00:00+08:00",
-        views=999,
-        content_hash="stale-hash",
-    ))
+    e2 = Event(
+        **base(
+            created_at="2026-11-02T12:00:00+08:00",
+            updated_at="2026-11-02T12:00:00+08:00",
+            scraped_at="2026-11-02T12:00:00+08:00",
+            views=999,
+            content_hash="stale-hash",
+        )
+    )
     assert e1.compute_content_hash() == e2.compute_content_hash()
 
     e3 = Event(**base(title="改過標題"))
     assert e1.compute_content_hash() != e3.compute_content_hash()
-

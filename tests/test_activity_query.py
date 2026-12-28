@@ -179,12 +179,14 @@ def test_azure_returns_expanded_query(expected_query):
         client = factory.return_value.__enter__.return_value
         # 指定 SDK 已解析的結果，後續 parser.parse() 應將它傳回。
         client.responses.parse.return_value.output_parsed = expected_query
-        parser = ActivityQueryParser(AzureLLMClient(
-            base_url="https://example.test/openai/v1/",
-            api_key="test-key",
-            deployment="test-deployment",
-            timeout=8.0,
-        ))
+        parser = ActivityQueryParser(
+            AzureLLMClient(
+                base_url="https://example.test/openai/v1/",
+                api_key="test-key",
+                deployment="test-deployment",
+                timeout=8.0,
+            )
+        )
 
         assert parser.parse("下週文學院學士班主辦的活動") == expected_query
         arguments = client.responses.parse.call_args.kwargs
@@ -197,12 +199,14 @@ def test_azure_rejects_missing_parsed_response():
     with patch("llm.azure_client.OpenAI") as factory:
         client = factory.return_value.__enter__.return_value
         client.responses.parse.return_value.output_parsed = None
-        parser = ActivityQueryParser(AzureLLMClient(
-            base_url="https://example.test/openai/v1/",
-            api_key="test-key",
-            deployment="test-deployment",
-            timeout=8.0,
-        ))
+        parser = ActivityQueryParser(
+            AzureLLMClient(
+                base_url="https://example.test/openai/v1/",
+                api_key="test-key",
+                deployment="test-deployment",
+                timeout=8.0,
+            )
+        )
 
         with pytest.raises(ValueError):
             parser.parse("下週活動")

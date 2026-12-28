@@ -40,32 +40,35 @@ class FakeClassifier(IntentClassifier):
 # ---------------------------------------------------------------------
 # 規則：明確的訊息不需要問 Jev
 # ---------------------------------------------------------------------
-@pytest.mark.parametrize("text, expected", [
-    # 打招呼：整句比對，忽略標點、emoji、全半形與大小寫
-    ("你好", "greeting"),
-    ("您好！", "greeting"),
-    ("Hello~", "greeting"),
-    ("ＨＩ", "greeting"),
-    ("哈囉～", "greeting"),
-    ("嗨嗨😀", "greeting"),
-    ("早安", "greeting"),
-    # 問用法
-    ("怎麼用？", "help"),
-    ("使用說明", "help"),
-    ("你可以做什麼", "help"),
-    ("HELP", "help"),
-    ("你好，怎麼用？", "help"),      # 打招呼加問用法 → 使用說明
-    ("👍", "help"),                  # 只有 emoji → 使用說明
-    # 有明顯活動字詞：直接走活動查詢
-    ("這週有講座嗎？", "activity_query"),
-    ("你好，這週有講座嗎？", "activity_query"),   # 打招呼加查詢 → 查詢優先
-    ("下週有餐點的活動嗎", "activity_query"),
-    ("有人文藝術時數的活動嗎", "activity_query"),
-    ("職涯相關的講座", "activity_query"),
-    ("大一CPR 什麼時候", "activity_query"),    # TAG_CATALOG 的標籤
-    ("有說明會嗎", "activity_query"),          # 「說明會」不是「說明」
-    ("學習護照還差兩小時", "activity_query"),
-])
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # 打招呼：整句比對，忽略標點、emoji、全半形與大小寫
+        ("你好", "greeting"),
+        ("您好！", "greeting"),
+        ("Hello~", "greeting"),
+        ("ＨＩ", "greeting"),
+        ("哈囉～", "greeting"),
+        ("嗨嗨😀", "greeting"),
+        ("早安", "greeting"),
+        # 問用法
+        ("怎麼用？", "help"),
+        ("使用說明", "help"),
+        ("你可以做什麼", "help"),
+        ("HELP", "help"),
+        ("你好，怎麼用？", "help"),  # 打招呼加問用法 → 使用說明
+        ("👍", "help"),  # 只有 emoji → 使用說明
+        # 有明顯活動字詞：直接走活動查詢
+        ("這週有講座嗎？", "activity_query"),
+        ("你好，這週有講座嗎？", "activity_query"),  # 打招呼加查詢 → 查詢優先
+        ("下週有餐點的活動嗎", "activity_query"),
+        ("有人文藝術時數的活動嗎", "activity_query"),
+        ("職涯相關的講座", "activity_query"),
+        ("大一CPR 什麼時候", "activity_query"),  # TAG_CATALOG 的標籤
+        ("有說明會嗎", "activity_query"),  # 「說明會」不是「說明」
+        ("學習護照還差兩小時", "activity_query"),
+    ],
+)
 def test_rules_decide_obvious_messages_without_jev(text, expected):
     classifier = FakeClassifier()
 
@@ -147,10 +150,14 @@ def test_logs_never_contain_user_text(caplog):
 def jev_response(choice="unrelated", confidence=0.91):
     body = {
         "model": "jev-1.14.0",
-        "answers": {"intent": {
-            "type": "choice", "choice": choice, "confidence": confidence,
-            "probabilities": {intent: 0.0 for intent in INTENTS},
-        }},
+        "answers": {
+            "intent": {
+                "type": "choice",
+                "choice": choice,
+                "confidence": confidence,
+                "probabilities": {intent: 0.0 for intent in INTENTS},
+            }
+        },
         "usage": {"input_tokens": 300, "output_tokens": 0},
     }
     response = MagicMock()
@@ -161,7 +168,10 @@ def jev_response(choice="unrelated", confidence=0.91):
 
 def test_jev_request_format_and_answer():
     classifier = JevIntentClassifier(
-        api_key=" test-key ", endpoint="https://example.test/decide", model="jev-test", timeout=1.2,
+        api_key=" test-key ",
+        endpoint="https://example.test/decide",
+        model="jev-test",
+        timeout=1.2,
     )
 
     with patch.object(jev_router.urllib.request, "urlopen", return_value=jev_response()) as urlopen:
@@ -175,11 +185,11 @@ def test_jev_request_format_and_answer():
     assert request.get_header("Authorization") == "Bearer test-key"
     body = json.loads(request.data.decode("utf-8"))
     assert body["model"] == "jev-test"
-    assert "0912345678" not in body["state"]["message"]   # 送出前遮蔽聯絡方式
+    assert "0912345678" not in body["state"]["message"]  # 送出前遮蔽聯絡方式
     assert body["state"]["message"].startswith("幫我寫作業")
     question = body["questions"]["intent"]
     assert question["type"] == "choice"
-    assert tuple(question["criteria"]) == INTENTS          # 活動查詢放第一個
+    assert tuple(question["criteria"]) == INTENTS  # 活動查詢放第一個
 
 
 def test_jev_rejects_unknown_choice():
@@ -238,6 +248,7 @@ def test_period_word_alone_is_left_to_jev(text):
 
 def test_classifier_provider_is_not_called_when_rules_decide():
     """傳入取得分類器的函式時，規則判斷得出來就不建立分類器（不讀金鑰）。"""
+
     def provider():
         raise AssertionError("規則已經判斷出來，不應建立分類器")
 

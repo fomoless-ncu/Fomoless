@@ -166,9 +166,7 @@ def format_evidences(merged: MergedTaggingResult) -> str:
 
 
 def format_dropped(merged: MergedTaggingResult) -> str:
-    return " | ".join(
-        f"{item.tag}({item.reason}):「{item.evidence}」" for item in merged.dropped
-    )
+    return " | ".join(f"{item.tag}({item.reason}):「{item.evidence}」" for item in merged.dropped)
 
 
 @dataclass

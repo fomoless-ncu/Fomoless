@@ -11,6 +11,7 @@ from .client import LLMClient
 
 logger = logging.getLogger(__name__)
 
+
 # 查詢條件對應 shared/models.py 已定義的活動資料。
 class ActivityQuery(BaseModel):
     """從使用者自然語言解析出的活動查詢條件。"""
@@ -64,7 +65,7 @@ class ActivityQuery(BaseModel):
         只看到錯誤訊息，所以先把半形斜線轉全形，其餘目錄外的標籤記 log 後略過。
         """
         if not isinstance(tags, list):
-            return tags     # 型別錯誤交給 Pydantic 的嚴格檢查
+            return tags  # 型別錯誤交給 Pydantic 的嚴格檢查
         known: list[str] = []
         for tag in tags:
             if not isinstance(tag, str):
@@ -77,6 +78,7 @@ class ActivityQuery(BaseModel):
                 logger.warning("Ignored tag outside TAG_CATALOG: %s", tag)
         return known
 
+
 class ActivityQueryParser:
     """把學生的文字解析成 ActivityQuery。換供應商只要換傳進來的 LLMClient。"""
 
@@ -86,6 +88,7 @@ class ActivityQueryParser:
     def parse(self, text: str) -> ActivityQuery:
         """將使用者文字轉成活動查詢條件；失敗時拋出例外，由呼叫端退回關鍵字備援。"""
         return self.llm.structured(instructions=QUERY_PROMPT, input=text, schema=ActivityQuery)
+
 
 QUERY_PROMPT = """
 你是 FomoLess 校內活動查詢的條件解析器。

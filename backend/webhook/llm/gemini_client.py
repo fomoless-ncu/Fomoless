@@ -29,7 +29,7 @@ class GeminiLLMClient(LLMClient):
             # Gemini 伺服器要求期限至少 10 秒；用戶端仍在 timeout 秒後放棄
             headers={"X-Server-Timeout": str(max(10, int(self.timeout) + 5))},
             timeout=int(self.timeout * 1000),
-            retry_options=types.HttpRetryOptions(attempts=1),   # 不重試，失敗交給任務層退回
+            retry_options=types.HttpRetryOptions(attempts=1),  # 不重試，失敗交給任務層退回
         )
         with genai.Client(api_key=self.api_key, http_options=options) as client:
             response = client.models.generate_content(

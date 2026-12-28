@@ -35,7 +35,7 @@ class AzureLLMClient(LLMClient):
             "instructions": instructions,
             "input": input,
             "text_format": schema,
-            "store": False,             # 不讓 Azure 保存請求內容
+            "store": False,  # 不讓 Azure 保存請求內容
         }
         if self.max_output_tokens is not None:
             request["max_output_tokens"] = self.max_output_tokens

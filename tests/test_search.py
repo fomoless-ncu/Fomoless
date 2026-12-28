@@ -98,14 +98,17 @@ def test_perk_tag_matching(tag, event, expected):
 # ---------------------------------------------------------------------
 # #47 開放報名中與新上架
 # ---------------------------------------------------------------------
-NOW = datetime(2026, 12, 4, 4, 0, tzinfo=UTC)   # 台北 12/4 12:00
+NOW = datetime(2026, 12, 4, 4, 0, tzinfo=UTC)  # 台北 12/4 12:00
 
 
 def open_event(**overrides):
     """報名中、還有名額、報名期間包含現在的場次。"""
     event = {
-        "title": "開放報名", "registration_method": "portal", "registration_status": "open",
-        "capacity": 50, "registered_count": 10,
+        "title": "開放報名",
+        "registration_method": "portal",
+        "registration_status": "open",
+        "capacity": 50,
+        "registered_count": 10,
         "registration_start": "2026-11-20T12:00:00+08:00",
         "registration_end": "2026-12-10T12:00:00+08:00",
     }
@@ -129,8 +132,14 @@ def open_event(**overrides):
         # 爬蟲找不到報名按鈕時也標 none：明確截止或額滿的仍要排除
         ({"title": "免報名但已截止", "registration_method": "none", "registration_status": "closed"}, False),
         ({"title": "免報名但已額滿", "registration_method": "none", "capacity": 50, "registered_count": 50}, False),
-        ({"title": "免報名但截止時間已過", "registration_method": "none",
-          "registration_end": "2026-12-04T11:59:00+08:00"}, False),
+        (
+            {
+                "title": "免報名但截止時間已過",
+                "registration_method": "none",
+                "registration_end": "2026-12-04T11:59:00+08:00",
+            },
+            False,
+        ),
         # 沒有狀態時，要有明確的報名期間才算
         (open_event(registration_status=None), True),
         (open_event(registration_status=None, registration_end=None), False),
@@ -152,8 +161,8 @@ def test_is_registration_open(event, expected):
     ("created_at", "expected"),
     [
         ("2026-12-03T09:00:00+08:00", True),
-        ("2026-11-27T12:00:00+08:00", True),    # 剛好 7 天
-        ("2026-11-27T11:59:00+08:00", False),   # 超過 7 天
+        ("2026-11-27T12:00:00+08:00", True),  # 剛好 7 天
+        ("2026-11-27T11:59:00+08:00", False),  # 超過 7 天
         (None, False),
         ("壞掉的時間", False),
     ],
@@ -179,7 +188,7 @@ def test_filter_events_combines_registration_and_listing():
     assert titles(registration_open=True) == ["新且開放", "舊但開放"]
     assert titles(newly_listed=True) == ["新且開放", "新但截止"]
     assert titles(registration_open=True, newly_listed=True) == ["新且開放"]
-    assert titles() == ["新且開放", "舊但開放", "新但截止"]    # 沒指定就不限
+    assert titles() == ["新且開放", "舊但開放", "新但截止"]  # 沒指定就不限
 
 
 def test_upcoming_queries_30_days_across_months_and_all_pages(monkeypatch):
@@ -188,7 +197,7 @@ def test_upcoming_queries_30_days_across_months_and_all_pages(monkeypatch):
 
     import search
 
-    now = datetime(2026, 12, 20, 4, 0, tzinfo=UTC)   # 12/20～1/18
+    now = datetime(2026, 12, 20, 4, 0, tzinfo=UTC)  # 12/20～1/18
     table = Mock()
     table.query.side_effect = [
         {"Items": [{"title": "十二月第一頁", "start_at": "2026-12-21T10:00:00+08:00"}], "LastEvaluatedKey": {"k": 1}},

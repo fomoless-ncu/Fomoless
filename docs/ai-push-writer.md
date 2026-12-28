@@ -93,8 +93,7 @@ def generate_push(
     now: datetime,
     writer: ActivityPushWriter | None = None,
     candidate_limit: int = 5,
-) -> PushResult:
-    ...
+) -> PushResult: ...
 ```
 
 | 參數                | 說明                                                                                                                |

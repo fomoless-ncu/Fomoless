@@ -42,8 +42,8 @@ INTENTS: tuple[str, ...] = get_args(Intent)
 
 DEFAULT_JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone"
 DEFAULT_JEV_MODEL = "jev-latest"
-DEFAULT_TIMEOUT_SECONDS = 1.5   # 學生在等回覆，Jev 正常是幾百毫秒，超過就放棄改走活動查詢
-DEFAULT_MIN_CONFIDENCE = 0.6    # 低於這個信心值就不採用 Jev 的判斷
+DEFAULT_TIMEOUT_SECONDS = 1.5  # 學生在等回覆，Jev 正常是幾百毫秒，超過就放棄改走活動查詢
+DEFAULT_MIN_CONFIDENCE = 0.6  # 低於這個信心值就不採用 Jev 的判斷
 
 
 @dataclass(frozen=True)
@@ -75,40 +75,96 @@ def normalize(text: str) -> str:
 
 
 # 整句只有這些內容才算打招呼／問用法；句子裡還有別的內容就交給後面判斷
-GREETINGS = frozenset(map(normalize, (
-    "你好", "您好", "你好啊", "哈囉", "哈嘍", "哈摟", "哈囉你好", "嗨", "嗨嗨", "嗨你好",
-    "安安", "早安", "午安", "晚安", "早", "hi", "hello", "hey", "yo",
-)))
-HELP_PHRASES = frozenset(map(normalize, (
-    "怎麼用", "要怎麼用", "怎麼使用", "如何使用", "使用說明", "使用方式", "說明", "教學",
-    "幫助", "help", "功能", "有什麼功能", "你會做什麼", "你可以做什麼", "你能做什麼",
-    "可以做什麼", "能做什麼",
-    "可以問什麼", "要怎麼問", "怎麼問", "怎麼查", "怎麼查詢", "指令",
-)))
+GREETINGS = frozenset(
+    map(
+        normalize,
+        (
+            "你好",
+            "您好",
+            "你好啊",
+            "哈囉",
+            "哈嘍",
+            "哈摟",
+            "哈囉你好",
+            "嗨",
+            "嗨嗨",
+            "嗨你好",
+            "安安",
+            "早安",
+            "午安",
+            "晚安",
+            "早",
+            "hi",
+            "hello",
+            "hey",
+            "yo",
+        ),
+    )
+)
+HELP_PHRASES = frozenset(
+    map(
+        normalize,
+        (
+            "怎麼用",
+            "要怎麼用",
+            "怎麼使用",
+            "如何使用",
+            "使用說明",
+            "使用方式",
+            "說明",
+            "教學",
+            "幫助",
+            "help",
+            "功能",
+            "有什麼功能",
+            "你會做什麼",
+            "你可以做什麼",
+            "你能做什麼",
+            "可以做什麼",
+            "能做什麼",
+            "可以問什麼",
+            "要怎麼問",
+            "怎麼問",
+            "怎麼查",
+            "怎麼查詢",
+            "指令",
+        ),
+    )
+)
 
 # 出現這些字詞就一定是在問活動，不用再問 Jev。
 # 期間詞（本週、下週、今天、週末）單獨出現不算：「下週天氣如何」不是在問活動，交給 Jev 判斷。
 # 「下週有講座嗎」有「講座」，仍然直接走活動查詢。
 _ACTIVITY_WORDS = (
-    "活動", "講座", "演講", "工作坊", "說明會", "時數", "學習護照", "報名", "名額",
-    "便當", "餐點", "點心", "抽獎", "贈品",
+    "活動",
+    "講座",
+    "演講",
+    "工作坊",
+    "說明會",
+    "時數",
+    "學習護照",
+    "報名",
+    "名額",
+    "便當",
+    "餐點",
+    "點心",
+    "抽獎",
+    "贈品",
 )
-ACTIVITY_SIGNALS = tuple(dict.fromkeys(
-    normalize(word) for word in (*_ACTIVITY_WORDS, *TAG_CATALOG) if normalize(word)
-))
+ACTIVITY_SIGNALS = tuple(dict.fromkeys(normalize(word) for word in (*_ACTIVITY_WORDS, *TAG_CATALOG) if normalize(word)))
 
 
 def rule_intent(text: str) -> Intent | None:
     """用規則判斷意圖；判斷不出來回傳 None。"""
     normalized = normalize(text)
     if not normalized:
-        return "help"                     # 只有貼圖文字、emoji、標點：回使用說明
+        return "help"  # 只有貼圖文字、emoji、標點：回使用說明
     if normalized in HELP_PHRASES:
         return "help"
     if normalized in GREETINGS:
         return "greeting"
-    for greeting in GREETINGS:            # 「你好，怎麼用？」：打招呼加問用法，回使用說明
-        if normalized.startswith(greeting) and normalized[len(greeting):] in HELP_PHRASES:
+    for greeting in GREETINGS:  # 「你好，怎麼用？」：打招呼加問用法，回使用說明
+        if normalized.startswith(greeting) and normalized[len(greeting) :] in HELP_PHRASES:
             return "help"
     if any(signal in normalized for signal in ACTIVITY_SIGNALS):
         return "activity_query"
@@ -172,10 +228,7 @@ INTENT_CRITERIA = {
     ),
     "help": "Asks how to use the bot or what it can do (e.g. 怎麼用、你可以幫我做什麼).",
     "greeting": "Only greets or makes small talk, with no request (e.g. 你好、嗨、早安、謝謝).",
-    "unrelated": (
-        "Asks for something unrelated to campus activities "
-        "(e.g. 幫我寫作業、今天天氣如何、講個笑話)."
-    ),
+    "unrelated": ("Asks for something unrelated to campus activities (e.g. 幫我寫作業、今天天氣如何、講個笑話)."),
 }
 
 
@@ -208,7 +261,7 @@ class JevIntentClassifier(IntentClassifier):
         """送出的內容只有遮蔽過的訊息，不含 LINE userId 等身分資料。"""
         return {
             "model": self.model,
-            "state": {"message": redact_contacts(text) or ""},   # 只遮信箱、電話、分機，同 LLM 解析
+            "state": {"message": redact_contacts(text) or ""},  # 只遮信箱、電話、分機，同 LLM 解析
             "questions": {
                 "intent": {
                     "type": "choice",

@@ -72,12 +72,15 @@ def test_zero_passport_hours_are_hidden():
     assert not any("人文藝術" in text for text in texts)
 
 
-@pytest.mark.parametrize("url", [
-    "https://example.com/" + "a" * 1000,          # 超過 1000 字
-    "https://example.com/活動",                     # 非 ASCII
-    "https://example.com/a b",                      # 含空白
-    "javascript:alert(1)",                          # 非 http(s)
-])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/" + "a" * 1000,  # 超過 1000 字
+        "https://example.com/活動",  # 非 ASCII
+        "https://example.com/a b",  # 含空白
+        "javascript:alert(1)",  # 非 http(s)
+    ],
+)
 def test_invalid_url_omits_button(url):
     """LINE 不接受的網址不放按鈕，避免整則回覆被拒（行事曆按鈕不受影響）。"""
     card = card_of(base_event(info_url=url))

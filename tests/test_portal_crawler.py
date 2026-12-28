@@ -99,8 +99,15 @@ def _record(monkeypatch, html: str) -> dict:
 
     monkeypatch.setattr(pac, "fetch", lambda session, url: FakeResponse())
     detail = pac.scrape_detail(None, "https://example.test/activity/1")[0]
-    item = {"activity_id": "1", "title": "測試活動", "list_status": "報名中",
-            "views": 0, "sdgs_tag": [], "images": [], "url": "https://example.test/activity/1"}
+    item = {
+        "activity_id": "1",
+        "title": "測試活動",
+        "list_status": "報名中",
+        "views": 0,
+        "sdgs_tag": [],
+        "images": [],
+        "url": "https://example.test/activity/1",
+    }
     return pac.build_record(item, detail)
 
 
@@ -109,9 +116,13 @@ FORM = "https://forms.gle/abc123"
 
 def test_portal_link_button_with_form_in_content_is_portal(monkeypatch):
     # 2417 的情況：有 Portal 報名按鈕（<a class="btn">），內文也有校外表單 → 學生走 Portal
-    rec = _record(monkeypatch, _detail_html(
-        button='<a href="/activity/5673/edit" type="button" class="btn btn-primary">報名</a>',
-        activity_desc=f"校外人士請填表單 {FORM}"))
+    rec = _record(
+        monkeypatch,
+        _detail_html(
+            button='<a href="/activity/5673/edit" type="button" class="btn btn-primary">報名</a>',
+            activity_desc=f"校外人士請填表單 {FORM}",
+        ),
+    )
     assert rec["registration_method"] == "portal"
     assert rec["registration_url"] is None
     assert rec["register_button"] == "報名"
@@ -133,8 +144,7 @@ def test_no_button_with_form_is_external(monkeypatch):
 
 def test_session_form_link_preferred_over_activity(monkeypatch):
     session_form = "https://forms.gle/session999"
-    rec = _record(monkeypatch, _detail_html(session_desc=f"本場表單 {session_form}",
-                                            activity_desc=f"總表單 {FORM}"))
+    rec = _record(monkeypatch, _detail_html(session_desc=f"本場表單 {session_form}", activity_desc=f"總表單 {FORM}"))
     assert rec["registration_url"] == session_form
 
 

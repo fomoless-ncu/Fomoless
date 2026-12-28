@@ -37,12 +37,12 @@ def now_taipei() -> datetime:
 class Category(str, Enum):
     """標籤的後端類別（訂閱標籤 v1，#26）。用於統計與判斷活動屬於哪個區塊，訂閱配對只比對標籤。"""
 
-    CREDIT_HOURS = "credit_hours"                  # 學習護照時數
-    FREE_PERKS = "free_perks"                      # 免費福利
-    CAREER = "career"                              # 職涯成長（主題）
-    ENTERTAINMENT_OTHER = "entertainment_other"    # 娛樂與其他（主題）
-    FORMAT = "format"                              # 活動形式：講座、工作坊…，兩個區塊共用
-    CLUB = "club"                                  # 社團活動（6 大性質）
+    CREDIT_HOURS = "credit_hours"  # 學習護照時數
+    FREE_PERKS = "free_perks"  # 免費福利
+    CAREER = "career"  # 職涯成長（主題）
+    ENTERTAINMENT_OTHER = "entertainment_other"  # 娛樂與其他（主題）
+    FORMAT = "format"  # 活動形式：講座、工作坊…，兩個區塊共用
+    CLUB = "club"  # 社團活動（6 大性質）
 
 
 CATEGORY_LABELS: dict[Category, str] = {
@@ -56,31 +56,31 @@ CATEGORY_LABELS: dict[Category, str] = {
 
 
 class Mode(str, Enum):
-    ONSITE = "onsite"    # 實體
-    ONLINE = "online"    # 線上
-    HYBRID = "hybrid"    # 實體 + 線上
+    ONSITE = "onsite"  # 實體
+    ONLINE = "online"  # 線上
+    HYBRID = "hybrid"  # 實體 + 線上
 
 
 class Source(str, Enum):
-    NCU_API = "ncu_api"                    # 電算中心活動 API（最終資料來源）
-    CRAWLER_OSA = "crawler_osa"            # 課外組網站爬蟲（過渡期）
-    CRAWLER_PORTAL = "crawler_portal"      # Portal 活動頁爬蟲（過渡期）
-    HOST_SUBMISSION = "host_submission"    # 主辦方投稿
+    NCU_API = "ncu_api"  # 電算中心活動 API（最終資料來源）
+    CRAWLER_OSA = "crawler_osa"  # 課外組網站爬蟲（過渡期）
+    CRAWLER_PORTAL = "crawler_portal"  # Portal 活動頁爬蟲（過渡期）
+    HOST_SUBMISSION = "host_submission"  # 主辦方投稿
     EXTENSION_NCUTALK = "extension_ncutalk"  # NCU TALK 擴充功能
-    MANUAL = "manual"                      # 團隊手動登錄
+    MANUAL = "manual"  # 團隊手動登錄
 
 
 class Status(str, Enum):
-    DRAFT = "draft"          # 草稿，待人工確認（AI 預填、擴充功能擷取）
+    DRAFT = "draft"  # 草稿，待人工確認（AI 預填、擴充功能擷取）
     PUBLISHED = "published"  # 已發布，學生看得到、會被推播
     CANCELLED = "cancelled"  # 已取消
     POSTPONED = "postponed"  # 延期
 
 
 class RegistrationMethod(str, Enum):
-    PORTAL = "portal"        # Portal 活動報名系統
-    EXTERNAL = "external"    # 外部連結（例如 Google 表單）
-    NONE = "none"            # 免報名，可逕行參加
+    PORTAL = "portal"  # Portal 活動報名系統
+    EXTERNAL = "external"  # 外部連結（例如 Google 表單）
+    NONE = "none"  # 免報名，可逕行參加
 
 
 class RegistrationStatus(str, Enum):
@@ -100,9 +100,9 @@ class RegistrationStatus(str, Enum):
 class PassportCondition(str, Enum):
     """學習護照認證條件。"""
 
-    SIGN_IN = "sign_in"      # 簽到
-    SIGN_OUT = "sign_out"    # 簽退
-    BOTH = "both"            # 簽到 + 簽退
+    SIGN_IN = "sign_in"  # 簽到
+    SIGN_OUT = "sign_out"  # 簽退
+    BOTH = "both"  # 簽到 + 簽退
     OTHER = "other"
 
 
@@ -116,7 +116,7 @@ LEARNING_PASSPORT_CATEGORIES: list[str] = [
     "大一CPR",
     "其他生活知能",
     "服務學習課程",
-    "校外服務",      # Portal 的名稱；原本寫成「校外服務學習」，時數會被丟掉（#25）
+    "校外服務",  # Portal 的名稱；原本寫成「校外服務學習」，時數會被丟掉（#25）
     "人文藝術",
     "國際視野",
 ]
@@ -153,7 +153,7 @@ TAG_CATALOG: dict[str, Category] = {
     "餐點": Category.FREE_PERKS,
     "抽獎": Category.FREE_PERKS,
     "贈品": Category.FREE_PERKS,
-    "證書": Category.FREE_PERKS,       # 參加或完成後拿得到的證明文件（研習證明、結業證書、認證資格）
+    "證書": Category.FREE_PERKS,  # 參加或完成後拿得到的證明文件（研習證明、結業證書、認證資格）
     # 職涯成長（主題）
     "職涯": Category.CAREER,
     "AI／科技": Category.CAREER,
@@ -197,7 +197,14 @@ class HourEntry(BaseModel):
 # llm_tagging_hash 是「補標前內容的快取標記」，不能再參與最終內容的 hash 計算；
 # tags 與 llm_tag_evidence 仍要參與，因為它們是實際儲存、提供給下游使用的分類結果。
 CONTENT_HASH_EXCLUDE_FIELDS = {
-    "created_at", "updated_at", "scraped_at", "views", "content_hash", "month", "categories", "is_full",
+    "created_at",
+    "updated_at",
+    "scraped_at",
+    "views",
+    "content_hash",
+    "month",
+    "categories",
+    "is_full",
     "llm_tagging_hash",
 }
 
@@ -271,7 +278,9 @@ class Event(BaseModel):
     # 不等於 content_hash：同一份爬蟲資料下次轉換時只會重建規則 tags，
     # 因此要保存補標前的 hash，才能知道資料沒變，而不是誤把缺少 LLM tags 視為內容更新。
     # None 代表沒有成功快取標記，例如舊資料、補標停用或這次模型呼叫失敗。
-    llm_tagging_hash: str | None = Field(default=None, max_length=64, description="LLM 補標前的內容雜湊；相同內容直接沿用資料庫結果")
+    llm_tagging_hash: str | None = Field(
+        default=None, max_length=64, description="LLM 補標前的內容雜湊；相同內容直接沿用資料庫結果"
+    )
     # 只保存本次 LLM 新增且通過驗證的標籤，規則標籤不需要虛構一份 LLM 依據。
     # 使用 default_factory，避免多筆活動共用同一個可變 dict；舊資料未帶此欄位仍可讀取。
     llm_tag_evidence: dict[str, str] = Field(default_factory=dict, description="LLM 新增標籤及其原文依據")
@@ -286,13 +295,7 @@ class Event(BaseModel):
         return data
 
     @field_validator(
-        "start_at",
-        "end_at",
-        "registration_start",
-        "registration_end",
-        "created_at",
-        "updated_at",
-        "scraped_at"
+        "start_at", "end_at", "registration_start", "registration_end", "created_at", "updated_at", "scraped_at"
     )
     @classmethod
     def _to_taipei(cls, v: datetime | None) -> datetime | None:
@@ -342,7 +345,9 @@ class Event(BaseModel):
     @property
     def is_full(self) -> bool:
         """是否已額滿。"""
-        return self.capacity is not None and self.registered_count is not None and self.registered_count >= self.capacity
+        return (
+            self.capacity is not None and self.registered_count is not None and self.registered_count >= self.capacity
+        )
 
     # ---- DynamoDB 轉換 ----
     def to_dynamo_item(self) -> dict[str, Any]:

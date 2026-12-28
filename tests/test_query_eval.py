@@ -39,9 +39,15 @@ def test_cases_cover_every_query_field():
 def test_score_counts_exact_matches_and_alternatives():
     cases = [
         {"text": "a", "expected": {"period": "this_week", "tags": ["講座"]}},
-        {"text": "b", "expected": [{"period": "next_week", "tags": ["餐點"]}, {"period": "next_week", "perks": ["便當"]}]},
+        {
+            "text": "b",
+            "expected": [{"period": "next_week", "tags": ["餐點"]}, {"period": "next_week", "perks": ["便當"]}],
+        },
     ]
-    results = [normalize({"period": "this_week", "tags": ["講座"]}), normalize({"period": "next_week", "perks": ["便當"]})]
+    results = [
+        normalize({"period": "this_week", "tags": ["講座"]}),
+        normalize({"period": "next_week", "perks": ["便當"]}),
+    ]
 
     report = score(cases, results)
 
@@ -77,7 +83,7 @@ def test_failed_cases_count_against_field_accuracy():
 
     assert report["fields"]["host"] == (1, 2)
     assert report["fields"]["period"] == (1, 2)
-    assert "tags" not in report["fields"]          # 答案沒指定的欄位，失敗時也不計
+    assert "tags" not in report["fields"]  # 答案沒指定的欄位，失敗時也不計
     assert (report["parsed"], report["exact"]) == (1, 1)
 
 

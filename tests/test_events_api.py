@@ -12,14 +12,25 @@ NOW = datetime(2026, 12, 9, 4, tzinfo=UTC)
 
 EVENTS = [
     {
-        "event_id": "a1", "title": "職涯講座", "host": "職涯中心", "start_at": "2026-12-10T14:00:00+08:00",
-        "tags": ["講座"], "description": "很長的內文", "content_hash": "x", "views": Decimal("12"),
-        "capacity": Decimal("50"), "learning_passport_hours": [{"category": "生活知能", "hours": Decimal("1.5")}],
+        "event_id": "a1",
+        "title": "職涯講座",
+        "host": "職涯中心",
+        "start_at": "2026-12-10T14:00:00+08:00",
+        "tags": ["講座"],
+        "description": "很長的內文",
+        "content_hash": "x",
+        "views": Decimal("12"),
+        "capacity": Decimal("50"),
+        "learning_passport_hours": [{"category": "生活知能", "hours": Decimal("1.5")}],
         "status": "published",
     },
     {
-        "event_id": "b2", "title": "程式工作坊", "host": "資工系", "start_at": "2026-12-11T10:00:00+08:00",
-        "tags": ["AI／科技"], "status": "published",
+        "event_id": "b2",
+        "title": "程式工作坊",
+        "host": "資工系",
+        "start_at": "2026-12-11T10:00:00+08:00",
+        "tags": ["AI／科技"],
+        "status": "published",
     },
 ]
 
@@ -121,8 +132,11 @@ def fake_table(monkeypatch):
     def install(item):
         table = FakeTable(item)
         monkeypatch.setattr(events_api, "EVENTS_TABLE", "fomoless-test-events")
-        monkeypatch.setattr(events_api.boto3, "resource", lambda name: type("R", (), {"Table": lambda self, n: table})())
+        monkeypatch.setattr(
+            events_api.boto3, "resource", lambda name: type("R", (), {"Table": lambda self, n: table})()
+        )
         return table
+
     return install
 
 
@@ -175,18 +189,29 @@ def test_unknown_route_and_errors(monkeypatch):
         ({"registration_status": "full"}, "full"),
         # 額滿但候補還有位子
         ({"registration_status": "full", "waitlist_capacity": 10, "waitlist_count": 3}, "waitlist"),
-        ({"capacity": Decimal("50"), "registered_count": Decimal("50"),
-          "waitlist_capacity": Decimal("10"), "waitlist_count": Decimal("10")}, "full"),
+        (
+            {
+                "capacity": Decimal("50"),
+                "registered_count": Decimal("50"),
+                "waitlist_capacity": Decimal("10"),
+                "waitlist_count": Decimal("10"),
+            },
+            "full",
+        ),
         ({"registration_status": "full", "waitlist_capacity": 10}, "waitlist"),  # 沒有候補人數視為 0
         ({"registration_status": "full", "waitlist_capacity": 0}, "full"),
         ({"registration_status": "closed"}, "closed"),
         # 報名截止時間已過，就算狀態還寫 open 或額滿可候補也算截止
         ({"registration_status": "open", "registration_end": "2026-12-08T23:59:00+08:00"}, "closed"),
-        ({"registration_status": "full", "waitlist_capacity": 10,
-          "registration_end": "2026-12-08T23:59:00+08:00"}, "closed"),
+        (
+            {"registration_status": "full", "waitlist_capacity": 10, "registration_end": "2026-12-08T23:59:00+08:00"},
+            "closed",
+        ),
         ({"registration_status": "not_started"}, "not_started"),
-        ({"registration_start": "2026-12-20T09:00:00+08:00", "registration_end": "2026-12-25T09:00:00+08:00"},
-         "not_started"),
+        (
+            {"registration_start": "2026-12-20T09:00:00+08:00", "registration_end": "2026-12-25T09:00:00+08:00"},
+            "not_started",
+        ),
         ({"registration_start": "2026-12-01T09:00:00+08:00", "registration_end": "2026-12-25T09:00:00+08:00"}, "open"),
         ({"registration_method": "none"}, "open"),  # 免報名，前端看 registration_method 顯示
         ({}, "unknown"),

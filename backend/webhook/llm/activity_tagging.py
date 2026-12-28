@@ -51,10 +51,7 @@ def normalize_text(text: str | None) -> str:
 
 def has_type_tag(tags: Iterable[str]) -> bool:
     """判斷標籤清單是否已包含任一個「非學習護照」的類型標籤。"""
-    return any(
-        tag in TAG_CATALOG and TAG_CATALOG[tag] != Category.CREDIT_HOURS
-        for tag in tags
-    )
+    return any(tag in TAG_CATALOG and TAG_CATALOG[tag] != Category.CREDIT_HOURS for tag in tags)
 
 
 class TaggingInput(BaseModel):
@@ -245,9 +242,7 @@ def merge_and_validate_tags(
             continue
 
         if tag not in LLM_ALLOWED_TAG_SET:
-            dropped.append(
-                DroppedSuggestion(tag=tag, evidence=evidence, reason="credit_hours_not_allowed")
-            )
+            dropped.append(DroppedSuggestion(tag=tag, evidence=evidence, reason="credit_hours_not_allowed"))
             continue
 
         if tag in rule_tags:
@@ -259,9 +254,7 @@ def merge_and_validate_tags(
             continue
 
         if not evidence_exists_in_source(evidence, sources):
-            dropped.append(
-                DroppedSuggestion(tag=tag, evidence=evidence, reason="evidence_not_found")
-            )
+            dropped.append(DroppedSuggestion(tag=tag, evidence=evidence, reason="evidence_not_found"))
             continue
 
         if len(final_tags) >= max_tags:
@@ -285,7 +278,7 @@ class ActivityTagger:
 
     def __init__(self, llm: LLMClient):
         self.llm = llm
-        self.last_usage: TokenUsage | None = None    # 上一次呼叫的 token 用量，實驗腳本統計成本用
+        self.last_usage: TokenUsage | None = None  # 上一次呼叫的 token 用量，實驗腳本統計成本用
 
     def tag(self, request: TaggingInput) -> TaggingOutput:
         """回傳建議補充的標籤與原文依據；失敗時拋出例外。結果仍要經過 merge_and_validate_tags() 驗證。"""

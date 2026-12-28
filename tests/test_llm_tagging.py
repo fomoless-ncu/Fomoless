@@ -24,6 +24,7 @@ from shared.seed import create_local_table
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
     """每個案例都封鎖連線與 DNS；即使 mock 漏設，也不能誤呼叫真實服務。"""
+
     def fail(*args, **kwargs):
         raise AssertionError("Network access is forbidden")
 
@@ -38,8 +39,12 @@ def offline(monkeypatch):
 def event(**overrides):
     """建立只有學習護照標籤的活動，讓一般案例確實進入 LLM 補標分支。"""
     data = dict(
-        event_id="evt-1", title="信心娃娃", host="諮商中心", source=Source.CRAWLER_PORTAL,
-        start_at="2026-12-10T10:00:00+08:00", tags=["人文藝術"],
+        event_id="evt-1",
+        title="信心娃娃",
+        host="諮商中心",
+        source=Source.CRAWLER_PORTAL,
+        start_at="2026-12-10T10:00:00+08:00",
+        tags=["人文藝術"],
         description="透過動手製作信心娃娃認識自己。現場提供餐盒。",
     )
     return Event(**{**data, **overrides})
@@ -47,9 +52,13 @@ def event(**overrides):
 
 def fake_tagger(*suggestions):
     """模擬 ActivityTagger.tag() 的回應格式，保留呼叫紀錄供案例檢查。"""
-    return Mock(tag=Mock(return_value=TaggingOutput(suggestions=[
-        TagSuggestion(tag=tag, evidence=evidence) for tag, evidence in suggestions
-    ])))
+    return Mock(
+        tag=Mock(
+            return_value=TaggingOutput(
+                suggestions=[TagSuggestion(tag=tag, evidence=evidence) for tag, evidence in suggestions]
+            )
+        )
+    )
 
 
 def test_rejects_unknown_tags_hallucinations_title_only_and_credit_hours():
@@ -64,7 +73,8 @@ def test_rejects_unknown_tags_hallucinations_title_only_and_credit_hours():
         ("餐點", "現場提供餐盒"),
     )
     assert suggest_tags(ev, ev.tags, tagger=tagger) == [
-        ("工作坊", "動手製作信心娃娃"), ("餐點", "現場提供餐盒"),
+        ("工作坊", "動手製作信心娃娃"),
+        ("餐點", "現場提供餐盒"),
     ]
     assert ev.tags == ["人文藝術"]
 
@@ -84,9 +94,14 @@ def test_never_removes_existing_tags_and_deduplicates_suggestions():
 def test_caps_combined_tags_at_ten():
     """既有九個時數標籤只剩一個名額，不能把十個上限誤解為可再新增十個。"""
     ev = event(tags=LEARNING_PASSPORT_CATEGORIES)
-    additions = suggest_tags(ev, ev.tags, tagger=fake_tagger(
-        ("工作坊", "動手製作信心娃娃"), ("餐點", "現場提供餐盒"),
-    ))
+    additions = suggest_tags(
+        ev,
+        ev.tags,
+        tagger=fake_tagger(
+            ("工作坊", "動手製作信心娃娃"),
+            ("餐點", "現場提供餐盒"),
+        ),
+    )
     assert additions == [("工作坊", "動手製作信心娃娃")]
     assert len(ev.tags + [tag for tag, _ in additions]) == 10
 
@@ -95,9 +110,9 @@ def test_overlong_or_malformed_response_falls_back():
     """供應商若跳過 schema 驗證，呼叫端仍須拒絕超長或帶有刪除指令的回應。"""
     tagger = Mock()
     # model_construct 刻意略過 Pydantic 驗證，模擬不可信 SDK／替身送入十一個建議。
-    tagger.tag.return_value = TaggingOutput.model_construct(suggestions=[
-        TagSuggestion(tag="工作坊", evidence="認識自己") for _ in range(11)
-    ])
+    tagger.tag.return_value = TaggingOutput.model_construct(
+        suggestions=[TagSuggestion(tag="工作坊", evidence="認識自己") for _ in range(11)]
+    )
     assert suggest_tags(event(), ["人文藝術"], tagger=tagger) == []
     tagger.tag.return_value = {"tags": [], "delete_tags": ["人文藝術"]}
     assert suggest_tags(event(), ["人文藝術"], tagger=tagger) == []
@@ -139,10 +154,13 @@ def test_failures_fall_back_without_logging_sensitive_content(error, caplog):
         suggest_tags(event(), [], tagger=tagger, raise_on_error=True)
 
 
-@pytest.mark.parametrize("provider,secret,env_name", [
-    ("azure", "azure-openai-api-key", "AZURE_OPENAI_API_KEY"),
-    ("gemini", "gemini-api-key", "GEMINI_API_KEY"),
-])
+@pytest.mark.parametrize(
+    "provider,secret,env_name",
+    [
+        ("azure", "azure-openai-api-key", "AZURE_OPENAI_API_KEY"),
+        ("gemini", "gemini-api-key", "GEMINI_API_KEY"),
+    ],
+)
 def test_provider_factory_timeout_and_ssm(monkeypatch, provider, secret, env_name):
     """兩家供應商都使用指定 timeout、環境 prefix 與解密讀取，成功金鑰只讀一次。"""
     monkeypatch.setenv("TAGGING_AI_PROVIDER", provider)

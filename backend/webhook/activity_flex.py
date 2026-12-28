@@ -10,13 +10,13 @@ BURGUNDY = "#800020"
 WHITE = "#FFFFFF"
 INK = "#271E23"
 MUTED = "#8C7F86"
-MAX_ACTIVITY_CARDS = 8   # carousel 最多 12 張，留餘裕
-MAX_SESSIONS_SHOWN = 3   # 一張卡最多列幾個場次，太多會讓整排卡片一起變高
-MAX_TITLE_CHARS = 30     # 標題超過就截斷加「…」
-MAX_FIELD_CHARS = 60     # 地點、福利等欄位上限，控制卡片大小（LINE 官方：單張 30 KB、輪播 50 KB）
-MAX_URI_CHARS = 1000     # 按鈕網址上限，比 LINE 官方 uri action 的 10,000 字保守
+MAX_ACTIVITY_CARDS = 8  # carousel 最多 12 張，留餘裕
+MAX_SESSIONS_SHOWN = 3  # 一張卡最多列幾個場次，太多會讓整排卡片一起變高
+MAX_TITLE_CHARS = 30  # 標題超過就截斷加「…」
+MAX_FIELD_CHARS = 60  # 地點、福利等欄位上限，控制卡片大小（LINE 官方：單張 30 KB、輪播 50 KB）
+MAX_URI_CHARS = 1000  # 按鈕網址上限，比 LINE 官方 uri action 的 10,000 字保守
 GOOGLE_CALENDAR_URL = "https://calendar.google.com/calendar/render"
-DEFAULT_EVENT_MINUTES = 60   # 沒有結束時間的場次，加進行事曆時預設 1 小時
+DEFAULT_EVENT_MINUTES = 60  # 沒有結束時間的場次，加進行事曆時預設 1 小時
 
 REGISTRATION_LABELS = {
     "open": "開放報名",
@@ -135,10 +135,7 @@ def _registration(session: dict) -> str | None:
 
 def _passport_credits(session: dict) -> str | None:
     """學習護照時數，略過 0 小時的類別。"""
-    entries = [
-        entry for entry in session.get("learning_passport_hours") or []
-        if float(entry.get("hours") or 0) > 0
-    ]
+    entries = [entry for entry in session.get("learning_passport_hours") or [] if float(entry.get("hours") or 0) > 0]
     if not entries:
         return None
     return "、".join(f"{entry['category']} {float(entry['hours']):g} 小時" for entry in entries)
@@ -197,22 +194,26 @@ def _activity_card(sessions: list[dict], label: str) -> dict:
     buttons = []
     url = _activity_url(sessions)
     if url:
-        buttons.append({
-            "type": "button",
-            "style": "primary",
-            "height": "sm",
-            "color": BURGUNDY,
-            "action": {"type": "uri", "label": "查看活動", "uri": url},
-        })
+        buttons.append(
+            {
+                "type": "button",
+                "style": "primary",
+                "height": "sm",
+                "color": BURGUNDY,
+                "action": {"type": "uri", "label": "查看活動", "uri": url},
+            }
+        )
     # 多場次時加的是最近一場，和上面「以下資訊以最近一場為準」一致；
     # 說明裡的活動連結也只用這一場自己的，不借用其他場次的網址
     if calendar_url := google_calendar_url(first, _activity_url([first])):
-        buttons.append({
-            "type": "button",
-            "style": "secondary",
-            "height": "sm",
-            "action": {"type": "uri", "label": "加入行事曆", "uri": calendar_url},
-        })
+        buttons.append(
+            {
+                "type": "button",
+                "style": "secondary",
+                "height": "sm",
+                "action": {"type": "uri", "label": "加入行事曆", "uri": calendar_url},
+            }
+        )
     if buttons:
         card["footer"] = {
             "type": "box",

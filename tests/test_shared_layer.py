@@ -49,8 +49,7 @@ assert TAG_CATALOG
 print('Isolated layer imports OK')
 """
     result = subprocess.run(
-        [sys.executable, "-I", "-c", script,
-         str(ROOT / "backend" / "webhook"), str(artifacts / "python")],
+        [sys.executable, "-I", "-c", script, str(ROOT / "backend" / "webhook"), str(artifacts / "python")],
         check=True,
         cwd=tmp_path,
         capture_output=True,

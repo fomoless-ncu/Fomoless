@@ -1,6 +1,5 @@
 """LLM 供應商層（#50 ④）：任務只依賴 LLMClient，用假的 client 就能測，不用 mock SDK。"""
 
-
 import pytest
 
 from llm.activity_push import (
@@ -63,7 +62,9 @@ def test_push_writer_sends_prompt_and_schema():
         user_tags=["工作坊"],
         events=[PushCandidate(event_id="e1", title="插花工作坊", tags=["工作坊"], summary="基礎插花教學")],
     )
-    expected = PushDraft(opening="這週有符合你興趣的活動！", recommendations=[{"event_id": "e1", "reason": "適合喜歡實作的你。"}])
+    expected = PushDraft(
+        opening="這週有符合你興趣的活動！", recommendations=[{"event_id": "e1", "reason": "適合喜歡實作的你。"}]
+    )
     llm = FakeLLMClient(expected)
 
     assert ActivityPushWriter(llm).generate(request) == expected

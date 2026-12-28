@@ -148,9 +148,7 @@ def test_upsert_handles_legacy_item_without_content_hash(table):
 def test_upsert_over_100_events_batches_batch_get_item(table):
     events = [make_event(n) for n in range(1, 251)]
 
-    with patch.object(
-        table.meta.client, "batch_get_item", wraps=table.meta.client.batch_get_item
-    ) as spy_get:
+    with patch.object(table.meta.client, "batch_get_item", wraps=table.meta.client.batch_get_item) as spy_get:
         first_result = upsert_events(table, events)
 
     assert first_result == UpsertResult(created=250, updated=0, skipped=0)
@@ -188,8 +186,10 @@ def test_upsert_retries_unprocessed_keys(table):
             resp["UnprocessedKeys"] = {TABLE: {"Keys": [{"event_id": held_back["event_id"]}]}}
         return resp
 
-    with patch.object(table.meta.client, "batch_get_item", side_effect=flaky_batch_get), \
-            patch.object(import_portal.time, "sleep") as fake_sleep:
+    with (
+        patch.object(table.meta.client, "batch_get_item", side_effect=flaky_batch_get),
+        patch.object(import_portal.time, "sleep") as fake_sleep,
+    ):
         result = upsert_events(
             table,
             [
@@ -210,9 +210,11 @@ def test_upsert_gives_up_after_max_retries_with_backoff(table):
     def always_unprocessed(**kwargs):
         return {"Responses": {TABLE: []}, "UnprocessedKeys": kwargs["RequestItems"]}
 
-    with patch.object(table.meta.client, "batch_get_item", side_effect=always_unprocessed) as spy_get, \
-            patch.object(import_portal.time, "sleep") as fake_sleep, \
-            pytest.raises(RuntimeError, match="重試"):
+    with (
+        patch.object(table.meta.client, "batch_get_item", side_effect=always_unprocessed) as spy_get,
+        patch.object(import_portal.time, "sleep") as fake_sleep,
+        pytest.raises(RuntimeError, match="重試"),
+    ):
         upsert_events(table, [make_event(1, title="新標題")])
 
     retries = import_portal.BATCH_GET_MAX_RETRIES

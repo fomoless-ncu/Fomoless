@@ -27,11 +27,18 @@ def test_webhook_layer_makes_tag_catalog_importable(resources, tmp_path):
     layer_source = TEMPLATE.parent / resources[layer_ref]["Properties"]["ContentUri"]
     subprocess.run([sys.executable, str(layer_source / "build_layer.py"), str(tmp_path)], check=True)
     subprocess.run(
-        [sys.executable, "-I", "-c", (
-            "import sys; sys.path[:0] = sys.argv[1:]; "
-            "from app import handler; from llm.activity_query import ActivityQuery; "
-            "assert callable(handler); ActivityQuery(period='this_week', tags=['講座'])"
-        ), str(TEMPLATE.parent / webhook["CodeUri"]), str(tmp_path / "python")],
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            (
+                "import sys; sys.path[:0] = sys.argv[1:]; "
+                "from app import handler; from llm.activity_query import ActivityQuery; "
+                "assert callable(handler); ActivityQuery(period='this_week', tags=['講座'])"
+            ),
+            str(TEMPLATE.parent / webhook["CodeUri"]),
+            str(tmp_path / "python"),
+        ],
         check=True,
     )
 
@@ -126,14 +133,20 @@ def test_ingest_triggers_only_on_portal_json(resources):
 def test_ingest_policies_are_minimal_and_avoid_circular_dependency(resources):
     """保留 S3／DynamoDB 必要權限，新增的 SSM 權限只允許兩個供應商金鑰路徑。"""
     policies = _ingest(resources)["Policies"]
-    assert [next(iter(p)) for p in policies] == ["S3ReadPolicy", "DynamoDBCrudPolicy", "SSMParameterReadPolicy", "SSMParameterReadPolicy"]
+    assert [next(iter(p)) for p in policies] == [
+        "S3ReadPolicy",
+        "DynamoDBCrudPolicy",
+        "SSMParameterReadPolicy",
+        "SSMParameterReadPolicy",
+    ]
     # 用 !Ref IngestBucket 會循環依賴（bucket 的事件通知 → 函式 → 角色 → bucket）
     bucket_name = policies[0]["S3ReadPolicy"]["BucketName"]
     assert bucket_name == resources["IngestBucket"]["Properties"]["BucketName"]
     assert policies[1]["DynamoDBCrudPolicy"]["TableName"] == {"Ref": "EventsTable"}
     # 不能退回整個 /fomoless/{Stage}/*，否則匯入函式也能讀到無關的 LINE 金鑰。
     assert [p["SSMParameterReadPolicy"]["ParameterName"]["Fn::Sub"] for p in policies[2:]] == [
-        "fomoless/${Stage}/azure-openai-api-key", "fomoless/${Stage}/gemini-api-key",
+        "fomoless/${Stage}/azure-openai-api-key",
+        "fomoless/${Stage}/gemini-api-key",
     ]
 
 
@@ -192,7 +205,7 @@ def test_stale_alarm_fires_after_60_hours_without_upload(resources):
     assert props["MetricName"] == "Invocations"
     assert props["Period"] * props["EvaluationPeriods"] == 60 * 3600
     assert props["DatapointsToAlarm"] == props["EvaluationPeriods"]
-    assert props["TreatMissingData"] == "breaching"   # 沒呼叫就沒有資料點
+    assert props["TreatMissingData"] == "breaching"  # 沒呼叫就沒有資料點
     # prod 沒有爬蟲上傳，不建這個告警，否則會一直響
     assert alarm["Condition"] == "HasCrawlerUploaders"
 

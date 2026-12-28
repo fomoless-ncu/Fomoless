@@ -28,8 +28,8 @@ def test_prefills_title_time_location_and_link():
     query = query_of(google_calendar_url(session(), "https://example.org/activity/1"))
 
     assert query["action"] == "TEMPLATE"
-    assert query["text"] == "AI 趨勢講座 & 交流"          # 特殊字元有正確編碼，解碼後不變
-    assert query["dates"] == "20261210T060000Z/20261210T083000Z"   # 台灣時間轉成 UTC
+    assert query["text"] == "AI 趨勢講座 & 交流"  # 特殊字元有正確編碼，解碼後不變
+    assert query["dates"] == "20261210T060000Z/20261210T083000Z"  # 台灣時間轉成 UTC
     assert query["location"] == "國際會議廳"
     assert query["details"] == "活動頁面：https://example.org/activity/1"
 
@@ -59,8 +59,8 @@ def test_long_text_is_shortened_to_fit_line_limit():
 
     assert url is not None and len(url) <= MAX_URI_CHARS and url.isascii()
     query = query_of(url)
-    assert "details" not in query            # 先拿掉說明
-    assert len(query["text"]) <= 30          # 再截短標題
+    assert "details" not in query  # 先拿掉說明
+    assert len(query["text"]) <= 30  # 再截短標題
 
 
 def test_card_has_calendar_button_after_activity_button():
@@ -97,8 +97,9 @@ def test_broken_start_time_still_shows_activity_button():
 def test_calendar_does_not_borrow_link_from_another_session():
     """只有第二場有網址時，第一場的行事曆說明不帶第二場的連結。"""
     first = session(title="CPR 第一場")
-    second = session(title="CPR 第二場", start_at="2026-12-11T14:00:00+08:00",
-                     info_url="https://example.org/activity/2")
+    second = session(
+        title="CPR 第二場", start_at="2026-12-11T14:00:00+08:00", info_url="https://example.org/activity/2"
+    )
 
     buttons = _activity_card([first, second], "接下來 7 天")["footer"]["contents"]
 
