@@ -304,7 +304,9 @@
     const id = ++renderId;
     const hash = decodeURIComponent((location.hash || "#list").slice(1));
     const route = hash.startsWith("event/") ? "event" : ["cal", "search"].includes(hash) ? hash : "list";
-    document.querySelectorAll("[data-nav]").forEach(a => a.setAttribute("aria-current", a.dataset.nav === route ? "page" : "false"));
+    // 找活動和搜尋是同一頁，上方只留「搜尋」一個圖示
+    const nav = route === "list" ? "search" : route;
+    document.querySelectorAll("[data-nav]").forEach(a => a.setAttribute("aria-current", a.dataset.nav === nav ? "page" : "false"));
     const sc = $("#scroll");
 
     if (route === "event") {
