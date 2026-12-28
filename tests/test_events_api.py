@@ -242,3 +242,60 @@ def test_list_and_detail_include_registration_state(fake_find, fake_table):
     fake_table({**EVENTS[0], "registration_status": "full", "waitlist_capacity": 5, "waitlist_count": 1})
     _, _, body = call("GET /events/{event_id}", path={"event_id": "a1"})
     assert body["event"]["registration_state"] == "waitlist"
+
+
+# ---------------------------------------------------------------------------
+# ?now=：dev 可以模擬日期（期末看學期中的畫面），prod 一律用真實時間
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def capture_now(monkeypatch):
+    seen = []
+
+    def find(now, *, period):
+        seen.append(now)
+        return []
+
+    monkeypatch.setattr(events_api, "find_events_this_week", find)
+    return seen
+
+
+def test_now_param_simulates_date_on_dev(capture_now, monkeypatch):
+    monkeypatch.setenv("STAGE", "dev")
+    status, _, _ = call("GET /events", query={"period": "upcoming", "now": "2026-09-30"})
+    assert status == 200
+    assert capture_now == [datetime(2026, 9, 30, tzinfo=events_api.TAIPEI)]
+
+
+def test_now_param_is_ignored_on_prod(capture_now, monkeypatch):
+    monkeypatch.setenv("STAGE", "prod")
+    call("GET /events", query={"now": "2026-09-30"})
+    assert capture_now[0].year == datetime.now(UTC).year
+    assert capture_now[0] > datetime(2026, 10, 1, tzinfo=UTC)
+
+
+def test_now_param_rejects_bad_format(capture_now, monkeypatch):
+    monkeypatch.setenv("STAGE", "dev")
+    status, _, body = call("GET /events", query={"now": "9/30"})
+    assert status == 400 and body["error"]["code"] == "invalid_query"
+    assert capture_now == []
+
+
+def test_now_param_changes_registration_state_in_detail(fake_table, monkeypatch):
+    """詳情頁的報名狀態也用模擬日期判斷：10/15 截止的活動，9/30 看是可報名，現在看是已截止。"""
+    monkeypatch.setenv("STAGE", "dev")
+    fake_table(
+        {
+            "event_id": "c3",
+            "title": "期中講座",
+            "host": "職涯中心",
+            "status": "published",
+            "start_at": "2026-10-20T14:00:00+08:00",
+            "registration_method": "portal",
+            "registration_start": "2026-09-01T09:00:00+08:00",
+            "registration_end": "2026-10-15T17:00:00+08:00",
+        }
+    )
+    _, _, real = call("GET /events/{event_id}", path={"event_id": "c3"})
+    _, _, sim = call("GET /events/{event_id}", path={"event_id": "c3"}, query={"now": "2026-09-30"})
+    assert real["event"]["registration_state"] == "closed"
+    assert sim["event"]["registration_state"] == "open"

@@ -10,10 +10,27 @@
   const SAMPLE = window.FOMO_SAMPLE || { now: null, events: [] };
   const USE_API = Boolean(API_BASE);
 
+  // 模擬日期：網址加 ?now=2026-09-30，就當作今天是那天（期末也能看學期中的畫面）。
+  // 只在 dev 生效：prod 的 API 會忽略 now，頁面也要一起忽略，否則行事曆和活動的日期會對不上。
+  // 從 LIFF 網址（liff.line.me/{liffId}?now=…）打開時，參數會包在 liff.state 裡
+  function simulatedDate() {
+    if (CONFIG.stage === "prod") return null;
+    const q = new URLSearchParams(location.search);
+    const state = q.get("liff.state") || "";
+    const v = q.get("now") || new URLSearchParams(state.slice(state.indexOf("?") + 1)).get("now");
+    if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    // 不存在的日期（2026-13-45、會被進位成 10/1 的 2026-09-31）一律忽略，不然整頁會載入失敗
+    const d = new Date(v + "T00:00:00Z");
+    return !isNaN(d) && d.toISOString().slice(0, 10) === v ? v : null;
+  }
+  const SIM_DATE = simulatedDate();
+
   // 假資料的日期都已經過了，用假資料自己的「現在時間」，報名狀態和行事曆才看得出差別
-  const NOW = USE_API || !SAMPLE.now ? new Date() : new Date(SAMPLE.now);
+  const NOW = SIM_DATE ? new Date(SIM_DATE + "T00:00:00+08:00")
+    : USE_API || !SAMPLE.now ? new Date() : new Date(SAMPLE.now);
 
   async function getJSON(path) {
+    if (SIM_DATE) path += (path.includes("?") ? "&" : "?") + "now=" + SIM_DATE;
     const res = await fetch(API_BASE + path);
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(body.error?.message || "載入失敗"), { status: res.status });
