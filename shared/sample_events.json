@@ -72,6 +72,8 @@
     "registration_end": "2026-11-10T09:00:00+08:00",
     "capacity": 120,
     "registered_count": 120,
+    "waitlist_capacity": 10,
+    "waitlist_count": 3,
     "tags": [
       "講座",
       "院週會"

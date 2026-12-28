@@ -46,6 +46,12 @@ jobs:
       - name: Build shared Python layer
         run: make -C shared build-SharedPythonLayer ARTIFACTS_DIR="$RUNNER_TEMP/fomoless-shared-layer"
 
+      # 執行與 SAM 相同的補標 Layer target，提早發現白名單缺檔、腳本或 Makefile 名稱錯誤。
+      # 此步只複製原始碼，不讀 SSM、不呼叫模型，也不需要 AWS 憑證。
+      # 後續 pytest 另用隔離程序驗證兩個 Layer 與 ingest 的 import 相依完整。
+      - name: Build activity tagging layer
+        run: make -C backend/webhook build-ActivityTaggingLayer ARTIFACTS_DIR="$RUNNER_TEMP/fomoless-tagging-layer"
+
       - name: Unit tests
         run: pytest -q
 

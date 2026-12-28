@@ -18,11 +18,20 @@
 | 資料夾 | 頁面 | issue | 狀態 |
 | --- | --- | --- | --- |
 | `subscription/` | 我的標籤（訂閱標籤） | #23 FE-1 | 假資料，存在瀏覽器 localStorage；右上角可切換深色／淺色（預設跟手機系統） |
-| `host-submission/` | 主辦方投稿表單（貼文案／傳海報 → AI 預填 → 檢查 → 存草稿） | #49 LB-7 | 假資料，AI 預填是寫死的範例，不連 API；電腦寬版、手機直立 |
+| `events/` | 找活動、搜尋、行事曆、活動詳細頁（照 Figma 學生端） | — | 部署後讀活動 API；本機讀假資料 |
+| `host-submission/` | 主辦方投稿表單（貼文案／傳海報 → AI 預填 → 檢查 → 存草稿 → 送出審核） | #49 LB-7 | 假資料，AI 預填是寫死的範例，不連 API；電腦寬版、手機直立 |
+
+### `events/` 活動頁
+
+- 一個頁面、用網址 `#` 後面切換：`#list` 找活動、`#search` 搜尋、`#cal` 行事曆、`#event/{event_id}` 活動詳細頁。LINE 卡片要連到某場活動時用 `…/events/#event/{event_id}`
+- 資料全部在 `app.js` 最上面「資料」那一段拿：有 `/config.js` 就呼叫 `GET /events?period=upcoming` 和 `GET /events/{event_id}`，沒有就讀 `sample-events.js`
+- `sample-events.js` 是自動產生的假資料（格式跟 API 一樣，含 `registration_state`），不要手動改。改了 `shared/sample_events.json` 後跑 `python scripts/build_frontend_sample.py`，`tests/test_frontend_events.py` 會檢查有沒有同步
+- 標籤「有顏色＝已訂閱」：讀 `subscription/` 存在瀏覽器的訂閱（同一個網域共用 localStorage），標籤分區共用 `subscription/tags.js`
+- 「加入 Google 日曆」的網址規則跟 LINE 卡片一樣（`backend/webhook/activity_flex.py` 的 `google_calendar_url`）
 
 ## 本機預覽
 
-直接用瀏覽器打開 `frontend/subscription/index.html`、`frontend/host-submission/index.html` 就可以（雙擊檔案）。
+直接用瀏覽器打開 `frontend/subscription/index.html`、`frontend/events/index.html` 或 `frontend/host-submission/index.html` 就可以（雙擊檔案）。
 
 ## 部署（S3＋CloudFront）
 
