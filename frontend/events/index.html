@@ -187,7 +187,13 @@
     .icons .ib:has(span) svg{width:16px;height:16px}
     .theme{margin-left:2px}
   }
-  @media (max-width:370px){.brand{font-size:14px}.icons .ib:has(span) svg{display:none}}
+  @media (max-width:370px){
+    .brand{font-size:14px;padding-left:2px}
+    .ib{width:28px}
+    .icons .ib:has(span){padding:0 3px;gap:2px;font-size:11.5px}
+    .icons .ib:has(span) svg{width:14px;height:14px}
+    .theme{width:28px}
+  }
   /* ---- desktop: a normal wide website ---- */
   @media (min-width:760px){
     body{background:var(--screen)}
@@ -245,7 +251,7 @@
         <a class="ib" href="../subscription/index.html" aria-label="我的標籤"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c1.2-3.6 4-5.5 7-5.5s5.8 1.9 7 5.5"/></svg></a>
         <a class="ib" href="#cal" data-nav="cal" aria-label="行事曆"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></a>
         <a class="ib" href="#search" data-nav="search" ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><span>我要找活動</span></a>
-        <a class="ib" href="../host-submission/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4h3l6 4V6L7 10H4z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/></svg><span>我要辦活動</span></a>
+        <a class="ib" href="../host-submission/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2h5c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></svg><span>我要辦活動</span></a>
       </nav>
       <button class="theme" id="theme" type="button"></button>
       </div>
