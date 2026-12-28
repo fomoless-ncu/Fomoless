@@ -1,6 +1,7 @@
 # 本機開發與 CI 用的套件（不會打包進 Lambda）
 # 安裝：pip install -r requirements-dev.txt
 -r backend/webhook/requirements.txt
+-r backend/submission/requirements.txt
 
 pydantic==2.14.4   # shared/models.py 直接使用，不再靠 line-bot-sdk 間接安裝
 boto3==1.45.8              # Lambda 執行環境內建；本機測試、seed 與 import_portal 腳本需要

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from google import genai
 from google.genai import types
 
-from .client import LLMClient, SchemaT, TokenUsage
+from .client import ImageInput, LLMClient, SchemaT, TokenUsage
 
 
 class GeminiLLMClient(LLMClient):
@@ -23,7 +25,9 @@ class GeminiLLMClient(LLMClient):
         self.max_output_tokens = max_output_tokens
         self.last_usage = None
 
-    def structured(self, *, instructions: str, input: str, schema: type[SchemaT]) -> SchemaT:
+    def structured(
+        self, *, instructions: str, input: str, schema: type[SchemaT], images: Sequence[ImageInput] = ()
+    ) -> SchemaT:
         self.last_usage = None
         options = types.HttpOptions(
             # Gemini 伺服器要求期限至少 10 秒；用戶端仍在 timeout 秒後放棄
@@ -31,10 +35,11 @@ class GeminiLLMClient(LLMClient):
             timeout=int(self.timeout * 1000),
             retry_options=types.HttpRetryOptions(attempts=1),  # 不重試，失敗交給任務層退回
         )
+        contents: list = [input, *(types.Part.from_bytes(data=i.data, mime_type=i.mime_type) for i in images)]
         with genai.Client(api_key=self.api_key, http_options=options) as client:
             response = client.models.generate_content(
                 model=self.model,
-                contents=input,
+                contents=contents if images else input,
                 config=types.GenerateContentConfig(
                     system_instruction=instructions,
                     response_mime_type="application/json",

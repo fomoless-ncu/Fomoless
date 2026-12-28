@@ -1,0 +1,8 @@
+# 投稿 API 的套件（shared/ 與 llm/ 由兩個 Layer 提供；boto3 是 Lambda 內建）
+# 版本和 backend/webhook/requirements.txt 保持一致
+pydantic==2.14.4
+openai==3.76.1
+google-genai==3.12.0
+# 海報：檢查與縮圖、解 QR code（兩個都有 arm64 套件，不需要系統函式庫）
+pillow==13.0.0
+zxing-cpp==3.2.2

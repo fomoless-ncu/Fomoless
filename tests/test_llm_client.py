@@ -17,7 +17,8 @@ from llm.activity_tagging import (
     TagSuggestion,
     build_tagging_input,
 )
-from llm.client import LLMClient, TokenUsage
+from llm.client import ImageInput, LLMClient, TokenUsage
+from llm.host_submission import HOST_SUBMISSION_PROMPT, HostExtraction, HostExtractor
 
 
 class FakeLLMClient(LLMClient):
@@ -27,8 +28,9 @@ class FakeLLMClient(LLMClient):
         self.result, self.usage, self.error = result, usage, error
         self.calls = []
 
-    def structured(self, *, instructions, input, schema):
-        self.calls.append({"instructions": instructions, "input": input, "schema": schema})
+    def structured(self, *, instructions, input, schema, images=()):
+        call = {"instructions": instructions, "input": input, "schema": schema}
+        self.calls.append(call | {"images": list(images)} if images else call)
         self.last_usage = self.usage
         if self.error:
             raise self.error
@@ -78,3 +80,88 @@ def test_task_errors_propagate_for_caller_fallback():
     with pytest.raises(TimeoutError):
         tagger.tag(build_tagging_input(event_id="e1", title="講座"))
     assert tagger.last_usage is None
+
+
+def test_host_extractor_sends_poster_as_image():
+    expected = HostExtraction.model_construct()
+    llm = FakeLLMClient(expected)
+    image = ImageInput(b"jpeg", "image/jpeg")
+
+    assert HostExtractor(llm).from_poster(image) is expected
+    assert llm.calls[0]["images"] == [image]
+    assert llm.calls[0]["instructions"] == HOST_SUBMISSION_PROMPT
+    HostExtractor(llm).from_copy("文案")
+    assert "images" not in llm.calls[1]
+
+
+class _Usage:
+    input_tokens = output_tokens = total_tokens = 1
+
+
+def test_azure_client_embeds_image_as_data_url(monkeypatch):
+    from llm import azure_client
+
+    sent = {}
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            self.responses = self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def parse(self, **request):
+            sent.update(request)
+            return type("Response", (), {"usage": _Usage(), "output_parsed": ActivityQuery(period="this_week")})()
+
+    monkeypatch.setattr(azure_client, "OpenAI", FakeOpenAI)
+    client = azure_client.AzureLLMClient(base_url="https://x", api_key="k", deployment="d", timeout=1)
+    client.structured(instructions="i", input="讀圖", schema=ActivityQuery, images=[ImageInput(b"abc", "image/png")])
+
+    assert sent["store"] is False
+    text, image = sent["input"][0]["content"]
+    assert text == {"type": "input_text", "text": "讀圖"}
+    assert image["image_url"] == "data:image/png;base64,YWJj"
+
+    client.structured(instructions="i", input="純文字", schema=ActivityQuery)
+    assert sent["input"] == "純文字"
+
+
+def test_gemini_client_sends_image_part(monkeypatch):
+    from llm import gemini_client
+
+    sent = {}
+
+    class FakeGenai:
+        def __init__(self, **kwargs):
+            self.models = self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def generate_content(self, **request):
+            sent.update(request)
+            return type("Response", (), {"usage_metadata": None, "text": '{"period": "this_week"}'})()
+
+    monkeypatch.setattr(gemini_client.genai, "Client", FakeGenai)
+    client = gemini_client.GeminiLLMClient(api_key="k", model="m", timeout=1)
+    client.structured(instructions="i", input="讀圖", schema=ActivityQuery, images=[ImageInput(b"abc", "image/png")])
+
+    text, image = sent["contents"]
+    assert text == "讀圖"
+    assert (image.inline_data.data, image.inline_data.mime_type) == (b"abc", "image/png")
+
+
+def test_host_extraction_schema_is_valid_for_azure_strict_mode():
+    """Azure 結構化輸出要求每個欄位都是必填、不允許多餘欄位；SDK 在本機就會檢查。"""
+    from openai.lib._pydantic import to_strict_json_schema
+
+    schema = to_strict_json_schema(HostExtraction)
+    assert set(schema["required"]) == set(HostExtraction.model_fields)
+    assert schema["additionalProperties"] is False

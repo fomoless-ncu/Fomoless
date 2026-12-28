@@ -2,9 +2,23 @@
 
 from __future__ import annotations
 
+import base64
+from collections.abc import Sequence
+
 from openai import OpenAI
 
-from .client import LLMClient, SchemaT, TokenUsage
+from .client import ImageInput, LLMClient, SchemaT, TokenUsage
+
+
+def _with_images(text: str, images: Sequence[ImageInput]) -> list[dict]:
+    """文字加圖片的輸入；圖片直接內嵌成 data URL，不需要公開網址。"""
+    content: list[dict] = [{"type": "input_text", "text": text}]
+    for image in images:
+        encoded = base64.b64encode(image.data).decode("ascii")
+        content.append(
+            {"type": "input_image", "image_url": f"data:{image.mime_type};base64,{encoded}", "detail": "high"}
+        )
+    return [{"role": "user", "content": content}]
 
 
 class AzureLLMClient(LLMClient):
@@ -28,12 +42,14 @@ class AzureLLMClient(LLMClient):
         self.reasoning_effort = reasoning_effort
         self.last_usage = None
 
-    def structured(self, *, instructions: str, input: str, schema: type[SchemaT]) -> SchemaT:
+    def structured(
+        self, *, instructions: str, input: str, schema: type[SchemaT], images: Sequence[ImageInput] = ()
+    ) -> SchemaT:
         self.last_usage = None
         request: dict = {
             "model": self.deployment,
             "instructions": instructions,
-            "input": input,
+            "input": _with_images(input, images) if images else input,
             "text_format": schema,
             "store": False,  # 不讓 Azure 保存請求內容
         }

@@ -16,12 +16,16 @@ from .client import LLMClient
 
 if TYPE_CHECKING:
     from .activity_tagging import ActivityTagger
+    from .host_submission import HostExtractor
 
 QUERY_TIMEOUT_SECONDS = 8.0  # 查詢在學生等待回覆時執行，要短
 # 查詢的推理強度：gpt-5-mini 預設（medium）p95 6.4 秒、偶爾逾時；low 降到 4.3 秒，minimal 會答錯時數類別（#69）。
 # 只對 Azure 推理模型有效，Gemini 忽略；換成不支援推理參數的模型時要改成 None。
 QUERY_REASONING_EFFORT = "low"
 TAGGING_TIMEOUT_SECONDS = 30.0  # 補標籤在匯入時執行，可以等久一點
+# 投稿預填：主辦方在網頁上等，HTTP API 最長約 30 秒，要留時間給讀圖、解 QR code 和冷啟動
+SUBMISSION_TIMEOUT_SECONDS = 20.0
+SUBMISSION_MAX_OUTPUT_TOKENS = 4096
 TAGGING_MAX_OUTPUT_TOKENS = 4096  # Azure 推理模型的推理 token 也算在輸出上限內，要留足夠空間
 
 
@@ -129,6 +133,20 @@ def create_activity_tagger(
             provider=provider,
             timeout=timeout,
             max_output_tokens=TAGGING_MAX_OUTPUT_TOKENS,
+            reasoning_effort="low",
+        )
+    )
+
+
+def create_host_extractor(get_secret: Callable[[str], str]) -> HostExtractor:
+    """建立投稿文案／海報的擷取器（投稿 API 使用）。"""
+    from .host_submission import HostExtractor
+
+    return HostExtractor(
+        create_llm_client(
+            get_secret,
+            timeout=SUBMISSION_TIMEOUT_SECONDS,
+            max_output_tokens=SUBMISSION_MAX_OUTPUT_TOKENS,
             reasoning_effort="low",
         )
     )
