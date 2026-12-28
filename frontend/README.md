@@ -19,7 +19,7 @@
 | --- | --- | --- | --- |
 | `subscription/` | 我的標籤（訂閱標籤） | #23 FE-1 | 假資料，存在瀏覽器 localStorage；右上角可切換深色／淺色（預設跟手機系統） |
 | `events/` | 找活動、搜尋、行事曆、活動詳細頁（照 Figma 學生端） | — | 部署後讀活動 API；本機讀假資料 |
-| `host-submission/` | 主辦方投稿表單（貼文案／傳海報 → AI 預填 → 檢查 → 存草稿 → 送出審核） | #49 LB-7 | 假資料，AI 預填是寫死的範例，不連 API；電腦寬版、手機直立 |
+| `host-submission/` | 主辦方投稿表單（貼文案／傳海報 → AI 預填 → 檢查 → 存草稿 → 送出審核） | #49 LB-7 | 部署後呼叫投稿 API（[docs/host-submission.md](../docs/host-submission.md)）；本機用假資料，不會送出 |
 
 ### `events/` 活動頁
 
