@@ -306,6 +306,26 @@ def test_frontend_distribution_uses_https_and_oac(resources):
     assert behavior["AllowedMethods"] == ["GET", "HEAD"]
 
 
+def test_cloudfront_can_read_only_posters_from_ingest_bucket(resources):
+    # portal/ 是還沒遮蔽個資的原始 JSON：權限放寬到整個 bucket 就會公開個資
+    statements = resources["IngestBucketPolicy"]["Properties"]["PolicyDocument"]["Statement"]
+    allow = [s for s in statements if s["Effect"] == "Allow"]
+    assert [s["Resource"] for s in allow] == [{"Fn::Sub": "${IngestBucket.Arn}/posters/*"}]
+    assert allow[0]["Principal"] == {"Service": "cloudfront.amazonaws.com"}
+    assert allow[0]["Action"] == "s3:GetObject"
+    assert "FrontendDistribution" in str(allow[0]["Condition"])  # 只有自己的 distribution 能讀
+
+
+def test_cloudfront_serves_posters_over_https_with_oac(resources):
+    config = resources["FrontendDistribution"]["Properties"]["DistributionConfig"]
+    [behavior] = config["CacheBehaviors"]
+    assert behavior["PathPattern"] == "/posters/*"
+    assert behavior["ViewerProtocolPolicy"] == "redirect-to-https"
+    [origin] = [o for o in config["Origins"] if o["Id"] == behavior["TargetOriginId"]]
+    assert origin["DomainName"] == {"Fn::GetAtt": ["IngestBucket", "RegionalDomainName"]}
+    assert origin["OriginAccessControlId"] == {"Fn::GetAtt": ["FrontendOriginAccessControl", "Id"]}
+
+
 def test_ci_uses_frontend_outputs(resources):
     outputs = load(str(TEMPLATE))["Outputs"]
     workflow = (TEMPLATE.parent / ".github" / "workflows" / "ci-cd.yml").read_text(encoding="utf-8")

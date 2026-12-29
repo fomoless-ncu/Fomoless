@@ -101,6 +101,8 @@
   /* ---------- 小工具 ---------- */
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  // 海報由同一個 CloudFront 的 /posters/ 提供；Portal 的 image_urls 要登入 iNCU 才看得到，所以不用
+  const posterUrl = e => (/^posters\/[\w-]+\.\w+$/.test(e.poster_key || "") ? "/" + e.poster_key : null);
   const safeUrl = u => (typeof u === "string" && /^https?:\/\//i.test(u) ? u : null);
   const WD = "日一二三四五六";
 
@@ -220,7 +222,7 @@
 
   function card(g) {
     const { best: e, start: s, href, title, time, slots, tags } = summary(g);
-    const img = safeUrl((e.image_urls || [])[0]);
+    const img = posterUrl(e);
     const top = img ? `<div class="ph"><img src="${esc(img)}" alt="" loading="lazy" onerror="this.remove()"></div>`
       : `<div class="ph noimg"><span>${esc(initial(e.host))}</span></div>`;
     return `<a class="card" href="${href}">${top}<div class="body">
@@ -330,7 +332,7 @@
   function viewEvent(e) {
     const s = tw(e.start_at), en = e.end_at ? tw(e.end_at) : null;
     const time = `${day(s)} ${hm(s)}${en ? "–" + (dayKey(en) === dayKey(s) ? "" : day(en) + " ") + hm(en) : ""}`;
-    const img = safeUrl((e.image_urls || [])[0]);
+    const img = posterUrl(e);
     const lp = e.learning_passport_hours || [], ss = e.soft_skill_hours || [];
     const seat = (a, b) => (num(a) !== null && num(b) !== null ? `<span class="num">${a}/${b}</span> 人` : null);
     const main = seat(e.registered_count, e.capacity), wait = seat(e.waitlist_count, e.waitlist_capacity);

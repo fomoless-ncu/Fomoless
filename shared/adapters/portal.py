@@ -241,6 +241,8 @@ def from_portal_crawler(item: dict) -> Event:
         info_url=item.get("url"),
         source_url=item.get("url"),
         image_urls=item.get("image_url") or item.get("image_urls") or [],
+        # 爬蟲存到 S3 的海報（#92），第一張當封面；沒有海報或舊的 JSON 沒有這個欄位時是 None
+        poster_key=next(iter(item.get("poster_keys") or []), None),
         start_at=event_start,  # type: ignore[arg-type]
         end_at=event_end,
         registration_method=reg_method,

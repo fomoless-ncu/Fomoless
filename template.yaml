@@ -17,7 +17,7 @@
 #   9. Dashboard：Lambda／DLQ 指標與 LLM 失敗、Jev 路由、匯入結果的 Logs Insights 統計
 #  10. EventsApiFunction：LIFF 網頁用的唯讀活動 API（GET /events、GET /events/{event_id}）
 #  11. 學生端 LIFF 網頁：FrontendBucket（私有 S3）＋ FrontendDistribution（CloudFront，HTTPS）
-#      CI 部署完把 frontend/ 同步上去，說明見 frontend/README.md
+#      CI 部署完把 frontend/ 同步上去，說明見 frontend/README.md；/posters/* 讀 IngestBucket 的海報
 #
 # AI 查詢設定：
 #   透過部署參數選擇 Azure／Gemini 與模型；預設使用 Gemini 解析活動查詢。
@@ -318,6 +318,17 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: 'false'
+          # 活動頁的海報由前端的 CloudFront 讀取（#96）。
+          # 只能開放 posters/：portal/ 是還沒遮蔽個資的原始 JSON，不能改成 /*
+          - Sid: AllowCloudFrontReadPosters
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${IngestBucket.Arn}/posters/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${FrontendDistribution}
 
   # 爬蟲上傳權限：只能 PutObject，不能讀、列出、刪除（金鑰外流也只能塞檔案進來）
   # 副檔名比對有分大小寫，.JPG 會被拒絕，爬蟲端要統一轉小寫
@@ -601,6 +612,17 @@ Resources:
             OriginAccessControlId: !GetAtt FrontendOriginAccessControl.Id
             S3OriginConfig:
               OriginAccessIdentity: ""   # 用 OAC，不用舊的 OAI
+          - Id: Posters                  # 海報存在 ingest bucket，權限見 IngestBucketPolicy
+            DomainName: !GetAtt IngestBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt FrontendOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        CacheBehaviors:
+          - PathPattern: /posters/*
+            TargetOriginId: Posters
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # 檔名是內容的 SHA-256，可以放心快取
         DefaultCacheBehavior:
           TargetOriginId: FrontendS3
           ViewerProtocolPolicy: redirect-to-https

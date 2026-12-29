@@ -37,6 +37,19 @@ def test_full_2590():
     assert event.registered_count == 50
 
 
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"poster_keys": ["posters/aaa.webp", "posters/bbb.png"]}, "posters/aaa.webp"),  # 第一張當封面
+        ({"poster_keys": []}, None),  # 沒有海報
+        ({}, None),  # 舊的爬蟲 JSON 沒有這個欄位
+    ],
+)
+def test_poster_key_is_first_poster(fields, expected):
+    event = from_portal_crawler({**_load_sample("full_2590.json"), **fields})
+    assert event.poster_key == expected
+
+
 # 3. 2417：registration_method 與 registration_url 正確
 def test_registration_portal_with_form_2417():
     data = _load_sample("portal_with_form_2417.json")
