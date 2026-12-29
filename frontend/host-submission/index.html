@@ -17,7 +17,7 @@
   :root{
     --bg:#F7F7F6; --card:#FFFFFF; --text:#1D1F22; --muted:#6B6F76; --line:#E3E4E2;
     --chip-bg:#FFFFFF; --chip-line:#DCDDD9; --dot:#B9BBB6;
-    --ai:#8A6420; --ai-bg:#FBF4E6;          /* AI 預填、還沒確認 */
+    --ai:#B42318; --ai-bg:#FDF1EF;          /* AI 預填、還沒確認：紅框 */
     --warn:#A3402E;                         /* 必填星號 */
     --credit_hours:#3E6A36;        --credit_hours-bg:#E3ECDF;
     --free_perks:#8A6420;          --free_perks-bg:#F2E9D8;
@@ -29,7 +29,7 @@
   :root[data-theme="dark"]{
     --bg:#141517; --card:#1C1D20; --text:#E8E9EB; --muted:#9A9EA6; --line:#2D2F33;
     --chip-bg:#1C1D20; --chip-line:#3A3C41; --dot:#5C6068;
-    --ai:#E9C47E; --ai-bg:#2E2717;
+    --ai:#F0A493; --ai-bg:#33201C;
     --warn:#F0A493;
     --credit_hours:#A5D398;        --credit_hours-bg:#24331F;
     --free_perks:#E9C47E;          --free_perks-bg:#3A2F1A;
@@ -64,7 +64,7 @@
 
   /* 欄位 */
   .field{display:flex;flex-direction:column;gap:6px;border-radius:12px;padding:10px;margin:0 -10px;transition:background .2s}
-  .field.ai{background:var(--ai-bg)}
+  .field.ai{background:var(--ai-bg);box-shadow:inset 0 0 0 1.5px var(--ai)}
   .lab{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;flex-wrap:wrap}
   .lab .req{color:var(--warn)}
   .src{font-size:11px;font-weight:500;border-radius:999px;padding:2px 8px;border:1px solid var(--chip-line);color:var(--muted)}
@@ -98,6 +98,7 @@
   .drop .ph{width:64px;height:84px;border-radius:8px;background:var(--bg);display:grid;place-items:center;color:var(--muted);font-size:12px;flex:none;overflow:hidden}
   .drop img{width:100%;height:100%;object-fit:cover}
   .drop div{font-size:13px;color:var(--muted);line-height:1.6}
+  .drop.over{border-color:var(--text);background:var(--bg)}
 
   /* 標籤 */
   .tgroup{display:flex;flex-direction:column;gap:8px}
@@ -173,7 +174,7 @@
       <h2>活動海報 <span class="cnt">選填</span></h2>
       <label class="drop">
         <div class="ph" id="posterPh">海報</div>
-        <div>點這裡上傳海報（JPG、PNG）<br>會當作活動圖片，不會用來預填表單</div>
+        <div>點這裡或把檔案拖進來上傳海報（JPG、PNG）<br>當作活動圖片</div>
         <input type="file" id="poster" accept="image/jpeg,image/png,image/webp" hidden>
       </label>
       <button class="btn ghost" id="demo" type="button">填入範例文案（Demo 用）</button>
@@ -183,7 +184,7 @@
     <section id="step2" hidden>
       <h2>檢查表單 <span class="cnt" id="todoCnt"></span></h2>
       <div class="form-head">
-        <p class="sub">底色是 AI 幫你填的，看過沒問題就勾「確認？」，改過也會自動確認。<b>*</b> 是必填。</p>
+        <p class="sub">紅框部分是 AI 幫你填的，看過沒問題就勾「確認？」，改過也會自動確認。<b>*</b> 是必填。</p>
         <button class="ok-all" id="okAll" type="button">全部確認</button>
       </div>
       <div id="form"></div>
@@ -261,7 +262,7 @@
 
   function sourceBadge(f, s){
     if (!s.src) return "";
-    return `<span class="src">AI 預填・來源：${esc(s.src)}</span>`;
+    return `<span class="src">AI 預填</span>`;
   }
 
   function fieldHTML(f){
@@ -383,10 +384,21 @@
   function canPrefill(){ return Boolean($("#copy").value.trim()); }
   function step1Bar(){ $("#next").disabled = !canPrefill(); $("#left").textContent = canPrefill() ? "" : "先貼上活動文案"; }
   $("#copy").addEventListener("input", step1Bar);
-  $("#poster").addEventListener("change", e => {
-    const f = e.target.files[0];
+  function showPoster(f){
     if (f) $("#posterPh").innerHTML = `<img alt="海報預覽" src="${URL.createObjectURL(f)}">`;
-    step1Bar();
+  }
+  $("#poster").addEventListener("change", e => showPoster(e.target.files[0]));
+  // 滑鼠把檔案拖進海報框也能上傳
+  const drop = $(".drop");
+  drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", e => {
+    e.preventDefault(); drop.classList.remove("over");
+    const f = e.dataTransfer.files[0];
+    if (!f) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(f.type)) return toast("海報只接受 JPG、PNG");
+    $("#poster").files = e.dataTransfer.files;
+    showPoster(f);
   });
   $("#demo").addEventListener("click", () => { $("#copy").value = DEMO_COPY; step1Bar(); });
 
