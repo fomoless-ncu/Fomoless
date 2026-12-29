@@ -95,22 +95,12 @@ def test_unspecified_filters_remain_unrestricted():
 
     assert query.perks == []
     assert query.tags == []
-    assert query.tag_match == "all"
-    assert all(
-        value is None
-        for name, value in query.model_dump().items()
-        if name not in ("period", "perks", "tags", "tag_match")
-    )
-
-
-def test_tag_match_schema_omits_literal_default():
-    # Azure 的 SDK 會保留非 null 的 default，避免送進結構化輸出的 schema。
-    assert "default" not in ActivityQuery.model_json_schema()["properties"]["tag_match"]
+    assert all(value is None for name, value in query.model_dump().items() if name not in ("period", "perks", "tags"))
 
 
 @pytest.mark.parametrize("field", ["registration_open", "newly_listed"])
 def test_status_filters_default_to_null(field):
-    """#47 的新條件預設 null（不限），不能用 false，理由同上。"""
+    """#47 的新條件預設 null（不限），不能用 false：Azure 會把非 null 的 default 送進 schema。"""
     assert ActivityQuery.model_json_schema()["properties"][field].get("default") is None
     assert getattr(ActivityQuery(period="upcoming", **{field: True}), field) is True
 
