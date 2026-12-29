@@ -37,8 +37,7 @@ def test_prompt_includes_current_catalog():
 @pytest.mark.parametrize(
     ("conditions", "expected"),
     [
-        ({"tags": ["講座", "抽獎"]}, ["職涯分享"]),
-        ({"tags": ["講座", "抽獎"], "tag_match": "any"}, ["職涯分享", "國際交流", "創作體驗"]),
+        ({"tags": ["講座", "抽獎"]}, ["職涯分享", "國際交流", "創作體驗"]),
         ({"tags": ["講座"], "host": "管理學院"}, ["國際交流"]),
         ({}, ["職涯分享", "國際交流", "創作體驗", "迎新活動"]),
     ],
@@ -64,15 +63,44 @@ def test_search_events_filters_each_session(monkeypatch, conditions, expected):
     assert [event["title"] for event in search.search_events(query, now)] == expected
 
 
-def test_perk_tags_can_match_existing_perk_text():
+def test_search_ranks_by_matched_tags_then_start_time(monkeypatch):
+    """#43 的例子：查「有抽獎的職涯工作坊」，部分符合也列出，一個都不符合的不列。"""
+    import search
+
+    # find_events_this_week() 的結果已依開始時間排好；完全符合的 A 時間最晚，仍排第一
+    events = [
+        {"title": "D", "tags": ["運動"]},
+        {"title": "只有抽獎", "tags": ["抽獎"]},
+        {"title": "C", "tags": ["講座", "職涯", "抽獎"]},
+        {"title": "B", "tags": ["工作坊", "職涯"]},
+        {"title": "A", "tags": ["工作坊", "職涯", "抽獎"]},
+    ]
+    monkeypatch.setattr(search, "find_events_this_week", lambda *_, **__: events)
+    query = ActivityQuery(period="this_week", tags=["抽獎", "職涯", "工作坊"])
+
+    assert [e["title"] for e in search.search_events(query, NOW)] == ["A", "C", "B", "只有抽獎"]
+
+
+def test_other_conditions_stay_required_when_tags_partially_match():
     from search import filter_events
+
+    events = [
+        {"title": "符合", "host": "文學院", "tags": ["講座"]},
+        {"title": "單位不符", "host": "管理學院", "tags": ["講座", "抽獎"]},
+    ]
+    query = ActivityQuery(period="this_week", host="文學院", tags=["講座", "抽獎"])
+
+    assert [e["title"] for e in filter_events(events, query)] == ["符合"]
+
+
+def test_perk_tags_can_match_existing_perk_text():
+    from search import count_matched_tags
 
     matching = {"title": "職涯分享", "tags": ["講座"], "perks": "提供便當及抽獎"}
     denied = {"title": "國際交流", "tags": ["講座", "抽獎"], "perks": "不提供抽獎"}
     untagged = {"title": "校園講座", "perks": "提供便當及抽獎"}
-    query = ActivityQuery(period="this_week", tags=["講座", "抽獎"])
 
-    assert filter_events([matching, denied, untagged], query) == [matching]
+    assert [count_matched_tags(e, ["講座", "抽獎"]) for e in (matching, denied, untagged)] == [2, 1, 1]
 
 
 @pytest.mark.parametrize(
@@ -87,12 +115,59 @@ def test_perk_tags_can_match_existing_perk_text():
         # 要自己付錢的餐點不算福利
         ("餐點", {"perks": "便當需自費 80 元"}, False),
         ("餐點", {"tags": ["餐點"]}, True),
+        # #43：沒貼標籤的舊場次，用同義詞找贈品、證書、抽獎
+        ("贈品", {"perks": "填問卷送小禮物"}, True),
+        ("證書", {"perks": "全程參與發研習證明"}, True),
+        ("抽獎", {"perks": "現場摸彩"}, True),
+        ("贈品", {"perks": "提供便當"}, False),
+        # 自費：直接寫標籤名稱、貼了標籤、隔一個逗號都不算福利
+        ("餐點", {"perks": "餐點需自費"}, False),
+        ("餐點", {"tags": ["餐點"], "perks": "自費午餐 80 元"}, False),
+        ("餐點", {"perks": "現場供應便當，需自費 80 元"}, False),
+        # 自費的是別的東西，不影響這個福利
+        ("抽獎", {"perks": "便當需自費，現場抽獎"}, True),
+        ("餐點", {"perks": "交通自理，提供便當"}, True),
+        # 已發完、已取消
+        ("餐點", {"tags": ["餐點"], "perks": "便當已發完"}, False),
+        ("餐點", {"perks": "前 50 名送便當（已全數發完）"}, False),
+        ("餐點", {"perks": "前 50 名送便當，發完為止"}, True),
+        ("餐點", {"perks": "提供便當，贈品已發完"}, True),
+        ("抽獎", {"tags": ["抽獎"], "perks": "本次取消抽獎"}, False),
+        ("抽獎", {"perks": "抽獎活動已取消"}, False),
+        ("餐點", {"perks": "取消報名請提前告知，現場送便當"}, True),
+        # 貼了標籤，但說明用同義詞否定
+        ("餐點", {"tags": ["餐點"], "perks": "不提供便當"}, False),
+        ("餐點", {"tags": ["餐點"], "perks": "沒有提供便當"}, False),
+        # 只否定其中一種說法，還有別的餐點
+        ("餐點", {"perks": "提供餐盒，不提供餐券"}, True),
+        # 否定詞和福利之間有修飾詞、並列、或同義詞互相重疊
+        ("贈品", {"perks": "不提供小禮物"}, False),
+        ("證書", {"perks": "不提供研習證明書"}, False),
+        ("餐點", {"perks": "不提供便當、點心"}, False),
+        ("餐點", {"perks": "不提供便當及點心"}, False),
+        ("餐點", {"perks": "不提供餐盒但提供便當"}, True),
+        ("抽獎", {"perks": "不提供便當但有抽獎"}, True),
+        ("抽獎", {"perks": "抽獎已經取消"}, False),
+        # 「無需付費」是免費；自費和福利中間可以隔金額
+        ("餐點", {"perks": "便當無需付費"}, True),
+        ("餐點", {"perks": "提供便當，不用另外付費"}, True),
+        ("餐點", {"perks": "自費 80 元購買便當"}, False),
+        ("餐點", {"perks": "交通自理 現場送便當"}, True),
+        # 空格當斷句：前後兩句互不影響；數字旁的空格不斷句（上面的「自費 80 元購買便當」）
+        ("餐點", {"tags": ["餐點"], "perks": "提供餐盒 住宿自理"}, True),
+        ("贈品", {"tags": ["贈品"], "perks": "沒有名額限制 贈品送完為止"}, True),
+        ("餐點", {"tags": ["餐點"], "perks": "現場備有便當 80 元 需自費"}, False),
+        # 一處提供就算有；但同一種福利已發完就算沒有
+        ("餐點", {"perks": "上午場提供便當，下午場不提供便當"}, True),
+        ("餐點", {"perks": "前 50 名送便當，便當已發完"}, False),
+        # 說明沒提到這個福利時，看標籤
+        ("餐點", {"tags": ["餐點"], "perks": "現場抽獎"}, True),
     ],
 )
 def test_perk_tag_matching(tag, event, expected):
-    from search import _event_has_tag
+    from search import count_matched_tags
 
-    assert _event_has_tag(event, tag) is expected
+    assert count_matched_tags(event, [tag]) == int(expected)
 
 
 # ---------------------------------------------------------------------

@@ -20,6 +20,7 @@ import json
 import logging  # 寫日誌，可用 `sam logs` 或 CloudWatch 查看
 import os  # 讀取環境變數（template.yaml 裡設定的 EVENTS_TABLE 等）
 import re
+from collections.abc import Sequence
 from functools import cache, lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
 
 import boto3  # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
@@ -35,11 +36,11 @@ from linebot.v3.messaging import (  # LINE SDK：送出回覆訊息
 )
 from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
 
-from activity_flex import ActivityReply, build_activity_reply
+from activity_flex import PARTIAL_MATCH_NOTICE, ActivityReply, build_activity_reply, match_label
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_intent_classifier, create_query_parser
 from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message
-from search import find_events_this_week, search_events
+from search import count_matched_tags, find_events_this_week, search_events
 from shared.privacy import redact_contacts
 
 # ---------- 全域設定 ----------
@@ -171,17 +172,19 @@ def _num(v) -> str:
     return str(int(f)) if f.is_integer() else f"{f:g}"
 
 
-def format_event_line(e: dict) -> str:
+def format_event_line(e: dict, tags: Sequence[str] = ()) -> str:
     """一筆活動的顯示文字，例如：
     • 11-10 10:00 院週會｜國際會議廳
       ⏱ 院週會 2h｜👥 已額滿
-    第二行只在有時數、名額或福利時才會出現。
+    第二行只在有時數、名額或福利時才會出現；有傳 tags 時最前面加上「🏷 符合 2/3」。
     """
     when = e.get("start_at", "")[5:16].replace("T", " ")  # 2026-11-10T10:00:00+08:00 → 11-10 10:00
     place = f"｜{e['location']}" if e.get("location") else ""
     line = f"• {when} {e.get('title', '（未命名活動）')}{place}"
 
     extras = []
+    if tags:
+        extras.append(f"🏷 {match_label(e, tags)}")
     hours = e.get("learning_passport_hours") or []
     if hours:  # 學習護照時數，例如「⏱ 院週會 2h」
         extras.append("⏱ " + "、".join(f"{h['category']} {_num(h['hours'])}h" for h in hours))
@@ -196,12 +199,15 @@ def format_event_line(e: dict) -> str:
 def format_events(
     events: list[dict],
     label: str = "接下來 7 天",
+    tags: Sequence[str] = (),
 ) -> str:
-    """把活動清單組成一則訊息；最多列 8 筆，避免訊息太長。"""
+    """把活動清單組成一則訊息；最多列 8 筆，避免訊息太長。tags 有值時標示每筆符合幾個標籤。"""
     if not events:
         return f"{label}還沒有收錄到活動，之後再來看看！"
     lines = [f"📅 {label}的活動："]
-    lines.extend(format_event_line(e) for e in events[:8])
+    if tags:
+        lines.append(PARTIAL_MATCH_NOTICE)
+    lines.extend(format_event_line(e, tags) for e in events[:8])
     if len(events) > 8:
         lines.append(f"…還有 {len(events) - 8} 個活動")
     text = "\n".join(lines)
@@ -276,10 +282,13 @@ def respond_to_text(text: str) -> str | ActivityReply:
         if not matched:
             return f"{label}沒有符合查詢條件的活動。"
 
-        text_reply = format_events(matched, label=label)
+        # 有活動只符合部分標籤時，才標示各活動符合幾個；全部都符合就不用多說
+        partial = any(count_matched_tags(event, query.tags) < len(query.tags) for event in matched)
+        tags = query.tags if partial else []
+        text_reply = format_events(matched, label=label, tags=tags)
         # 本週與接下來 30 天以卡片呈現，下週沿用文字清單。
         if query.period in ("this_week", "upcoming"):
-            return ActivityReply(build_activity_reply(matched, label), text_reply)
+            return ActivityReply(build_activity_reply(matched, label, tags), text_reply)
         return text_reply
 
     except Exception as error:
