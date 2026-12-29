@@ -102,7 +102,7 @@
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   // 海報由同一個 CloudFront 的 /posters/ 提供；Portal 的 image_urls 要登入 iNCU 才看得到，所以不用
-  const posterUrl = e => (/^posters\/[\w-]+\.\w+$/.test(e.poster_key || "") ? "/" + e.poster_key : null);
+  const posterUrl = e => (/^posters\/(?:[\w-]+\/)*[\w-]+\.\w+$/.test(e.poster_key || "") ? "/" + e.poster_key : null);
   const safeUrl = u => (typeof u === "string" && /^https?:\/\//i.test(u) ? u : null);
   const WD = "日一二三四五六";
 
