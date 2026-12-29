@@ -268,9 +268,10 @@ def respond_to_text(text: str) -> str | ActivityReply:
 
     if not text:
         return HELP_TEXT
-    if text == TRY_ASKING_TEXT:
+    question = text.rstrip("?？").rstrip()  # 跟固定問句一樣，結尾有沒有問號都算
+    if question == TRY_ASKING_TEXT:
         return HELP_TEXT
-    if text == ALL_ACTIVITIES_TEXT:
+    if question == ALL_ACTIVITIES_TEXT:
         return build_website_reply(f"{FRONTEND_URL}/events/") if FRONTEND_URL else NO_WEBSITE_TEXT
 
     query = fixed_activity_query(text)
