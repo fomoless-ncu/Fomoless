@@ -94,11 +94,25 @@
   .seg label:has(input:checked){background:var(--text);color:var(--card)}
 
   /* 上傳 */
-  .drop{display:flex;align-items:center;gap:12px;border:1px dashed var(--chip-line);border-radius:12px;padding:12px;cursor:pointer}
-  .drop .ph{width:64px;height:84px;border-radius:8px;background:var(--bg);display:grid;place-items:center;color:var(--muted);font-size:12px;flex:none;overflow:hidden}
-  .drop img{width:100%;height:100%;object-fit:cover}
-  .drop div{font-size:13px;color:var(--muted);line-height:1.6}
-  .drop.over{border-color:var(--text);background:var(--bg)}
+  /* 海報：大的虛線框，可以點、也可以把檔案拖進來；只能一張 */
+  .drop{border:1.5px dashed var(--chip-line);border-radius:14px;background:var(--bg);transition:border-color .15s}
+  .drop.over{border-color:var(--text)}
+  .drop .empty{display:flex;flex-direction:column;align-items:center;gap:12px;padding:32px 16px;text-align:center;cursor:pointer;color:var(--muted)}
+  .drop .empty svg{width:44px;height:44px}
+  .drop .empty p{margin:0;font-size:14px;line-height:1.6}
+  .pill{display:inline-block;border-radius:999px;padding:10px 26px;font-size:14px;font-weight:500;background:var(--text);color:var(--card)}
+  .drop .filled{display:flex;align-items:center;gap:14px;padding:14px}
+  .drop .thumb{all:unset;cursor:zoom-in;width:84px;height:112px;border-radius:8px;overflow:hidden;flex:none;background:var(--card)}
+  .drop .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .drop .thumb:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+  .drop .meta{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:13px;color:var(--muted)}
+  .drop .meta b{font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .drop .acts{display:flex;gap:14px}
+  .drop .acts label,.drop .acts button{all:unset;cursor:pointer;color:var(--text);text-decoration:underline;text-underline-offset:2px}
+  dialog.viewer{border:0;padding:0;background:transparent;max-width:92vw;max-height:92vh}
+  dialog.viewer::backdrop{background:rgba(0,0,0,.75)}
+  dialog.viewer img{display:block;max-width:92vw;max-height:86vh;border-radius:8px}
+  dialog.viewer button{all:unset;cursor:pointer;display:block;margin:10px auto 0;color:#fff;font-size:14px;padding:6px 14px;border:1px solid rgba(255,255,255,.5);border-radius:999px}
 
   /* 標籤 */
   .tgroup{display:flex;flex-direction:column;gap:8px}
@@ -140,13 +154,9 @@
     .app{max-width:none}
     header.top{padding:12px max(32px,calc((100% - 960px)/2 + 32px));font-size:17px}
     main{width:100%;max-width:960px;margin:0 auto;padding:28px 32px 130px}
-    #step1:not([hidden]){display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px 32px;align-items:start}
-    #step1>:nth-child(1){grid-column:1;grid-row:1}
-    #step1>:nth-child(2){grid-column:1;grid-row:2/span 2;min-height:240px;height:100%}
-    #step1>:nth-child(3){grid-column:2;grid-row:1}
-    #step1>:nth-child(4){grid-column:2;grid-row:2}
-    #step1>:nth-child(5){grid-column:2;grid-row:3;align-self:end}
-    #form{display:grid;grid-template-columns:1fr 1fr;gap:6px 40px;align-items:start}
+    #copy{min-height:200px}
+    #demo{width:auto;align-self:flex-start;padding-inline:24px}
+    #form{display:grid;grid-template-columns:1fr 1fr;gap:6px 40px;align-items:stretch}  /* 同一排的框一樣高 */
     #form>[data-key="title"],#form>[data-key="tags"],#form>[data-key="learning_passport_hours"],#form>[data-key="description"],#form>[data-key="contact_email"]{grid-column:1/-1}
     .bar>div{max-width:960px;flex-direction:row;align-items:center;justify-content:flex-end;padding-inline:32px;gap:16px}
     .bar .left{text-align:right;flex:1}
@@ -172,11 +182,23 @@
       <h2>活動文案</h2>
       <textarea id="copy" placeholder="把活動貼文整段貼上，例如 FB、IG 或 Email 的公告"></textarea>
       <h2>活動海報 <span class="cnt">選填</span></h2>
-      <label class="drop">
-        <div class="ph" id="posterPh">海報</div>
-        <div>點這裡或把檔案拖進來上傳海報（JPG、PNG）<br>當作活動圖片</div>
+      <div class="drop" id="drop">
+        <label class="empty" id="dropEmpty" for="poster">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 8.5a4 4 0 0 1-1 9.5"/><path d="M12 20v-8m-3 3 3-3 3 3"/></svg>
+          <p>點這裡或把檔案拖進來上傳海報（JPG、PNG）<br>當作活動圖片，只能上傳一張</p>
+          <span class="pill">新增檔案</span>
+        </label>
+        <div class="filled" id="dropFilled" hidden>
+          <button class="thumb" id="zoom" type="button" aria-label="放大預覽海報"><img id="posterImg" alt="海報預覽"></button>
+          <div class="meta">
+            <b id="posterName"></b>
+            <span>點圖片可以放大預覽</span>
+            <div class="acts"><label for="poster">換一張</label><button type="button" id="posterDel">移除</button></div>
+          </div>
+        </div>
         <input type="file" id="poster" accept="image/jpeg,image/png,image/webp" hidden>
-      </label>
+      </div>
+      <dialog class="viewer" id="viewer"><img id="viewerImg" alt="海報放大預覽"><button type="button" id="viewerClose">關閉</button></dialog>
       <button class="btn ghost" id="demo" type="button">填入範例文案（Demo 用）</button>
     </section>
 
@@ -384,12 +406,22 @@
   function canPrefill(){ return Boolean($("#copy").value.trim()); }
   function step1Bar(){ $("#next").disabled = !canPrefill(); $("#left").textContent = canPrefill() ? "" : "先貼上活動文案"; }
   $("#copy").addEventListener("input", step1Bar);
+  let posterUrl = null;
   function showPoster(f){
-    if (f) $("#posterPh").innerHTML = `<img alt="海報預覽" src="${URL.createObjectURL(f)}">`;
+    if (posterUrl) URL.revokeObjectURL(posterUrl);
+    posterUrl = f ? URL.createObjectURL(f) : null;
+    $("#dropEmpty").hidden = Boolean(f); $("#dropFilled").hidden = !f;
+    $("#posterImg").src = $("#viewerImg").src = posterUrl || "";
+    $("#posterName").textContent = f ? f.name : "";
   }
   $("#poster").addEventListener("change", e => showPoster(e.target.files[0]));
-  // 滑鼠把檔案拖進海報框也能上傳
-  const drop = $(".drop");
+  $("#posterDel").addEventListener("click", () => { $("#poster").value = ""; showPoster(null); });
+  // 點縮圖放大預覽；點背景或「關閉」收起來
+  $("#zoom").addEventListener("click", () => $("#viewer").showModal());
+  $("#viewerClose").addEventListener("click", () => $("#viewer").close());
+  $("#viewer").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+  // 滑鼠把檔案拖進海報框也能上傳（只取第一張）
+  const drop = $("#drop");
   drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", e => {
@@ -397,7 +429,8 @@
     const f = e.dataTransfer.files[0];
     if (!f) return;
     if (!/^image\/(jpeg|png|webp)$/.test(f.type)) return toast("海報只接受 JPG、PNG");
-    $("#poster").files = e.dataTransfer.files;
+    const one = new DataTransfer(); one.items.add(f);
+    $("#poster").files = one.files;
     showPoster(f);
   });
   $("#demo").addEventListener("click", () => { $("#copy").value = DEMO_COPY; step1Bar(); });
