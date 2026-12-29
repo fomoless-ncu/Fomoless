@@ -60,7 +60,7 @@ def test_rerun_creates_no_new_file(s3):
     assert posters.upload_poster(s3, BUCKET, PNG) == (key_of(PNG, "png"), False)
 
 
-def test_one_failure_does_not_stop_others_and_keeps_order(s3):
+def test_failed_posters_are_marked_and_others_keep_order(s3):
     def download(url):
         if url.endswith("bad"):
             raise ConnectionError("模擬下載失敗")
@@ -68,7 +68,7 @@ def test_one_failure_does_not_stop_others_and_keeps_order(s3):
 
     records = [{"image_url": [BASE + "bad", BASE + "a", BASE + "html", BASE + "b"]}]
     posters.attach_posters(records, download, s3, BUCKET)
-    assert records[0]["poster_keys"] == [key_of(JPG, "jpg"), key_of(PNG, "png")]
+    assert records[0]["poster_keys"] == [None, key_of(JPG, "jpg"), key_of(PNG, "png")]
 
 
 def test_skips_emoji_and_default_image(s3):

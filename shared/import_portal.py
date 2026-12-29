@@ -133,7 +133,7 @@ def write_events(table: TableResource, events: Iterable[Event]) -> int:
 
 
 def _batch_get_existing(table: TableResource, event_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
-    """每批最多讀 100 筆，只取得識別、建立時間與兩種 hash。
+    """每批最多讀 100 筆，只取得識別、建立時間、海報與兩種 hash。
 
     快取命中時整筆略過，不會重寫既有 tags／依據，因此這裡不必把活動內文讀回來。
     強一致讀取可降低剛寫完就收到重複 S3 通知時，因讀到舊資料而重算的機率；
@@ -147,7 +147,7 @@ def _batch_get_existing(table: TableResource, event_ids: Iterable[str]) -> dict[
         pending: dict[str, Any] = {
             table.name: {
                 "Keys": keys[i : i + BATCH_GET_LIMIT],
-                "ProjectionExpression": "event_id, created_at, content_hash, llm_tagging_hash",
+                "ProjectionExpression": "event_id, created_at, poster_key, content_hash, llm_tagging_hash",
                 "ConsistentRead": True,
             }
         }
@@ -192,8 +192,11 @@ def upsert_events(
     to_write: list[Event] = []
 
     for event_id, event in by_id.items():
-        source_hash = event.compute_content_hash()
         existing = existing_by_id.get(event_id)
+        # 沒設定 poster_key 代表這次沒拿到海報，不是活動沒有海報：保留原本的，要在算 hash 前補回
+        if existing and existing.get("poster_key") and "poster_key" not in event.model_fields_set:
+            event = event.model_copy(update={"poster_key": existing["poster_key"]})
+        source_hash = event.compute_content_hash()
 
         # 補標後 tags 會改變 content_hash；用補標前的 hash 判斷，避免重複呼叫與覆蓋快取標籤。
         if existing and existing.get("llm_tagging_hash") == source_hash:
