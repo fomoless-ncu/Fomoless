@@ -1,6 +1,7 @@
 import datetime
 import logging
 import re
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -87,6 +88,18 @@ logger = logging.getLogger(__name__)
 def _to_dt(value: str | None) -> datetime.datetime | None:
     """ISO 字串轉 datetime；空值（None、""）回傳 None。"""
     return datetime.datetime.fromisoformat(value) if value else None
+
+
+def _poster_fields(item: dict) -> dict[str, Any]:
+    """爬蟲存到 S3 的海報（#92），第一張當封面；空清單代表活動沒有海報。
+
+    封面這次下載失敗（None）或舊的 JSON 沒有這個欄位時，不設定 poster_key，
+    upsert_events() 才知道要保留資料庫裡原本的海報。
+    """
+    keys = item.get("poster_keys")
+    if keys is None or (keys and keys[0] is None):
+        return {}
+    return {"poster_key": keys[0] if keys else None}
 
 
 def _truncate(val: str | None, max_len: int) -> str | None:
@@ -241,6 +254,7 @@ def from_portal_crawler(item: dict) -> Event:
         info_url=item.get("url"),
         source_url=item.get("url"),
         image_urls=item.get("image_url") or item.get("image_urls") or [],
+        **_poster_fields(item),
         start_at=event_start,  # type: ignore[arg-type]
         end_at=event_end,
         registration_method=reg_method,

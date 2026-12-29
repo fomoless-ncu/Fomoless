@@ -318,6 +318,17 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: 'false'
+          # 活動頁的海報由前端的 CloudFront 讀取（#96）。
+          # 只能開放 posters/：portal/ 是還沒遮蔽個資的原始 JSON，不能改成 /*
+          - Sid: AllowCloudFrontReadPosters
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${IngestBucket.Arn}/posters/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${FrontendDistribution}
 
   # 爬蟲上傳權限：只能 PutObject，不能讀、列出、刪除（金鑰外流也只能塞檔案進來）
   # 副檔名比對有分大小寫，.JPG 會被拒絕，爬蟲端要統一轉小寫
@@ -519,6 +530,7 @@ Resources:
   # -------------------------------------------------------------------
   # 11. 學生端 LIFF 網頁（frontend/）
   #     S3 bucket 不公開，只讓 CloudFront 用 OAC 讀取；LIFF 的 Endpoint URL 填 FrontendUrl。
+  #     /posters/* 讀 IngestBucket 的海報（#96）。
   #     檔案由 CI 在 sam deploy 之後 aws s3 sync 上傳（見 .github/workflows/ci-cd.yml），不進範本。
   # -------------------------------------------------------------------
   FrontendBucket:
@@ -586,6 +598,20 @@ Resources:
           return request;
         }
 
+  # 海報是爬蟲金鑰上傳的，權限只能限制副檔名：有人上傳假裝成 .jpg 的網頁時，
+  # 不讓它在前端網域執行程式（讀得到使用者存在瀏覽器的資料）
+  PosterResponseHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub fomoless-${Stage}-posters
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            ContentSecurityPolicy: "default-src 'none'; sandbox"
+            Override: true
+          ContentTypeOptions:          # nosniff：瀏覽器不自己猜檔案類型
+            Override: true
+
   FrontendDistribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -601,6 +627,18 @@ Resources:
             OriginAccessControlId: !GetAtt FrontendOriginAccessControl.Id
             S3OriginConfig:
               OriginAccessIdentity: ""   # 用 OAC，不用舊的 OAI
+          - Id: Posters                  # 海報存在 ingest bucket，權限見 IngestBucketPolicy
+            DomainName: !GetAtt IngestBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt FrontendOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        CacheBehaviors:
+          - PathPattern: /posters/*
+            TargetOriginId: Posters
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # 檔名是內容的 SHA-256，可以放心快取
+            ResponseHeadersPolicyId: !Ref PosterResponseHeaders
         DefaultCacheBehavior:
           TargetOriginId: FrontendS3
           ViewerProtocolPolicy: redirect-to-https
