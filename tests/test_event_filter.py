@@ -53,13 +53,6 @@ def test_all_perks_must_match_in_one_session():
 
 
 @pytest.mark.parametrize(
-    "query_field, hours_field, category",
-    [
-        ("learning_passport_category", "learning_passport_hours", "人文藝術"),
-        ("soft_skill_category", "soft_skill_hours", "跨域整合"),
-    ],
-)
-@pytest.mark.parametrize(
     "entries, expected",
     [
         ("positive", True),
@@ -69,22 +62,23 @@ def test_all_perks_must_match_in_one_session():
         ("missing", False),
     ],
 )
-def test_hour_category_matching(query_field, hours_field, category, entries, expected):
-    """確認兩種時數各自比對正確欄位，支援 DynamoDB Decimal，零時數與缺值排除。"""
+def test_hour_category_matching(entries, expected):
+    """比對學習護照時數，支援 DynamoDB Decimal，零時數與缺值排除。"""
+    category = "人文藝術"
     values = {
         "positive": [{"category": category, "hours": Decimal("1.33")}],
         "zero": [{"category": category, "hours": Decimal("0")}],
         "other_category": [{"category": "其他類別", "hours": Decimal("3")}],
         "empty": [],
     }
-    event = {} if entries == "missing" else {hours_field: values[entries]}
-    query = ActivityQuery(period="this_week", **{query_field: category})
+    event = {} if entries == "missing" else {"learning_passport_hours": values[entries]}
+    query = ActivityQuery(period="this_week", learning_passport_category=category)
 
     assert filter_events([event], query) == ([event] if expected else [])
 
 
 def test_combined_filters_preserve_order_and_input():
-    """文字、代碼、福利與兩種時數同時生效，並保留符合場次的排序及原始清單。"""
+    """文字、代碼、福利與時數同時生效，並保留符合場次的排序及原始清單。"""
     first = {
         "title": "AI 講座",
         "host": "文學院",
@@ -93,7 +87,6 @@ def test_combined_filters_preserve_order_and_input():
         "learning_passport_condition": "both",
         "perks": "提供便當",
         "learning_passport_hours": [{"category": "人文藝術", "hours": 3}],
-        "soft_skill_hours": [{"category": "跨域整合", "hours": 1}],
     }
     second = {**first, "title": "AI 工作坊"}
     excluded = {**first, "mode": "onsite"}
@@ -107,7 +100,6 @@ def test_combined_filters_preserve_order_and_input():
         learning_passport_condition="both",
         perks=["便當"],
         learning_passport_category="人文藝術",
-        soft_skill_category="跨域整合",
     )
 
     assert filter_events(events, query) == [second, first]

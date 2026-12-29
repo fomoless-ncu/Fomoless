@@ -52,11 +52,14 @@ def upload_poster(client, bucket: str, data: bytes) -> tuple[str, bool]:
 
 
 def attach_posters(records: list[dict], download: Callable[[str], bytes], client, bucket: str) -> None:
-    """下載每個場次的海報並上傳，把 S3 路徑依原順序寫進 poster_keys。單張失敗只記 log，不中斷。"""
+    """下載每個場次的海報並上傳，把 S3 路徑依原順序寫進 poster_keys。單張失敗只記 log，不中斷。
+
+    失敗的那張記成 None，匯入時才分得出「沒有海報」和「這次沒拿到」，不會把原本的海報清掉。
+    """
     done: dict[str, str | None] = {}  # 網址 → key；多個場次共用同一個網址時只下載一次
     new = existed = failed = 0
     for record in records:
-        keys: list[str] = []
+        keys: list[str | None] = []
         for url in record.get("image_url") or []:
             if not is_poster_url(url):
                 continue
@@ -70,7 +73,7 @@ def attach_posters(records: list[dict], download: Callable[[str], bytes], client
                     failed += 1
                     logger.warning("海報失敗，略過 %s：%s: %s", url, type(e).__name__, e)
             key = done[url]
-            if key and key not in keys:
+            if key not in keys:
                 keys.append(key)
         record["poster_keys"] = keys
     logger.info("海報完成：新上傳 %d 張、已存在 %d 張、失敗 %d 張", new, existed, failed)

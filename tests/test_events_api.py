@@ -18,6 +18,7 @@ EVENTS = [
         "start_at": "2026-12-10T14:00:00+08:00",
         "tags": ["講座"],
         "description": "很長的內文",
+        "poster_key": "posters/0123456789abcdef.webp",
         "content_hash": "x",
         "views": Decimal("12"),
         "capacity": Decimal("50"),
@@ -66,6 +67,7 @@ def test_list_hides_internal_fields_and_description(fake_find):
     first = body["events"][0]
     for hidden in ("content_hash", "views", "status", "description"):
         assert hidden not in first
+    assert first["poster_key"] == "posters/0123456789abcdef.webp"
     # Decimal 轉成 JSON 數字
     assert first["capacity"] == 50
     assert first["learning_passport_hours"][0]["hours"] == 1.5

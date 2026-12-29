@@ -97,6 +97,8 @@ const { count, events } = await res.json();   // 錯誤時是 { error: { code, m
 | `closed` | 報名已截止 | 已截止 |
 | `unknown` | 資料不足 | 不顯示標記 |
 
+海報用 `poster_key`（例如 `posters/0123456789abcdef.webp`），圖片網址是網頁自己的網域加上 `/poster_key`，由同一個 CloudFront 提供；沒有海報時沒有這個欄位。`image_urls` 是 Portal 的網址，要登入 iNCU 才看得到，不要拿來顯示。本機開發沒有 `/posters/`，所以看不到海報。
+
 原始數字（`capacity`、`registered_count`、`waitlist_capacity`、`waitlist_count`）照樣保留，可以顯示「32/50 人」。
 
 `waitlist` 時要同時讓學生知道「已額滿」和「可以候補」，例如：
