@@ -7,3 +7,5 @@ seen_ids.json
 crawl.log
 __pycache__/
 upload.log
+cookie_maker.py
+req.py
