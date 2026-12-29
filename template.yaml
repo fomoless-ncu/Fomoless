@@ -157,6 +157,7 @@ Resources:
           INTENT_CLASSIFIER: !Ref IntentClassifier
           JEV_ENDPOINT: !Ref JevEndpoint
           JEV_MODEL: !Ref JevModel
+          FRONTEND_URL: !Sub https://${FrontendDistribution.DomainName}   # 「所有活動」卡片連到活動網頁
           # 本機 SAM 測試可覆寫；雲端留空時改讀 Parameter Store。
           GEMINI_API_KEY: ""
           AZURE_OPENAI_API_KEY: ""

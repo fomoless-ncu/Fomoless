@@ -30,13 +30,16 @@ from linebot.v3.messaging import (  # LINE SDK：送出回覆訊息
     ApiClient,
     Configuration,
     FlexMessage,
+    MessageAction,
     MessagingApi,
+    QuickReply,
+    QuickReplyItem,
     ReplyMessageRequest,
     TextMessage,
 )
 from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
 
-from activity_flex import PARTIAL_MATCH_NOTICE, ActivityReply, build_activity_reply, match_label
+from activity_flex import PARTIAL_MATCH_NOTICE, ActivityReply, build_activity_reply, build_website_reply, match_label
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_intent_classifier, create_query_parser
 from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message
@@ -49,6 +52,7 @@ logger.setLevel(logging.INFO)
 
 # 這兩個值由 template.yaml 的 Environment.Variables 傳進來，dev 和 prod 會不同
 SSM_PREFIX = os.environ.get("SSM_PREFIX", "/fomoless/dev")  # 金鑰在 Parameter Store 的路徑前綴
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "").rstrip("/")  # 活動網頁的網址，「所有活動」卡片用
 
 # LLM 無法解析時，用既有關鍵字提供接下來 7 天的活動清單。
 LINE_TEXT_LIMIT = 5000  # LINE 文字訊息字數上限
@@ -62,6 +66,8 @@ FIXED_ACTIVITY_QUERIES = {
         period="this_week", learning_passport_category="自我探索與生涯規劃"
     ),
     "這週有人文藝術時數的活動嗎": ActivityQuery(period="this_week", learning_passport_category="人文藝術"),
+    "這週有講座嗎": ActivityQuery(period="this_week", tags=["講座"]),
+    "有供餐的活動": ActivityQuery(period="upcoming", tags=["餐點"]),
     "下週有什麼活動": ActivityQuery(period="next_week"),
     "這週有線上的活動嗎": ActivityQuery(period="this_week", mode="online"),
     # #47：問卷反映查到的活動常已截止，也想看新上架的活動
@@ -72,6 +78,23 @@ FIXED_ACTIVITY_QUERIES = {
     "最近新上架的活動": ActivityQuery(period="upcoming", newly_listed=True),
     "有什麼新活動": ActivityQuery(period="upcoming", newly_listed=True),
 }
+
+ALL_ACTIVITIES_TEXT = "所有活動"  # 回一張連到活動網頁的卡片
+TRY_ASKING_TEXT = "試試這樣問"  # rich menu 的按鈕（scripts/setup_rich_menu.py）
+
+# 每則回覆下方的快速回覆，點了就送出同樣的文字；都由固定問句處理，不經過 AI。
+# 打開鍵盤時 rich menu 會收起來，所以最常用的兩個放最前面。
+QUICK_REPLY_TEXTS = (
+    "本週活動",
+    ALL_ACTIVITIES_TEXT,
+    "這週有講座嗎",
+    "有供餐的活動",
+    "還能報名的活動",
+    "最近新上架的活動",
+)
+QUICK_REPLY = QuickReply(
+    items=[QuickReplyItem(action=MessageAction(label=text, text=text)) for text in QUICK_REPLY_TEXTS]
+)
 
 # 回覆標題的期間文字
 PERIOD_LABELS = {
@@ -85,7 +108,7 @@ WEEKLY_HOST_QUESTION = re.compile(
 )
 
 # 固定的回覆文字
-WELCOME_TEXT = "歡迎加入 FomoLess！\n輸入「本週活動」看看接下來 7 天有哪些校內活動。"
+WELCOME_TEXT = "歡迎加入 FomoLess！\n點下方的按鈕，或輸入「本週活動」看看接下來 7 天有哪些校內活動。"
 HELP_TEXT = (
     "Hello FomoLess！👋\n"
     "直接用聊天的方式問我校內活動，例如：\n"
@@ -95,6 +118,7 @@ HELP_TEXT = (
     "・這週有人文藝術時數的活動嗎？"
 )
 UNRELATED_TEXT = "我只能幫你找校內活動喔！🙌\n可以問我「本週活動」或「下週有講座嗎？」"
+NO_WEBSITE_TEXT = "活動網頁暫時無法開啟，先輸入「本週活動」看看吧！"  # 沒有設定 FRONTEND_URL 時
 # Jev 輸入路由判斷不是活動查詢時的固定回覆
 INTENT_REPLIES = {
     "greeting": WELCOME_TEXT,
@@ -244,6 +268,10 @@ def respond_to_text(text: str) -> str | ActivityReply:
 
     if not text:
         return HELP_TEXT
+    if text == TRY_ASKING_TEXT:
+        return HELP_TEXT
+    if text == ALL_ACTIVITIES_TEXT:
+        return build_website_reply(f"{FRONTEND_URL}/events/") if FRONTEND_URL else NO_WEBSITE_TEXT
 
     query = fixed_activity_query(text)
     if query is None:
@@ -297,12 +325,13 @@ def respond_to_text(text: str) -> str | ActivityReply:
 
 
 def reply(reply_token: str, content: str | list[FlexMessage | TextMessage]) -> None:
-    """用 Reply API 回覆文字或活動卡片。
+    """用 Reply API 回覆文字或活動卡片，並附上快速回覆。
 
     reply_token 是 LINE 隨事件附上的「回覆憑證」，只能用一次、而且要在短時間內使用。
     用 Reply API 回覆不計入官方帳號的每月訊息額度；主動推播（Push API）才會計費。
     """
     messages = [TextMessage(text=content)] if isinstance(content, str) else content
+    messages[-1].quick_reply = QUICK_REPLY  # LINE 只顯示最後一則訊息的快速回覆
     with ApiClient(get_line_config()) as api_client:
         MessagingApi(api_client).reply_message(ReplyMessageRequest(reply_token=reply_token, messages=messages))
 
