@@ -17,7 +17,7 @@
 #   9. Dashboard：Lambda／DLQ 指標與 LLM 失敗、Jev 路由、匯入結果的 Logs Insights 統計
 #  10. EventsApiFunction：LIFF 網頁用的唯讀活動 API（GET /events、GET /events/{event_id}）
 #  11. 學生端 LIFF 網頁：FrontendBucket（私有 S3）＋ FrontendDistribution（CloudFront，HTTPS）
-#      CI 部署完把 frontend/ 同步上去，說明見 frontend/README.md；/posters/* 讀 IngestBucket 的海報
+#      CI 部署完把 frontend/ 同步上去，說明見 frontend/README.md
 #
 # AI 查詢設定：
 #   透過部署參數選擇 Azure／Gemini 與模型；預設使用 Gemini 解析活動查詢。
@@ -530,6 +530,7 @@ Resources:
   # -------------------------------------------------------------------
   # 11. 學生端 LIFF 網頁（frontend/）
   #     S3 bucket 不公開，只讓 CloudFront 用 OAC 讀取；LIFF 的 Endpoint URL 填 FrontendUrl。
+  #     /posters/* 讀 IngestBucket 的海報（#96）。
   #     檔案由 CI 在 sam deploy 之後 aws s3 sync 上傳（見 .github/workflows/ci-cd.yml），不進範本。
   # -------------------------------------------------------------------
   FrontendBucket:
