@@ -94,8 +94,10 @@ def build_test_events(table, *, days: int, start: date, now: datetime) -> tuple[
     for item in _scan(table, FilterExpression=condition):
         try:
             event = Event.from_dynamo_item(item)
-            # 還沒結束的真實活動不複製，避免同一場出現兩次
-            if (event.end_at or event.start_at) <= now:
+            # 還沒結束的真實活動不複製，避免同一場出現兩次。
+            # 沒有 end_at 時 LINE 當天都還查得到（week.has_ended()），隔天起才算結束
+            ended = event.end_at <= now if event.end_at else event.start_at.date() < now.date()
+            if ended:
                 shifted.append(shift_event(event, days, now))
         except ValidationError:
             invalid += 1

@@ -102,11 +102,14 @@ def test_only_copies_published_ended_events_from_start_date(table):
             make_event("draft", "2026-11-18T10:00:00+08:00", status=Status.DRAFT),
             make_event("ongoing", "2026-12-28T10:00:00+08:00", "2026-12-30T10:00:00+08:00"),
             make_event("upcoming", "2026-12-31T10:00:00+08:00"),
+            make_event("today-no-end", "2026-12-29T16:00:00+08:00"),
+            make_event("yesterday-no-end", "2026-12-28T16:00:00+08:00"),
             make_event("ended", "2026-11-17T00:00:00+08:00"),
         ],
     )
     run()
-    assert [k for k in stored(table) if k.startswith("test-shift-")] == ["test-shift-ended"]
+    copies = {k for k in stored(table) if k.startswith("test-shift-")}
+    assert copies == {"test-shift-ended", "test-shift-yesterday-no-end"}
 
 
 def test_rerun_and_crawler_reimport_do_not_duplicate_or_overwrite(table):

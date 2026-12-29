@@ -121,6 +121,8 @@ python scripts/shift_events.py --table fomoless-dev-events             # 11/17 �
 python scripts/shift_events.py --table fomoless-dev-events --delete    # 測完刪掉
 ```
 
+重跑只會覆寫這次選到的活動，不會清掉之前建立、現在已不符合條件的副本。更換條件或要重新同步時，先執行 `--delete` 再重跑。
+
 ## 打包
 
 <!--
