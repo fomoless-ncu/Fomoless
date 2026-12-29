@@ -106,8 +106,13 @@
   .drop .filled img{display:block;width:100%;max-height:min(70vh,640px);object-fit:contain;border-radius:8px;background:var(--card)}
   .drop .meta{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;font-size:13px;color:var(--muted)}
   .drop .meta b{font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .drop .acts{display:flex;gap:14px}
-  .drop .acts label,.drop .acts button{all:unset;cursor:pointer;color:var(--text);text-decoration:underline;text-underline-offset:2px}
+  .drop .acts{display:flex;gap:8px;flex:none}
+  .drop .acts label,.drop .acts button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:500;padding:8px 14px;border-radius:999px;border:1px solid var(--chip-line);background:var(--card);color:var(--text)}
+  .drop .acts svg{width:15px;height:15px}
+  .drop .acts label:hover,.drop .acts button:hover{border-color:var(--text)}
+  .drop .acts button.del{color:var(--warn)}
+  .drop .acts button.del:hover{border-color:var(--warn)}
+  .drop .acts :focus-visible{outline:2px solid var(--text);outline-offset:2px}
 
   /* 標籤 */
   .tgroup{display:flex;flex-direction:column;gap:8px}
@@ -187,7 +192,10 @@
           <img id="posterImg" alt="海報預覽">
           <div class="meta">
             <b id="posterName"></b>
-            <div class="acts"><label for="poster">換一張</label><button type="button" id="posterDel">移除</button></div>
+            <div class="acts">
+              <label for="poster" tabindex="0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8m0-4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16m0 4v-4h-4"/></svg>換一張</label>
+              <button type="button" class="del" id="posterDel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>移除</button>
+            </div>
           </div>
         </div>
         <input type="file" id="poster" accept="image/jpeg,image/png,image/webp" hidden>
@@ -408,6 +416,7 @@
     $("#posterName").textContent = f ? f.name : "";
   }
   $("#poster").addEventListener("change", e => showPoster(e.target.files[0]));
+  document.querySelector('.acts label').addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); $("#poster").click(); } });
   $("#posterDel").addEventListener("click", () => { $("#poster").value = ""; showPoster(null); });
   // 滑鼠把檔案拖進海報框也能上傳（只取第一張）
   const drop = $("#drop");
