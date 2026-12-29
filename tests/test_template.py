@@ -326,6 +326,19 @@ def test_cloudfront_serves_posters_over_https_with_oac(resources):
     assert origin["OriginAccessControlId"] == {"Fn::GetAtt": ["FrontendOriginAccessControl", "Id"]}
 
 
+def test_posters_cannot_run_scripts_on_frontend_domain(resources):
+    # 上傳權限只能限制副檔名，內容可能是網頁
+    [behavior] = resources["FrontendDistribution"]["Properties"]["DistributionConfig"]["CacheBehaviors"]
+    assert behavior["ResponseHeadersPolicyId"] == {"Ref": "PosterResponseHeaders"}
+    config = resources["PosterResponseHeaders"]["Properties"]["ResponseHeadersPolicyConfig"]
+    headers = config["SecurityHeadersConfig"]
+    assert headers["ContentSecurityPolicy"] == {
+        "ContentSecurityPolicy": "default-src 'none'; sandbox",
+        "Override": True,
+    }
+    assert headers["ContentTypeOptions"] == {"Override": True}
+
+
 def test_ci_uses_frontend_outputs(resources):
     outputs = load(str(TEMPLATE))["Outputs"]
     workflow = (TEMPLATE.parent / ".github" / "workflows" / "ci-cd.yml").read_text(encoding="utf-8")

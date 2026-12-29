@@ -598,6 +598,20 @@ Resources:
           return request;
         }
 
+  # 海報是爬蟲金鑰上傳的，權限只能限制副檔名：有人上傳假裝成 .jpg 的網頁時，
+  # 不讓它在前端網域執行程式（讀得到使用者存在瀏覽器的資料）
+  PosterResponseHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub fomoless-${Stage}-posters
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            ContentSecurityPolicy: "default-src 'none'; sandbox"
+            Override: true
+          ContentTypeOptions:          # nosniff：瀏覽器不自己猜檔案類型
+            Override: true
+
   FrontendDistribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -624,6 +638,7 @@ Resources:
             ViewerProtocolPolicy: redirect-to-https
             AllowedMethods: [GET, HEAD]
             CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # 檔名是內容的 SHA-256，可以放心快取
+            ResponseHeadersPolicyId: !Ref PosterResponseHeaders
         DefaultCacheBehavior:
           TargetOriginId: FrontendS3
           ViewerProtocolPolicy: redirect-to-https
