@@ -25,6 +25,12 @@ from search import activity_has_perk, filter_events
         ("不提供便當，提供抽獎", [], "抽獎", True),
         (None, [], "便當", False),
         ("提供便當", [], " ", False),
+        # 不是福利標籤的說法要保留「免費」
+        ("停車每小時 30 元", [], "免費停車", False),
+        ("提供免費停車", [], "免費停車", True),
+        # 說明用別的說法寫自費時，不能因為貼了標籤就算有
+        ("餐點需自費", ["餐點"], "便當", False),
+        ("現場抽獎", ["餐點"], "便當", True),
     ],
 )
 def test_perk_matching(description, tags, perk, expected):

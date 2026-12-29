@@ -18,7 +18,7 @@ import boto3
 from pydantic import ValidationError
 
 from llm.activity_query import ActivityQuery
-from search import _as_datetime, filter_events, find_events_this_week, is_registration_open
+from search import _as_datetime, count_matched_tags, filter_events, find_events_this_week, is_registration_open
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -139,8 +139,7 @@ def build_query(params: dict) -> ActivityQuery:
     period = params.get("period") or "this_week"
     if period not in PERIODS:
         raise ValueError(f"period 只能是 {', '.join(PERIODS)}")
-    tag_match = params.get("tag_match") or "any"  # 網頁勾多個標籤時，預設符合任一個就列出
-    if tag_match not in ("any", "all"):
+    if (params.get("tag_match") or "any") not in ("any", "all"):
         raise ValueError("tag_match 只能是 any 或 all")
     # 訂閱頁的活動形式會連區塊一起存（例如「職涯成長:講座」）；區塊比對規則（#27）還沒做，
     # 先去掉區塊只比對標籤本身，前端可以直接把訂閱值傳進來
@@ -150,7 +149,6 @@ def build_query(params: dict) -> ActivityQuery:
         return ActivityQuery(
             period=period,  # type: ignore[arg-type]  # 上面已檢查過是合法值
             tags=tags,
-            tag_match=tag_match,  # type: ignore[arg-type]  # 同上
             registration_open=_flag(params, "open"),
             newly_listed=_flag(params, "new"),
         )
@@ -179,7 +177,10 @@ def list_events(params: dict, now: datetime | None = None) -> dict:
     except ValueError as exc:
         return _error(400, "invalid_query", str(exc))
     now = now or datetime.now(UTC)
+    # 網頁依開始時間排序，不像 LINE 依符合的標籤數排。勾多個標籤時預設符合任一個就列出
     events = filter_events(find_events_this_week(now, period=query.period), query, now)
+    if params.get("tag_match") == "all":
+        events = [e for e in events if count_matched_tags(e, query.tags) == len(query.tags)]
     return _response(
         200,
         {

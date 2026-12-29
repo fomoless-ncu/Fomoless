@@ -33,9 +33,8 @@ class ActivityQuery(BaseModel):
     mode: Literal["onsite", "online", "hybrid"] | None = None
     registration_method: Literal["portal", "external", "none"] | None = None
 
-    # 同一場次須符合所有標籤，只有明確的替代條件才用任一符合。
+    # 符合任一個標籤就列出，符合越多排越前面（search.search_events），所以不用區分「且」和「或」
     tags: list[str] = Field(default_factory=list)
-    tag_match: Literal["all", "any"] = Field(default_factory=lambda: "all")
 
     # 使用者要求的福利，空清單代表不限福利
     perks: list[str] = Field(default_factory=list)
@@ -108,9 +107,8 @@ QUERY_PROMPT = f"""
 - tags：明確指定的主題、活動形式或可對應到目錄的福利。只能使用下方目錄的原文，
   可將同義詞對應到目錄。沒有指定標籤時用空清單，不要把主題填到 title。
   加入 tags 的福利不要再填到 perks。例如「這週有抽獎的講座嗎」用 ["抽獎", "講座"]。
-- tag_match：預設 all，同一場次須有所有標籤。標籤是替代條件時才用 any，
-  例如「講座或工作坊」用 ["講座", "工作坊"]。如果一個泛稱可由多個標籤中的任一個滿足，
-  也用 any。混合「且」和「或」又無法用這兩種模式完整表示時，回傳 unsupported。
+  提到多個標籤時全部列入，不用區分「且」和「或」，例如「講座或工作坊」用 ["講座", "工作坊"]。
+  一個泛稱可對應多個標籤時，也全部列入。
 - perks：使用者明確要求的福利清單，未指定時用空清單。
   保留使用者提出的福利文字，不自創標籤，不擴充同義詞。
   清單中的福利必須同時符合。
@@ -138,7 +136,7 @@ QUERY_PROMPT = f"""
 
 其他時間、非活動查詢、無法用標籤表達的任一福利條件，
 或目前欄位無法表達的篩選條件，皆回傳：
-period 為 unsupported、tags 和 perks 為空清單、tag_match 為 all，其餘條件為 null。
+period 為 unsupported、tags 和 perks 為空清單，其餘條件為 null。
 
 只解析查詢條件，不產生活動資料。
 
