@@ -6,10 +6,11 @@
 <title>投稿活動｜FomoLess</title>
 <!--
   #49（LB-7）主辦方投稿表單：純 HTML/CSS/JS，假資料，不連 API。
-  流程照 #49：貼文案／傳海報 → AI 預填（每欄標來源）→ 主辦方檢查修改 → 存草稿（status=draft，可以再更新）
+  流程照 #49：貼文案 → AI 預填（每欄標來源）→ 主辦方檢查修改 → 存草稿（status=draft，可以再更新）
   → 確定送出給 FomoLess 團隊審核 → 審核後發布。「送審中」後端要用什麼狀態還沒定（Event.status 目前沒有這個值）。
   欄位照 shared/models.py 的 PosterExtraction；必填照 Event（title、host、start_at）。
-  還沒定案（#49）：主辦方身分驗證、誰審核、擷取格式要不要加 field_evidence／conflicts。
+  12/29 士育決定：只用文案預填，不讀海報、不解 QR code；海報選填，只當活動圖片。
+  還沒定案（#49）：主辦方身分驗證、誰審核。
   之後接後端：「AI 預填」改呼叫士育的投稿 API；海報改用 presigned URL 上傳。
 -->
 <style>
@@ -17,7 +18,7 @@
     --bg:#F7F7F6; --card:#FFFFFF; --text:#1D1F22; --muted:#6B6F76; --line:#E3E4E2;
     --chip-bg:#FFFFFF; --chip-line:#DCDDD9; --dot:#B9BBB6;
     --ai:#8A6420; --ai-bg:#FBF4E6;          /* AI 預填、還沒確認 */
-    --warn:#A3402E; --warn-bg:#FBEBE7;      /* 文案和海報不一致 */
+    --warn:#A3402E;                         /* 必填星號 */
     --credit_hours:#3E6A36;        --credit_hours-bg:#E3ECDF;
     --free_perks:#8A6420;          --free_perks-bg:#F2E9D8;
     --career:#35558F;              --career-bg:#E2E8F3;
@@ -29,7 +30,7 @@
     --bg:#141517; --card:#1C1D20; --text:#E8E9EB; --muted:#9A9EA6; --line:#2D2F33;
     --chip-bg:#1C1D20; --chip-line:#3A3C41; --dot:#5C6068;
     --ai:#E9C47E; --ai-bg:#2E2717;
-    --warn:#F0A493; --warn-bg:#3A221D;
+    --warn:#F0A493;
     --credit_hours:#A5D398;        --credit_hours-bg:#24331F;
     --free_perks:#E9C47E;          --free_perks-bg:#3A2F1A;
     --career:#9FBAF0;              --career-bg:#1F2A3D;
@@ -64,7 +65,6 @@
   /* 欄位 */
   .field{display:flex;flex-direction:column;gap:6px;border-radius:12px;padding:10px;margin:0 -10px;transition:background .2s}
   .field.ai{background:var(--ai-bg)}
-  .field.conflict{background:var(--warn-bg)}
   .lab{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;flex-wrap:wrap}
   .lab .req{color:var(--warn)}
   .src{font-size:11px;font-weight:500;border-radius:999px;padding:2px 8px;border:1px solid var(--chip-line);color:var(--muted)}
@@ -79,7 +79,6 @@
   .ok-all{all:unset;cursor:pointer;flex:none;font-size:12px;font-weight:500;padding:6px 12px;border-radius:999px;border:1px solid var(--chip-line);color:var(--text)}
   .ok-all:disabled{cursor:default;color:var(--muted);opacity:.6}
   .hint{font-size:12px;color:var(--muted);margin:0}
-  .field.conflict .hint{color:var(--warn)}
   input[type=text],input[type=url],input[type=email],input[type=number],input[type=datetime-local],select,textarea{
     width:100%;font:inherit;font-size:15px;color:var(--text);background:var(--card);
     border:1px solid var(--chip-line);border-radius:10px;padding:10px 12px;min-height:44px}
@@ -93,10 +92,6 @@
   .seg label:first-child{border-left:0}
   .seg input{position:absolute;opacity:0;pointer-events:none}
   .seg label:has(input:checked){background:var(--text);color:var(--card)}
-  .choice{display:flex;flex-direction:column;gap:8px}
-  .choice label{display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--chip-line);border-radius:10px;padding:10px 12px;font-size:14px;cursor:pointer}
-  .choice label:has(input:checked){border-color:var(--text)}
-  .choice small{color:var(--muted);margin-left:auto;font-size:12px}
 
   /* 上傳 */
   .drop{display:flex;align-items:center;gap:12px;border:1px dashed var(--chip-line);border-radius:12px;padding:12px;cursor:pointer}
@@ -167,18 +162,18 @@
   <main>
     <div>
       <h1>投稿活動</h1>
-      <p class="sub">貼上活動文案或上傳海報，AI 會先幫你填好表單。送出後會先存成草稿，團隊審核後才會出現在 FomoLess。</p>
+      <p class="sub">貼上活動文案，AI 會先幫你填好表單。送出後會先存成草稿，團隊審核後才會出現在 FomoLess。</p>
     </div>
-    <div class="steps" id="steps"><span class="on">1 文案／海報</span><span>2 檢查表單</span><span>3 存草稿</span><span>4 送出審核</span></div>
+    <div class="steps" id="steps"><span class="on">1 活動文案</span><span>2 檢查表單</span><span>3 存草稿</span><span>4 送出審核</span></div>
 
-    <!-- 步驟 1：文案、海報（至少一個） -->
+    <!-- 步驟 1：文案（必填）、海報（選填，只當活動圖片） -->
     <section id="step1">
       <h2>活動文案</h2>
       <textarea id="copy" placeholder="把活動貼文整段貼上，例如 FB、IG 或 Email 的公告"></textarea>
       <h2>活動海報 <span class="cnt">選填</span></h2>
       <label class="drop">
         <div class="ph" id="posterPh">海報</div>
-        <div>點這裡上傳海報（JPG、PNG）<br>海報上的 QR code 也會一起讀</div>
+        <div>點這裡上傳海報（JPG、PNG）<br>會當作活動圖片，不會用來預填表單</div>
         <input type="file" id="poster" accept="image/jpeg,image/png,image/webp" hidden>
       </label>
       <button class="btn ghost" id="demo" type="button">填入範例文案（Demo 用）</button>
@@ -226,23 +221,20 @@
   const MAX_TAGS = 10;  // Event.tags 最多 10 個
 
   // ---- 假的 AI 預填結果（之後改成呼叫投稿 API）----
-  // value：預填值；src：來源；conflict：文案和海報不一樣時兩個值都列出來，預設選文案（#49 第 2 點）
+  // value：預填值；src：來源（只讀文案）
   const DEMO_COPY = "【AI 時代的職涯選擇】工作坊\n講者：王小明（某科技公司資深工程師）\n時間：12/18（五）19:00–21:00\n地點：工程五館 E1-101\n現場提供餐盒，完成可認證學習護照「自我探索與生涯規劃」2 小時\n報名：https://forms.gle/example";
   const fake = () => ({
     title:   {value: "AI 時代的職涯選擇", src: "文案"},
-    host:    {value: "", src: null},  // 文案和海報都沒寫，要主辦方自己填
+    host:    {value: "", src: null},  // 文案沒寫，要主辦方自己填
     speaker: {value: "王小明（某科技公司資深工程師）", src: "文案"},
-    start_at:{conflict: [
-      {value: "2026-12-18T19:00", src: "文案"},
-      {value: "2026-12-17T19:00", src: "海報"},
-    ]},
+    start_at:{value: "2026-12-18T19:00", src: "文案"},
     end_at:  {value: "2026-12-18T21:00", src: "文案"},
     location:{value: "工程五館 E1-101", src: "文案"},
     mode:    {value: "onsite", src: "文案"},
     tags:    {value: ["工作坊", "職涯", "AI／科技", "餐點"], src: "文案"},
     learning_passport_hours: {value: [{category: "自我探索與生涯規劃", hours: 2}], src: "文案"},
     perks:   {value: "現場提供餐盒", src: "文案"},
-    registration_url: {value: "https://forms.gle/example", src: "QR code"},
+    registration_url: {value: "https://forms.gle/example", src: "文案"},
     description: {value: $("#copy").value, src: "文案原文"},
   });
 
@@ -265,7 +257,7 @@
   ];
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  let state = {};   // key → {value, src, confirmed, conflict, pick}
+  let state = {};   // key → {value, src, confirmed}
 
   function sourceBadge(f, s){
     if (!s.src) return "";
@@ -274,18 +266,12 @@
 
   function fieldHTML(f){
     const s = state[f.key];
-    const cls = s.conflict && !s.confirmed ? "conflict" : (s.src && !s.confirmed ? "ai" : "");
+    const cls = s.src && !s.confirmed ? "ai" : "";
     const req = f.required ? '<span class="req">*</span>' : "";
     // AI 填的欄位都有勾選框：「確認？」→ 勾了變「已確認」，再按一次可以取消
-    const okBtn = s.src || s.conflict
+    const okBtn = s.src
       ? `<button class="ok" type="button" role="checkbox" aria-checked="${s.confirmed}" data-ok="${f.key}">${s.confirmed ? "已確認" : "確認？"}</button>` : "";
     let body = "";
-    if (s.conflict && !s.confirmed){
-      body = `<p class="hint">文案和海報寫的不一樣，請選一個或自己改</p><div class="choice">` +
-        s.conflict.map((c, i) => `<label><input type="radio" name="pick-${f.key}" value="${i}" ${s.pick === i ? "checked" : ""}>${esc(fmtDT(c.value))}<small>${esc(c.src)}</small></label>`).join("") +
-        `</div>`;
-      return `<div class="field ${cls}" data-key="${f.key}"><div class="lab">${esc(f.label)}${req}<span class="src">文案、海報不一致</span>${okBtn}</div>${body}</div>`;
-    }
     const v = s.value;
     switch (f.type){
       case "text": case "url": case "email":
@@ -326,8 +312,7 @@
     const items = [];
     for (const f of FIELDS){
       const s = state[f.key];
-      if (s.conflict && !s.confirmed) items.push(`${f.label}要選一個`);
-      else if (f.required && !String(s.value ?? "").trim()) items.push(`${f.label}還沒填`);
+      if (f.required && !String(s.value ?? "").trim()) items.push(`${f.label}還沒填`);
       else if (f.required && s.src && !s.confirmed) items.push(`${f.label}還沒確認`);
       else if (f.type === "email" && s.value && !EMAIL_RE.test(s.value.trim())) items.push(`${f.label}格式不對`);
     }
@@ -361,7 +346,7 @@
   let submitted = false;
   function refreshBar(){
     const t = todo();
-    const unconfirmed = FIELDS.filter(f => (state[f.key].src || state[f.key].conflict) && !state[f.key].confirmed).length;
+    const unconfirmed = FIELDS.filter(f => state[f.key].src && !state[f.key].confirmed).length;
     const now = JSON.stringify(draft(), null, 2);
     const dirty = savedDraft !== null && now !== savedDraft;
     $("#todoCnt").textContent = unconfirmed ? `還有 ${unconfirmed} 欄沒確認` : "全部確認完成";
@@ -390,15 +375,13 @@
       : dirty ? "草稿有修改，先按「更新草稿」再送出" : "草稿已儲存，可以之後再改，確認沒問題就按「確定送出」";
   }
   function confirm(key){
-    const s = state[key];
-    if (s.conflict){ s.value = s.conflict[s.pick].value; s.src = s.conflict[s.pick].src; s.conflict = null; }  // 衝突欄用目前選的值
-    s.confirmed = true;
+    state[key].confirmed = true;
   }
 
   // ---- 步驟 1 ----
   let step = 1;
-  function canPrefill(){ return $("#copy").value.trim() || $("#poster").files.length; }
-  function step1Bar(){ $("#next").disabled = !canPrefill(); $("#left").textContent = canPrefill() ? "" : "文案和海報至少要有一個"; }
+  function canPrefill(){ return Boolean($("#copy").value.trim()); }
+  function step1Bar(){ $("#next").disabled = !canPrefill(); $("#left").textContent = canPrefill() ? "" : "先貼上活動文案"; }
   $("#copy").addEventListener("input", step1Bar);
   $("#poster").addEventListener("change", e => {
     const f = e.target.files[0];
@@ -415,9 +398,7 @@
         state = {};
         for (const f of FIELDS){
           const x = r[f.key] || {value: f.type === "tags" || f.type === "hours" ? [] : "", src: null};
-          state[f.key] = x.conflict
-            ? {conflict: x.conflict, pick: 0, value: x.conflict[0].value, src: null, confirmed: false}
-            : {value: x.value, src: x.src, confirmed: !x.src};
+          state[f.key] = {value: x.value, src: x.src, confirmed: !x.src};
         }
         step = 2;
         $("#step1").hidden = true; $("#step2").hidden = false;
@@ -494,9 +475,6 @@
   form.addEventListener("change", e => {
     const t = e.target;
     if (t.name === "mode"){ state.mode.value = t.value; confirm("mode"); render(); }
-    if (t.name && t.name.startsWith("pick-")){
-      const s = state[t.name.slice(5)]; s.pick = +t.value; s.value = s.conflict[s.pick].value; refreshBar();
-    }
   });
 
   let timer;
