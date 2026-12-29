@@ -264,21 +264,16 @@ def filter_events(
     for perk in query.perks:
         matched = [event for event in matched if activity_has_perk(event, perk)]
 
-    # 分別檢查學習護照與軟實力時數，類別須相同且時數大於零。
-    for query_field, hours_field in (
-        ("learning_passport_category", "learning_passport_hours"),
-        ("soft_skill_category", "soft_skill_hours"),
-    ):
-        category = getattr(query, query_field)
-        if category:
-            matched = [
-                event
-                for event in matched
-                if any(
-                    hour.get("category") == category and (hour.get("hours") or 0) > 0
-                    for hour in (event.get(hours_field) or [])
-                )
-            ]
+    # 學習護照時數，類別須相同且時數大於零
+    if query.learning_passport_category:
+        matched = [
+            event
+            for event in matched
+            if any(
+                hour.get("category") == query.learning_passport_category and (hour.get("hours") or 0) > 0
+                for hour in (event.get("learning_passport_hours") or [])
+            )
+        ]
 
     if query.tags:
         matched = [event for event in matched if count_matched_tags(event, query.tags)]

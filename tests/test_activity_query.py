@@ -156,7 +156,6 @@ def expected_query():
         perks=["餐券"],
         learning_passport_category="人文藝術",
         learning_passport_condition="both",
-        soft_skill_category="跨域整合",
         registration_open=True,
         newly_listed=True,
     )

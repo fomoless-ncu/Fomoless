@@ -40,6 +40,7 @@ PUBLIC_FIELDS = (
     "speaker",
     "description",
     "image_urls",
+    "poster_key",
     "audience",
     "contact_email",
     "start_at",
