@@ -88,6 +88,16 @@ def test_block_prefixed_subscription_tags(fake_find):
 def test_list_all_tags_mode(fake_find):
     _, _, body = call("GET /events", query={"tags": "講座,AI／科技", "tag_match": "all"})
     assert body["count"] == 0
+    _, _, body = call("GET /events", query={"tags": "講座", "tag_match": "all"})
+    assert [e["event_id"] for e in body["events"]] == ["a1"]
+
+
+def test_tag_filter_keeps_start_time_order(monkeypatch):
+    """網頁依時間排；符合比較多標籤的場次不會被移到前面（只有 LINE 依符合數排）。"""
+    events = [{**EVENTS[0], "tags": ["講座"]}, {**EVENTS[1], "tags": ["講座", "AI／科技"]}]
+    monkeypatch.setattr(events_api, "find_events_this_week", lambda *_, **__: events)
+    _, _, body = call("GET /events", query={"tags": "講座,AI／科技"})
+    assert [e["event_id"] for e in body["events"]] == ["a1", "b2"]
 
 
 def test_unknown_tags_are_ignored(fake_find):

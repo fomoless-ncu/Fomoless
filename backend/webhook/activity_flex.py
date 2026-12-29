@@ -1,10 +1,13 @@
 """把活動查詢結果（場次清單）組成 LINE Flex Message 活動卡片。"""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 from urllib.parse import quote, urlencode, urlsplit
 
 from linebot.v3.messaging import FlexContainer, FlexMessage, TextMessage
+
+from search import count_matched_tags
 
 BURGUNDY = "#800020"
 WHITE = "#FFFFFF"
@@ -17,6 +20,9 @@ MAX_FIELD_CHARS = 60  # 地點、福利等欄位上限，控制卡片大小（LI
 MAX_URI_CHARS = 1000  # 按鈕網址上限，比 LINE 官方 uri action 的 10,000 字保守
 GOOGLE_CALENDAR_URL = "https://calendar.google.com/calendar/render"
 DEFAULT_EVENT_MINUTES = 60  # 沒有結束時間的場次，加進行事曆時預設 1 小時
+
+# 有活動只符合部分標籤時的說明。不寫「沒有完全符合」：問「講座或工作坊」時，符合一個就是學生要的
+PARTIAL_MATCH_NOTICE = "依符合的標籤數排序，符合越多排越前面。"
 
 REGISTRATION_LABELS = {
     "open": "開放報名",
@@ -31,6 +37,11 @@ class ActivityReply(NamedTuple):
 
     messages: list[FlexMessage | TextMessage]
     fallback_text: str
+
+
+def match_label(event: dict, tags: Sequence[str]) -> str:
+    """符合幾個查詢標籤，例如「符合 2/3」。"""
+    return f"符合 {count_matched_tags(event, tags)}/{len(tags)}"
 
 
 def clip(value: str, limit: int) -> str:
@@ -147,11 +158,13 @@ def _session_line(session: dict) -> str:
     return f"{when}｜{clip(location, MAX_FIELD_CHARS)}" if location else when
 
 
-def _activity_card(sessions: list[dict], label: str) -> dict:
+def _activity_card(sessions: list[dict], label: str, tags: Sequence[str] = ()) -> dict:
     first = sessions[0]
     title = clip(first.get("activity_title") or first.get("title") or "未命名活動", MAX_TITLE_CHARS)
     header = f"FomoLess｜{label}"
     details = [_text(title, size="lg", weight="bold"), {"type": "separator"}]
+    if tags:
+        details.append(_text(match_label(first, tags), color=BURGUNDY, weight="bold"))
 
     if len(sessions) == 1:
         details.append(_text(f"時間　{_session_time(first)}"))
@@ -236,14 +249,22 @@ def group_sessions(events: list[dict]) -> list[list[dict]]:
     return list(groups.values())
 
 
-def build_activity_reply(events: list[dict], label: str) -> list[FlexMessage | TextMessage]:
-    """把非空、已依時間排序的查詢結果組成最多 8 張活動卡片。"""
-    groups = group_sessions(events)
-    cards = [_activity_card(group, label) for group in groups[:MAX_ACTIVITY_CARDS]]
+def _best_sessions(sessions: list[dict], tags: Sequence[str]) -> list[dict]:
+    """只留符合標籤最多的場次，卡片標「符合 3/3」時列出的每一場才都真的符合。"""
+    best = max(count_matched_tags(s, tags) for s in sessions)
+    return [s for s in sessions if count_matched_tags(s, tags) == best]
+
+
+def build_activity_reply(events: list[dict], label: str, tags: Sequence[str] = ()) -> list[FlexMessage | TextMessage]:
+    """把非空、已排序的查詢結果組成最多 8 張活動卡片。tags 有值時標示每個活動符合幾個標籤。"""
+    groups = [_best_sessions(group, tags) for group in group_sessions(events)]
+    cards = [_activity_card(group, label, tags) for group in groups[:MAX_ACTIVITY_CARDS]]
     container = cards[0] if len(cards) == 1 else {"type": "carousel", "contents": cards}
     messages: list[FlexMessage | TextMessage] = [
         FlexMessage(alt_text=f"{label}的活動，共 {len(groups)} 個", contents=FlexContainer.from_dict(container)),
     ]
+    if tags:
+        messages.insert(0, TextMessage(text=PARTIAL_MATCH_NOTICE))
     remaining = len(groups) - len(cards)
     if remaining:
         messages.append(TextMessage(text=f"還有 {remaining} 個活動未顯示。"))

@@ -3,8 +3,8 @@
   {"text": "下週有什麼活動", "expected": {"period": "next_week"}},
   {"text": "這週有講座嗎", "expected": {"period": "this_week", "tags": ["講座"]}},
   {"text": "這週有抽獎的講座嗎", "expected": {"period": "this_week", "tags": ["抽獎", "講座"]}},
-  {"text": "下週有工作坊或講座嗎", "expected": {"period": "next_week", "tags": ["工作坊", "講座"], "tag_match": "any"}},
-  {"text": "這週有抽獎或贈品的活動嗎", "expected": {"period": "this_week", "tags": ["抽獎", "贈品"], "tag_match": "any"}},
+  {"text": "下週有工作坊或講座嗎", "expected": {"period": "next_week", "tags": ["工作坊", "講座"]}},
+  {"text": "這週有抽獎或贈品的活動嗎", "expected": {"period": "this_week", "tags": ["抽獎", "贈品"]}},
   {"text": "下週有便當的活動嗎", "expected": [
     {"period": "next_week", "tags": ["餐點"]},
     {"period": "next_week", "perks": ["便當"]}

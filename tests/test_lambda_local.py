@@ -248,9 +248,81 @@ def test_this_week_tag_query_replies_with_matching_flex_card(local_services):
 
     assert response["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
-    message = request.messages[0].to_dict()
+    notice, message = (m.to_dict() for m in request.messages)
+    assert notice["text"] == "依符合的標籤數排序，符合越多排越前面。"
     assert message["type"] == "flex"
-    assert any(part.get("text") == "職涯分享" for part in message["contents"]["body"]["contents"])
+    cards = [[part.get("text") for part in c["body"]["contents"]] for c in message["contents"]["contents"]]
+    assert [card[0] for card in cards] == ["職涯分享", "國際交流"]
+    assert "符合 2/2" in cards[0]
+    assert "符合 1/2" in cards[1]
+
+
+def tag_query_reply(local_services, items, *, period="this_week", tags=("講座", "抽獎")):
+    """AI 解析出指定標籤時，回傳 LINE 收到的訊息清單。"""
+    local_services["table"].query.return_value = {"Items": items}
+    local_services["gemini_client"].models.generate_content.return_value.text = json.dumps(
+        {"period": period, "tags": list(tags)}
+    )
+    assert app.handler(signed_event("有抽獎的講座嗎？"), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    return [m.to_dict() for m in request.messages]
+
+
+def tagged_session(start, title, tags, **fields):
+    return {"title": title, "tags": tags, "start_at": start.isoformat(), "status": "published", **fields}
+
+
+def test_full_matches_have_no_partial_match_labels(local_services):
+    tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
+    messages = tag_query_reply(
+        local_services, [tagged_session(tomorrow + timedelta(hours=9), "職涯分享", ["講座", "抽獎"])]
+    )
+
+    assert [m["type"] for m in messages] == ["flex"]
+    assert "符合" not in json.dumps(messages, ensure_ascii=False)
+
+
+def test_no_tag_matched_says_no_activity(local_services):
+    tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
+    messages = tag_query_reply(local_services, [tagged_session(tomorrow + timedelta(hours=9), "路跑", ["運動"])])
+
+    assert [m["text"] for m in messages] == ["接下來 7 天沒有符合查詢條件的活動。"]
+
+
+def test_text_reply_marks_partial_matches(local_services):
+    """下週的查詢用文字清單回覆，一樣要標示與排序。"""
+    monday = local_services["next_monday"]
+    [message] = tag_query_reply(
+        local_services,
+        [
+            tagged_session(monday + timedelta(hours=9), "國際交流", ["講座"]),
+            tagged_session(monday + timedelta(hours=14), "職涯分享", ["講座", "抽獎"]),
+        ],
+        period="next_week",
+    )
+
+    lines = message["text"].splitlines()
+    assert lines[:2] == ["📅 下週的活動：", "依符合的標籤數排序，符合越多排越前面。"]
+    assert "職涯分享" in lines[2] and "符合 2/2" in lines[3]
+    assert "國際交流" in lines[4] and "符合 1/2" in lines[5]
+
+
+def test_card_lists_only_best_matching_sessions(local_services):
+    """同活動只有第二場有抽獎時，標「符合 2/2」的卡片不能列出沒有抽獎的第一場。"""
+    tomorrow, _ = week_range(FIXED_NOW + timedelta(days=1))
+    shared = {"activity_id": "100", "source": "crawler_portal", "activity_title": "系列講座"}
+    _, message = tag_query_reply(
+        local_services,
+        [
+            tagged_session(tomorrow + timedelta(hours=9), "第一場", ["講座"], **shared),
+            tagged_session(tomorrow + timedelta(hours=14), "第二場", ["講座", "抽獎"], **shared),
+        ],
+    )
+
+    texts = [part.get("text") for part in message["contents"]["body"]["contents"]]
+    assert "符合 2/2" in texts
+    assert f"時間　{tomorrow:%m/%d} 14:00" in texts
+    assert "09:00" not in json.dumps(texts, ensure_ascii=False)
 
 
 @pytest.mark.parametrize("text", ["本週活動", "這週有什麼活動", " 這週有什麼活動？ "])
