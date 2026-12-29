@@ -101,18 +101,13 @@
   .drop .empty svg{width:44px;height:44px}
   .drop .empty p{margin:0;font-size:14px;line-height:1.6}
   .pill{display:inline-block;border-radius:999px;padding:10px 26px;font-size:14px;font-weight:500;background:var(--text);color:var(--card)}
-  .drop .filled{display:flex;align-items:center;gap:14px;padding:14px}
-  .drop .thumb{all:unset;cursor:zoom-in;width:84px;height:112px;border-radius:8px;overflow:hidden;flex:none;background:var(--card)}
-  .drop .thumb img{width:100%;height:100%;object-fit:cover;display:block}
-  .drop .thumb:focus-visible{outline:2px solid var(--text);outline-offset:2px}
-  .drop .meta{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:13px;color:var(--muted)}
+  /* 上傳後直接顯示大圖預覽（整張看得到，不裁切） */
+  .drop .filled{display:flex;flex-direction:column;gap:12px;padding:14px}
+  .drop .filled img{display:block;width:100%;max-height:min(70vh,640px);object-fit:contain;border-radius:8px;background:var(--card)}
+  .drop .meta{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;font-size:13px;color:var(--muted)}
   .drop .meta b{font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .drop .acts{display:flex;gap:14px}
   .drop .acts label,.drop .acts button{all:unset;cursor:pointer;color:var(--text);text-decoration:underline;text-underline-offset:2px}
-  dialog.viewer{border:0;padding:0;background:transparent;max-width:92vw;max-height:92vh}
-  dialog.viewer::backdrop{background:rgba(0,0,0,.75)}
-  dialog.viewer img{display:block;max-width:92vw;max-height:86vh;border-radius:8px}
-  dialog.viewer button{all:unset;cursor:pointer;display:block;margin:10px auto 0;color:#fff;font-size:14px;padding:6px 14px;border:1px solid rgba(255,255,255,.5);border-radius:999px}
 
   /* 標籤 */
   .tgroup{display:flex;flex-direction:column;gap:8px}
@@ -189,16 +184,14 @@
           <span class="pill">新增檔案</span>
         </label>
         <div class="filled" id="dropFilled" hidden>
-          <button class="thumb" id="zoom" type="button" aria-label="放大預覽海報"><img id="posterImg" alt="海報預覽"></button>
+          <img id="posterImg" alt="海報預覽">
           <div class="meta">
             <b id="posterName"></b>
-            <span>點圖片可以放大預覽</span>
             <div class="acts"><label for="poster">換一張</label><button type="button" id="posterDel">移除</button></div>
           </div>
         </div>
         <input type="file" id="poster" accept="image/jpeg,image/png,image/webp" hidden>
       </div>
-      <dialog class="viewer" id="viewer"><img id="viewerImg" alt="海報放大預覽"><button type="button" id="viewerClose">關閉</button></dialog>
       <button class="btn ghost" id="demo" type="button">填入範例文案（Demo 用）</button>
     </section>
 
@@ -411,15 +404,11 @@
     if (posterUrl) URL.revokeObjectURL(posterUrl);
     posterUrl = f ? URL.createObjectURL(f) : null;
     $("#dropEmpty").hidden = Boolean(f); $("#dropFilled").hidden = !f;
-    $("#posterImg").src = $("#viewerImg").src = posterUrl || "";
+    $("#posterImg").src = posterUrl || "";
     $("#posterName").textContent = f ? f.name : "";
   }
   $("#poster").addEventListener("change", e => showPoster(e.target.files[0]));
   $("#posterDel").addEventListener("click", () => { $("#poster").value = ""; showPoster(null); });
-  // 點縮圖放大預覽；點背景或「關閉」收起來
-  $("#zoom").addEventListener("click", () => $("#viewer").showModal());
-  $("#viewerClose").addEventListener("click", () => $("#viewer").close());
-  $("#viewer").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
   // 滑鼠把檔案拖進海報框也能上傳（只取第一張）
   const drop = $("#drop");
   drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
