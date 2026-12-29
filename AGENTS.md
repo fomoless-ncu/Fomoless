@@ -102,3 +102,4 @@ cfn-lint template.yaml      # 有改 template.yaml 才需要
 - 不要手動 `sam deploy` 到 dev／prod，只由 CI/CD 部署（手動部署會讓環境跟 repo 不一致）。
 - 不要在沒討論的情況下改 `TAG_CATALOG` 的名稱或刪標籤（訂閱資料存的就是名稱）。
 - 不要加沒有用到的參數、設定或抽象層。
+- 不要提到比賽決賽，也不要拿它當排程、合併時機或優先順序的理由：專案沒有決賽行程，一律照正常 sprint 進行。

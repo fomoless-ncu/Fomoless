@@ -486,7 +486,14 @@ def upload_output(out: Path, started: datetime, args) -> None:
 
     setup_log(args.upload_log)
     try:
-        upload_json(make_client(args.aws_profile, args.region), out, args.bucket, build_key(started))
+        from posters import attach_posters
+
+        client = make_client(args.aws_profile, args.region)
+        data = json.loads(out.read_text(encoding="utf-8"))
+        # JSON 一上傳就會觸發匯入，所以海報要先傳完
+        attach_posters(data, lambda url: fetch(load_session(), url).content, client, args.bucket)
+        out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        upload_json(client, out, args.bucket, build_key(started))
     except UploadError as e:
         sys.exit(f"[upload] {e}（詳細見 {args.upload_log}）")
     except Exception as e:  # 例如 profile 不存在、沒裝 boto3：重試也沒用，直接記錄並失敗

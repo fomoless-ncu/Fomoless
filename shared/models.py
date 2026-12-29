@@ -263,7 +263,7 @@ class Event(BaseModel):
 
     # 連結與素材
     info_url: HttpUrl | None = Field(default=None, description="活動頁面")
-    poster_key: str | None = Field(default=None, description="S3 物件路徑，例如 posters/2026/11/xxx.webp")
+    poster_key: str | None = Field(default=None, description="S3 物件路徑，例如 posters/<SHA-256 前 16 碼>.webp")
 
     # 來源與狀態
     views: int | None = Field(default=None, ge=0, description="瀏覽次數")

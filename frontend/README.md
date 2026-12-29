@@ -19,6 +19,7 @@
 | --- | --- | --- | --- |
 | `subscription/` | 我的標籤（訂閱標籤） | #23 FE-1 | 假資料，存在瀏覽器 localStorage；右上角可切換深色／淺色（預設跟手機系統） |
 | `events/` | 找活動、搜尋、行事曆、活動詳細頁（照 Figma 學生端） | — | 部署後讀活動 API；本機讀假資料 |
+| `submit/`、`host-guide/`、`career-fair/`、`faq/`、`feedback/`、`guide/` | 「即將推出」預留頁，給 LINE rich menu 的按鈕連（見 `docs/rich-menu.md`） | — | 功能做好後直接換掉 `index.html`，網址不變 |
 
 ### `events/` 活動頁
 
@@ -96,6 +97,8 @@ const { count, events } = await res.json();   // 錯誤時是 { error: { code, m
 | `not_started` | 還沒開放報名 | 尚未開放 |
 | `closed` | 報名已截止 | 已截止 |
 | `unknown` | 資料不足 | 不顯示標記 |
+
+海報用 `poster_key`（例如 `posters/0123456789abcdef.webp`），圖片網址是網頁自己的網域加上 `/poster_key`，由同一個 CloudFront 提供；沒有海報時沒有這個欄位。`image_urls` 是 Portal 的網址，要登入 iNCU 才看得到，不要拿來顯示。本機開發沒有 `/posters/`，所以看不到海報。
 
 原始數字（`capacity`、`registered_count`、`waitlist_capacity`、`waitlist_count`）照樣保留，可以顯示「32/50 人」。
 
