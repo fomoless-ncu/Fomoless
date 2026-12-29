@@ -40,6 +40,8 @@
   {"text": "這週還能報名的講座", "expected": {"period": "this_week", "tags": ["講座"], "registration_open": true}},
   {"text": "下週有還沒額滿的工作坊嗎", "expected": {"period": "next_week", "tags": ["工作坊"], "registration_open": true}},
   {"text": "下週有人文藝術至少三小時的活動", "expected": {"period": "unsupported"}},
+  {"text": "這週有跨域整合時數的活動", "expected": {"period": "unsupported"}},
+  {"text": "這週有軟實力時數的活動嗎", "expected": {"period": "unsupported"}},
   {"text": "明天有什麼活動", "expected": {"period": "unsupported"}},
   {"text": "這個週末有什麼活動", "expected": {"period": "unsupported"}},
   {"text": "下個月有什麼活動", "expected": {"period": "unsupported"}},

@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from shared.models import LEARNING_PASSPORT_CATEGORIES, TAG_CATALOG
+from shared.models import LEARNING_PASSPORT_CATEGORIES, SOFT_SKILLS_KNOWN, TAG_CATALOG
 
 from .client import LLMClient
 
@@ -116,6 +116,8 @@ QUERY_PROMPT = f"""
 - learning_passport_category：要求的時數類別，未指定時用 null。時數一律指學習護照時數。
   類別有：{"、".join(LEARNING_PASSPORT_CATEGORIES)}。
   查詢時數時只填這個欄位，不要把類別再加進 tags。
+  不支援查詢軟實力時數（例如{"、".join(SOFT_SKILLS_KNOWN)}），
+  問軟實力時數時應依照下方 unsupported 規則回傳，不可忽略後繼續查詢。
 - learning_passport_condition：只需簽到用 sign_in；只需簽退用 sign_out；
   需要簽到及簽退用 both；明確指定其他認證條件用 other。
   未指定時用 null。
