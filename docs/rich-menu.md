@@ -21,12 +21,18 @@
 
 ## 套用到官方帳號
 
-這一步會直接改變所有好友看到的選單，CI 不會自動執行。要等程式合併、部署完，預留頁和「試試這樣問」才有作用。
+這一步會直接改變所有好友看到的選單，所以部署時不會自動執行，要有人手動按。先等程式合併、部署完，預留頁和「試試這樣問」才有作用。
 
-1. 登入有權限讀 `/fomoless/{stage}/line-channel-access-token` 的 AWS 帳號
-2. 先檢查格式，不會改動官方帳號：`python scripts/setup_rich_menu.py dev <FrontendUrl> --check`
-3. 正式套用：`python scripts/setup_rich_menu.py dev <FrontendUrl>`
-4. 用手機重新打開聊天室，三個分頁和每個按鈕都按一次（電腦版 LINE 看不到選單）
+1. 打開 GitHub 的 [Actions → Rich menu](https://github.com/fomoless-ncu/Fomoless/actions/workflows/rich-menu.yml)，按 **Run workflow**
+2. 分支選 `develop`（更新 dev）或 `main`（更新 prod），再按綠色的 **Run workflow**。只想檢查格式時，勾選「只檢查格式，不更新選單」
+3. 跑完後用手機重新打開聊天室，三個分頁和每個按鈕都按一次（電腦版 LINE 看不到選單）
+
+也可以在自己的電腦執行，要先登入有權限讀 `/fomoless/{stage}/line-channel-access-token` 的 AWS 帳號；加 `--check` 只檢查格式：
+
+```bash
+python scripts/setup_rich_menu.py dev <FrontendUrl> --check
+python scripts/setup_rich_menu.py dev <FrontendUrl>
+```
 
 `FrontendUrl` 是部署輸出，CI 的部署 log 也會印出來。可以重複執行，舊選單會在新選單生效後刪除；腳本只會取代名稱是 `fomoless-tab-*` 的三個選單，不動其他選單。
 
