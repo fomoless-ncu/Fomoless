@@ -1,31 +1,37 @@
 """LIFF 唯讀活動 API（backend/webhook/events_api.py）：路由、參數驗證、欄位白名單。不連 AWS。"""
 
 import json
-import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
+import events_api
 
-import events_api  # noqa: E402
-
-NOW = datetime(2026, 12, 9, 4, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 9, 4, tzinfo=UTC)
 
 EVENTS = [
     {
-        "event_id": "a1", "title": "職涯講座", "host": "職涯中心", "start_at": "2026-12-10T14:00:00+08:00",
-        "tags": ["講座"], "description": "很長的內文", "content_hash": "x", "views": Decimal("12"),
-        "capacity": Decimal("50"), "learning_passport_hours": [{"category": "生活知能", "hours": Decimal("1.5")}],
+        "event_id": "a1",
+        "title": "職涯講座",
+        "host": "職涯中心",
+        "start_at": "2026-12-10T14:00:00+08:00",
+        "tags": ["講座"],
+        "description": "很長的內文",
+        "poster_key": "posters/0123456789abcdef.webp",
+        "content_hash": "x",
+        "views": Decimal("12"),
+        "capacity": Decimal("50"),
+        "learning_passport_hours": [{"category": "生活知能", "hours": Decimal("1.5")}],
         "status": "published",
     },
     {
-        "event_id": "b2", "title": "程式工作坊", "host": "資工系", "start_at": "2026-12-11T10:00:00+08:00",
-        "tags": ["AI／科技"], "status": "published",
+        "event_id": "b2",
+        "title": "程式工作坊",
+        "host": "資工系",
+        "start_at": "2026-12-11T10:00:00+08:00",
+        "tags": ["AI／科技"],
+        "status": "published",
     },
 ]
 
@@ -61,6 +67,7 @@ def test_list_hides_internal_fields_and_description(fake_find):
     first = body["events"][0]
     for hidden in ("content_hash", "views", "status", "description"):
         assert hidden not in first
+    assert first["poster_key"] == "posters/0123456789abcdef.webp"
     # Decimal 轉成 JSON 數字
     assert first["capacity"] == 50
     assert first["learning_passport_hours"][0]["hours"] == 1.5
@@ -83,6 +90,16 @@ def test_block_prefixed_subscription_tags(fake_find):
 def test_list_all_tags_mode(fake_find):
     _, _, body = call("GET /events", query={"tags": "講座,AI／科技", "tag_match": "all"})
     assert body["count"] == 0
+    _, _, body = call("GET /events", query={"tags": "講座", "tag_match": "all"})
+    assert [e["event_id"] for e in body["events"]] == ["a1"]
+
+
+def test_tag_filter_keeps_start_time_order(monkeypatch):
+    """網頁依時間排；符合比較多標籤的場次不會被移到前面（只有 LINE 依符合數排）。"""
+    events = [{**EVENTS[0], "tags": ["講座"]}, {**EVENTS[1], "tags": ["講座", "AI／科技"]}]
+    monkeypatch.setattr(events_api, "find_events_this_week", lambda *_, **__: events)
+    _, _, body = call("GET /events", query={"tags": "講座,AI／科技"})
+    assert [e["event_id"] for e in body["events"]] == ["a1", "b2"]
 
 
 def test_unknown_tags_are_ignored(fake_find):
@@ -127,8 +144,11 @@ def fake_table(monkeypatch):
     def install(item):
         table = FakeTable(item)
         monkeypatch.setattr(events_api, "EVENTS_TABLE", "fomoless-test-events")
-        monkeypatch.setattr(events_api.boto3, "resource", lambda name: type("R", (), {"Table": lambda self, n: table})())
+        monkeypatch.setattr(
+            events_api.boto3, "resource", lambda name: type("R", (), {"Table": lambda self, n: table})()
+        )
         return table
+
     return install
 
 
@@ -181,18 +201,29 @@ def test_unknown_route_and_errors(monkeypatch):
         ({"registration_status": "full"}, "full"),
         # 額滿但候補還有位子
         ({"registration_status": "full", "waitlist_capacity": 10, "waitlist_count": 3}, "waitlist"),
-        ({"capacity": Decimal("50"), "registered_count": Decimal("50"),
-          "waitlist_capacity": Decimal("10"), "waitlist_count": Decimal("10")}, "full"),
+        (
+            {
+                "capacity": Decimal("50"),
+                "registered_count": Decimal("50"),
+                "waitlist_capacity": Decimal("10"),
+                "waitlist_count": Decimal("10"),
+            },
+            "full",
+        ),
         ({"registration_status": "full", "waitlist_capacity": 10}, "waitlist"),  # 沒有候補人數視為 0
         ({"registration_status": "full", "waitlist_capacity": 0}, "full"),
         ({"registration_status": "closed"}, "closed"),
         # 報名截止時間已過，就算狀態還寫 open 或額滿可候補也算截止
         ({"registration_status": "open", "registration_end": "2026-12-08T23:59:00+08:00"}, "closed"),
-        ({"registration_status": "full", "waitlist_capacity": 10,
-          "registration_end": "2026-12-08T23:59:00+08:00"}, "closed"),
+        (
+            {"registration_status": "full", "waitlist_capacity": 10, "registration_end": "2026-12-08T23:59:00+08:00"},
+            "closed",
+        ),
         ({"registration_status": "not_started"}, "not_started"),
-        ({"registration_start": "2026-12-20T09:00:00+08:00", "registration_end": "2026-12-25T09:00:00+08:00"},
-         "not_started"),
+        (
+            {"registration_start": "2026-12-20T09:00:00+08:00", "registration_end": "2026-12-25T09:00:00+08:00"},
+            "not_started",
+        ),
         ({"registration_start": "2026-12-01T09:00:00+08:00", "registration_end": "2026-12-25T09:00:00+08:00"}, "open"),
         ({"registration_method": "none"}, "open"),  # 免報名，前端看 registration_method 顯示
         ({}, "unknown"),
@@ -223,3 +254,60 @@ def test_list_and_detail_include_registration_state(fake_find, fake_table):
     fake_table({**EVENTS[0], "registration_status": "full", "waitlist_capacity": 5, "waitlist_count": 1})
     _, _, body = call("GET /events/{event_id}", path={"event_id": "a1"})
     assert body["event"]["registration_state"] == "waitlist"
+
+
+# ---------------------------------------------------------------------------
+# ?now=：dev 可以模擬日期（期末看學期中的畫面），prod 一律用真實時間
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def capture_now(monkeypatch):
+    seen = []
+
+    def find(now, *, period):
+        seen.append(now)
+        return []
+
+    monkeypatch.setattr(events_api, "find_events_this_week", find)
+    return seen
+
+
+def test_now_param_simulates_date_on_dev(capture_now, monkeypatch):
+    monkeypatch.setenv("STAGE", "dev")
+    status, _, _ = call("GET /events", query={"period": "upcoming", "now": "2026-09-30"})
+    assert status == 200
+    assert capture_now == [datetime(2026, 9, 30, tzinfo=events_api.TAIPEI)]
+
+
+def test_now_param_is_ignored_on_prod(capture_now, monkeypatch):
+    monkeypatch.setenv("STAGE", "prod")
+    call("GET /events", query={"now": "2026-09-30"})
+    assert capture_now[0].year == datetime.now(UTC).year
+    assert capture_now[0] > datetime(2026, 10, 1, tzinfo=UTC)
+
+
+def test_now_param_rejects_bad_format(capture_now, monkeypatch):
+    monkeypatch.setenv("STAGE", "dev")
+    status, _, body = call("GET /events", query={"now": "9/30"})
+    assert status == 400 and body["error"]["code"] == "invalid_query"
+    assert capture_now == []
+
+
+def test_now_param_changes_registration_state_in_detail(fake_table, monkeypatch):
+    """詳情頁的報名狀態也用模擬日期判斷：10/15 截止的活動，9/30 看是可報名，現在看是已截止。"""
+    monkeypatch.setenv("STAGE", "dev")
+    fake_table(
+        {
+            "event_id": "c3",
+            "title": "期中講座",
+            "host": "職涯中心",
+            "status": "published",
+            "start_at": "2026-10-20T14:00:00+08:00",
+            "registration_method": "portal",
+            "registration_start": "2026-09-01T09:00:00+08:00",
+            "registration_end": "2026-10-15T17:00:00+08:00",
+        }
+    )
+    _, _, real = call("GET /events/{event_id}", path={"event_id": "c3"})
+    _, _, sim = call("GET /events/{event_id}", path={"event_id": "c3"}, query={"now": "2026-09-30"})
+    assert real["event"]["registration_state"] == "closed"
+    assert sim["event"]["registration_state"] == "open"

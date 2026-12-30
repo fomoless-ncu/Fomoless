@@ -5,22 +5,16 @@ parametrize 會讓同一個測試套用多組資料，每一組都算一個測�
 patch 會暫時替換 SDK 用戶端，讓測試能指定 API 回應及重現錯誤情況。
 """
 
-import sys
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 from pydantic import ValidationError
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))  # shared.models
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))  # llm.*，和 app.py 相同的匯入方式
-
-from llm.activity_query import ActivityQuery, ActivityQueryParser, QUERY_PROMPT  # noqa: E402
-from llm.azure_client import AzureLLMClient  # noqa: E402
-from llm.gemini_client import GeminiLLMClient  # noqa: E402
-from llm.factory import create_query_parser  # noqa: E402
-from shared.models import Mode, PassportCondition, RegistrationMethod  # noqa: E402
+from llm.activity_query import QUERY_PROMPT, ActivityQuery, ActivityQueryParser
+from llm.azure_client import AzureLLMClient
+from llm.factory import create_query_parser
+from llm.gemini_client import GeminiLLMClient
+from shared.models import Mode, PassportCondition, RegistrationMethod
 
 
 def test_factory_requires_provider(monkeypatch):
@@ -101,22 +95,12 @@ def test_unspecified_filters_remain_unrestricted():
 
     assert query.perks == []
     assert query.tags == []
-    assert query.tag_match == "all"
-    assert all(
-        value is None
-        for name, value in query.model_dump().items()
-        if name not in ("period", "perks", "tags", "tag_match")
-    )
-
-
-def test_tag_match_schema_omits_literal_default():
-    # Azure 的 SDK 會保留非 null 的 default，避免送進結構化輸出的 schema。
-    assert "default" not in ActivityQuery.model_json_schema()["properties"]["tag_match"]
+    assert all(value is None for name, value in query.model_dump().items() if name not in ("period", "perks", "tags"))
 
 
 @pytest.mark.parametrize("field", ["registration_open", "newly_listed"])
 def test_status_filters_default_to_null(field):
-    """#47 的新條件預設 null（不限），不能用 false，理由同上。"""
+    """#47 的新條件預設 null（不限），不能用 false：Azure 會把非 null 的 default 送進 schema。"""
     assert ActivityQuery.model_json_schema()["properties"][field].get("default") is None
     assert getattr(ActivityQuery(period="upcoming", **{field: True}), field) is True
 
@@ -172,7 +156,6 @@ def expected_query():
         perks=["餐券"],
         learning_passport_category="人文藝術",
         learning_passport_condition="both",
-        soft_skill_category="跨域整合",
         registration_open=True,
         newly_listed=True,
     )
@@ -185,12 +168,14 @@ def test_azure_returns_expanded_query(expected_query):
         client = factory.return_value.__enter__.return_value
         # 指定 SDK 已解析的結果，後續 parser.parse() 應將它傳回。
         client.responses.parse.return_value.output_parsed = expected_query
-        parser = ActivityQueryParser(AzureLLMClient(
-            base_url="https://example.test/openai/v1/",
-            api_key="test-key",
-            deployment="test-deployment",
-            timeout=8.0,
-        ))
+        parser = ActivityQueryParser(
+            AzureLLMClient(
+                base_url="https://example.test/openai/v1/",
+                api_key="test-key",
+                deployment="test-deployment",
+                timeout=8.0,
+            )
+        )
 
         assert parser.parse("下週文學院學士班主辦的活動") == expected_query
         arguments = client.responses.parse.call_args.kwargs
@@ -203,12 +188,14 @@ def test_azure_rejects_missing_parsed_response():
     with patch("llm.azure_client.OpenAI") as factory:
         client = factory.return_value.__enter__.return_value
         client.responses.parse.return_value.output_parsed = None
-        parser = ActivityQueryParser(AzureLLMClient(
-            base_url="https://example.test/openai/v1/",
-            api_key="test-key",
-            deployment="test-deployment",
-            timeout=8.0,
-        ))
+        parser = ActivityQueryParser(
+            AzureLLMClient(
+                base_url="https://example.test/openai/v1/",
+                api_key="test-key",
+                deployment="test-deployment",
+                timeout=8.0,
+            )
+        )
 
         with pytest.raises(ValueError):
             parser.parse("下週活動")

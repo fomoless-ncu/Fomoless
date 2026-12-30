@@ -20,14 +20,18 @@
 | `subscription/` | 我的標籤（訂閱標籤） | #23 FE-1 | 假資料，存在瀏覽器 localStorage；右上角可切換深色／淺色（預設跟手機系統） |
 | `events/` | 找活動、搜尋、行事曆、活動詳細頁（照 Figma 學生端） | — | 部署後讀活動 API；本機讀假資料 |
 | `host-submission/` | 主辦方投稿表單（貼文案 → AI 預填 → 檢查 → 存草稿 → 送出審核；海報選填，只當活動圖片） | #49 LB-7 | 假資料，AI 預填是寫死的範例，不連 API；電腦寬版、手機直立 |
+| `submit/`、`host-guide/`、`career-fair/`、`faq/`、`feedback/`、`guide/` | 「即將推出」預留頁，給 LINE rich menu 的按鈕連（見 `docs/rich-menu.md`） | — | 功能做好後直接換掉 `index.html`，網址不變 |
 
 ### `events/` 活動頁
 
 - 一個頁面、用網址 `#` 後面切換：`#list` 找活動、`#search` 搜尋、`#cal` 行事曆、`#event/{event_id}` 活動詳細頁。LINE 卡片要連到某場活動時用 `…/events/#event/{event_id}`
 - 資料全部在 `app.js` 最上面「資料」那一段拿：有 `/config.js` 就呼叫 `GET /events?period=upcoming` 和 `GET /events/{event_id}`，沒有就讀 `sample-events.js`
+- API 一筆是一個場次，頁面把**同一天、同一活動**（`source`＋`activity_id`）的場次合併成一筆，數量也算合併後的；詳細頁的「當天時段」可以切換場次。不同天的場次不合併
+- 行事曆至少可以翻到下個月，但只有接下來 30 天的資料
 - `sample-events.js` 是自動產生的假資料（格式跟 API 一樣，含 `registration_state`），不要手動改。改了 `shared/sample_events.json` 後跑 `python scripts/build_frontend_sample.py`，`tests/test_frontend_events.py` 會檢查有沒有同步
 - 標籤「有顏色＝已訂閱」：讀 `subscription/` 存在瀏覽器的訂閱（同一個網域共用 localStorage），標籤分區共用 `subscription/tags.js`
 - 「加入 Google 日曆」的網址規則跟 LINE 卡片一樣（`backend/webhook/activity_flex.py` 的 `google_calendar_url`）
+- 模擬日期：按左下角的「測試」選日期（只有 dev 會出現，手機的 LIFF 不能改網址時用），或在網址加 `?now=2026-09-30`（例如 `https://liff.line.me/{liffId}?now=2026-09-30`），頁面和 API 都會把那天當作今天。只有 dev 有效，prod 和不存在的日期會忽略。只換「現在時間」，報名狀態和人數仍是爬蟲最後一次抓到的資料，所以模擬過去的日期時，有些活動還是會顯示「已截止」或「已額滿」
 
 ## 本機預覽
 
@@ -77,6 +81,7 @@
 | `tag_match` | `any`（符合任一個）、`all`（全部符合） | `any` |
 | `open` | `1`：只要現在可以報名的 | 不限 |
 | `new` | `1`：只要 7 天內新上架的 | 不限 |
+| `now` | **只有 dev 有效**：`2026-09-30` 把「現在時間」當成那天 00:00（台灣時間），期末也能模擬學期中；`GET /events/{event_id}` 也接受。prod 會忽略 | 真實時間 |
 
 ```js
 const res = await fetch(`${API_BASE}/events?period=upcoming&tags=${encodeURIComponent("餐點,講座")}&open=1`);
@@ -93,6 +98,8 @@ const { count, events } = await res.json();   // 錯誤時是 { error: { code, m
 | `not_started` | 還沒開放報名 | 尚未開放 |
 | `closed` | 報名已截止 | 已截止 |
 | `unknown` | 資料不足 | 不顯示標記 |
+
+海報用 `poster_key`（例如 `posters/0123456789abcdef.webp`），圖片網址是網頁自己的網域加上 `/poster_key`，由同一個 CloudFront 提供；沒有海報時沒有這個欄位。`image_urls` 是 Portal 的網址，要登入 iNCU 才看得到，不要拿來顯示。本機開發沒有 `/posters/`，所以看不到海報。
 
 原始數字（`capacity`、`registered_count`、`waitlist_capacity`、`waitlist_count`）照樣保留，可以顯示「32/50 人」。
 

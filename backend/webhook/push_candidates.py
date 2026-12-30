@@ -7,7 +7,7 @@
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
-from shared.models import Category, TAG_CATALOG
+from shared.models import TAG_CATALOG, Category
 from week import week_range
 
 CAREER_SECTION_PREFIX = "職涯成長:"
@@ -49,7 +49,7 @@ def _matched_subscriptions(
 def normalize_user_tags(user_tags: list[str]) -> list[str]:
     """整理使用者標籤；移除空白與重複標籤，回傳整理過的標籤。"""
     if not isinstance(user_tags, list) or any(not isinstance(tag, str) for tag in user_tags):
-        raise TypeError("user_tags 必須是 list[str]")   #確認輸入是清單，而且裡面每個項目都是字串
+        raise TypeError("user_tags 必須是 list[str]")  # 確認輸入是清單，而且裡面每個項目都是字串
     return list(dict.fromkeys(tag.strip() for tag in user_tags if tag.strip()))
 
 
@@ -72,11 +72,11 @@ def _number(value) -> Decimal | None:
 
 
 def select_push_candidates(
-    events: list[dict],     # 待篩選的活動資料清單
-    user_tags: list[str],       # 已從外部取得的使用者訂閱標籤
-    *,      # 後面的參數 (now, limit) 必須寫出名稱
-    now: datetime,       # 本次判斷所使用的現在時間
-    limit: int = 5,        # 最多回傳幾筆候選活動，預設 5 筆
+    events: list[dict],  # 待篩選的活動資料清單
+    user_tags: list[str],  # 已從外部取得的使用者訂閱標籤
+    *,  # 後面的參數 (now, limit) 必須寫出名稱
+    now: datetime,  # 本次判斷所使用的現在時間
+    limit: int = 5,  # 最多回傳幾筆候選活動，預設 5 筆
 ) -> list[dict]:
     """取台灣時間今日起 7 天內、任一訂閱標籤相符的有效場次。
 
@@ -95,7 +95,7 @@ def select_push_candidates(
     career_tags = _career_tags()
 
     # 暫存通過篩選的活動（開始時間, event_id, 命中標籤數, 活動 dict）
-    eligible: list[tuple[datetime, str, int, dict]] = [] 
+    eligible: list[tuple[datetime, str, int, dict]] = []
 
     for event in events:
         # 檢查 type 格式，確保 event 是 dict，並且 status 為 published
@@ -107,7 +107,7 @@ def select_push_candidates(
         if not isinstance(event_id, str) or not 1 <= len(event_id.strip()) <= 80:
             continue
         if event_id != event_id.strip():
-            continue 
+            continue
         if not isinstance(title, str) or not 1 <= len(title.strip()) <= 120:
             continue
         activity_id = event.get("activity_id")
@@ -136,16 +136,14 @@ def select_push_candidates(
             # 檢查名額與額滿狀態
             capacity = _number(event.get("capacity"))
             registered = _number(event.get("registered_count"))
-            if capacity == 0 or (
-                capacity is not None and registered is not None and registered >= capacity
-            ):
+            if capacity == 0 or (capacity is not None and registered is not None and registered >= capacity):
                 continue
             if event.get("registration_status") == "full":
                 continue
 
             # 檢查報名方式與報名期間
             method = event.get("registration_method", "none")
-            if method not in ("none", "portal", "external"): 
+            if method not in ("none", "portal", "external"):
                 continue
             if method != "none":
                 if event.get("registration_status") in ("closed", "not_started"):

@@ -3,28 +3,23 @@
 import copy
 import json
 import socket
-import sys
 from datetime import datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
 from unittest.mock import Mock, patch
 
+import httpx2
 import pytest
 from google.genai.errors import ClientError as GeminiClientError
 from openai import AuthenticationError, RateLimitError
 from pydantic import ValidationError
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
-
-from llm.activity_push import ActivityPushWriter, PUSH_PROMPT, PushDraft  # noqa: E402
-from llm.azure_client import AzureLLMClient  # noqa: E402
-from llm.gemini_client import GeminiLLMClient  # noqa: E402
-from push_candidates import select_push_candidates  # noqa: E402
-from push_service import build_push_input, create_push_writer, generate_push  # noqa: E402
-from shared.models import Category, TAG_CATALOG  # noqa: E402
-from shared.privacy import MASK, contains_pii, redact_pii  # noqa: E402
+from llm.activity_push import PUSH_PROMPT, ActivityPushWriter, PushDraft
+from llm.azure_client import AzureLLMClient
+from llm.gemini_client import GeminiLLMClient
+from push_candidates import select_push_candidates
+from push_service import build_push_input, create_push_writer, generate_push
+from shared.models import TAG_CATALOG, Category
+from shared.privacy import MASK, contains_pii, redact_pii
 
 NOW = datetime.fromisoformat("2026-11-25T09:00:00+08:00")
 
@@ -32,6 +27,7 @@ NOW = datetime.fromisoformat("2026-11-25T09:00:00+08:00")
 @pytest.fixture(autouse=True)
 def forbid_network_in_push_tests(monkeypatch):
     """每個推播測試都攔截 socket／DNS；API 另外使用 mock，防止誤連真實服務。"""
+
     def fail(*args, **kwargs):
         raise AssertionError("Network access is forbidden in push tests")
 
@@ -72,65 +68,75 @@ def mocked_push_provider(request):
     with patch(target) as factory:
         client = factory.return_value.__enter__.return_value
         if provider == "gemini":
-            writer = ActivityPushWriter(GeminiLLMClient(api_key="test-key", model="test-model", timeout=8.0, max_output_tokens=2048))
+            writer = ActivityPushWriter(
+                GeminiLLMClient(api_key="test-key", model="test-model", timeout=8.0, max_output_tokens=2048)
+            )
             sdk_call = client.models.generate_content
             sdk_call.return_value.text = draft("event-1").model_dump_json()
         else:
-            writer = ActivityPushWriter(AzureLLMClient(
-                base_url="https://example.test/openai/v1/",
-                api_key="test-key",
-                deployment="test-deployment",
-                timeout=8.0,
-                max_output_tokens=2048,
-            ))
+            writer = ActivityPushWriter(
+                AzureLLMClient(
+                    base_url="https://example.test/openai/v1/",
+                    api_key="test-key",
+                    deployment="test-deployment",
+                    timeout=8.0,
+                    max_output_tokens=2048,
+                )
+            )
             sdk_call = client.responses.parse
             sdk_call.return_value.output_parsed = draft("event-1")
         yield {"name": provider, "writer": writer, "sdk_call": sdk_call}
 
 
-@pytest.mark.parametrize("changes", [
-    {"opening": " "},
-    {"opening": "字" * 121},
-    {"recommendations": []},
-    {"recommendations": [{"event_id": "x", "reason": " "}]},
-    {"recommendations": [{"event_id": "x", "reason": 123}]},
-    {"recommendations": [{"event_id": "x", "reason": "字" * 101}]},
-    {"recommendations": [{"event_id": "x", "reason": "相關"}] * 2},
-    {"recommendations": [{"event_id": str(i), "reason": "相關"} for i in range(6)]},
-    {"invented": "不得新增欄位"},
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"opening": " "},
+        {"opening": "字" * 121},
+        {"recommendations": []},
+        {"recommendations": [{"event_id": "x", "reason": " "}]},
+        {"recommendations": [{"event_id": "x", "reason": 123}]},
+        {"recommendations": [{"event_id": "x", "reason": "字" * 101}]},
+        {"recommendations": [{"event_id": "x", "reason": "相關"}] * 2},
+        {"recommendations": [{"event_id": str(i), "reason": "相關"} for i in range(6)]},
+        {"invented": "不得新增欄位"},
+    ],
+)
 def test_draft_rejects_invalid_output(changes):
     with pytest.raises(ValidationError):
         PushDraft.model_validate({**draft("event-1").model_dump(), **changes})
 
 
-@pytest.mark.parametrize("changes", [
-    {"status": "draft"},
-    {"status": "cancelled"},
-    {"status": "postponed"},
-    {"tags": ["演唱會"]},
-    {"tags": None},
-    {"start_at": "2026-11-24T10:00:00+08:00"},
-    {"start_at": "2026-12-02T00:00:00+08:00"},  # 七天上界不包含。
-    {"start_at": "2026-11-26T10:00:00"},
-    {"start_at": "bad date"},
-    {"start_at": "2026-11-25T07:00:00+08:00", "end_at": NOW.isoformat()},
-    {"end_at": "2026-11-26T09:00:00+08:00"},
-    {"capacity": Decimal("10"), "registered_count": Decimal("10")},
-    {"capacity": 0},
-    {"capacity": "unknown"},
-    {"capacity": Decimal("NaN")},
-    {"registration_status": "full"},
-    {"registration_status": "closed"},
-    {"registration_status": "not_started"},
-    {"registration_start": "2026-11-26T09:00:00+08:00"},
-    {"registration_end": NOW.isoformat()},
-    {"event_id": ""},
-    {"event_id": " event-1 "},
-    {"event_id": "x" * 81},
-    {"activity_id": ["invalid"]},
-    {"title": None},
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"status": "draft"},
+        {"status": "cancelled"},
+        {"status": "postponed"},
+        {"tags": ["演唱會"]},
+        {"tags": None},
+        {"start_at": "2026-11-24T10:00:00+08:00"},
+        {"start_at": "2026-12-02T00:00:00+08:00"},  # 七天上界不包含。
+        {"start_at": "2026-11-26T10:00:00"},
+        {"start_at": "bad date"},
+        {"start_at": "2026-11-25T07:00:00+08:00", "end_at": NOW.isoformat()},
+        {"end_at": "2026-11-26T09:00:00+08:00"},
+        {"capacity": Decimal("10"), "registered_count": Decimal("10")},
+        {"capacity": 0},
+        {"capacity": "unknown"},
+        {"capacity": Decimal("NaN")},
+        {"registration_status": "full"},
+        {"registration_status": "closed"},
+        {"registration_status": "not_started"},
+        {"registration_start": "2026-11-26T09:00:00+08:00"},
+        {"registration_end": NOW.isoformat()},
+        {"event_id": ""},
+        {"event_id": " event-1 "},
+        {"event_id": "x" * 81},
+        {"activity_id": ["invalid"]},
+        {"title": None},
+    ],
+)
 def test_filter_excludes_ineligible_or_invalid_events(changes):
     assert select_push_candidates([event(**changes)], ["工作坊"], now=NOW) == []
 
@@ -151,8 +157,9 @@ def test_dedup_keeps_earliest_eligible_session_before_ranking():
     events = [
         event("late", activity_id="activity", start_at="2026-11-27T10:00:00+08:00", end_at=None),
         event("early", activity_id="activity"),
-        event("ended", activity_id="activity", start_at="2026-11-25T07:00:00+08:00",
-              end_at="2026-11-25T08:00:00+08:00"),
+        event(
+            "ended", activity_id="activity", start_at="2026-11-25T07:00:00+08:00", end_at="2026-11-25T08:00:00+08:00"
+        ),
         event("standalone-1", activity_id=None),
         event("standalone-2", activity_id=None),
         event("early", activity_id="activity"),
@@ -160,16 +167,21 @@ def test_dedup_keeps_earliest_eligible_session_before_ranking():
     ]
     result = select_push_candidates(events, ["工作坊", "人文藝術"], now=NOW)
     assert [item["event_id"] for item in result] == [
-        "more-tags", "early", "standalone-1", "standalone-2",
+        "more-tags",
+        "early",
+        "standalone-1",
+        "standalone-2",
     ]
     assert len(select_push_candidates(events, ["工作坊"], now=NOW, limit=2)) == 2
 
 
 def test_taipei_window_accepts_utc_datetime_and_unknown_end_time():
-    events = [event(
-        start_at=datetime.fromisoformat("2026-11-25T02:00:00+00:00"),  # 台北 10:00，在 NOW 之後
-        end_at=None,
-    )]
+    events = [
+        event(
+            start_at=datetime.fromisoformat("2026-11-25T02:00:00+00:00"),  # 台北 10:00，在 NOW 之後
+            end_at=None,
+        )
+    ]
     assert select_push_candidates(events, ["工作坊"], now=NOW) == events
 
 
@@ -184,11 +196,14 @@ def test_started_event_without_end_time_is_not_pushed_as_upcoming():
     assert [item["event_id"] for item in result] == ["ongoing", "later-today"]
 
 
-@pytest.mark.parametrize("now", [
-    datetime.fromisoformat("2026-11-25T09:00:00+08:00"),
-    datetime.fromisoformat("2026-11-28T09:00:00+08:00"),  # 跨月。
-    datetime.fromisoformat("2026-12-29T09:00:00+08:00"),  # 跨年。
-])
+@pytest.mark.parametrize(
+    "now",
+    [
+        datetime.fromisoformat("2026-11-25T09:00:00+08:00"),
+        datetime.fromisoformat("2026-11-28T09:00:00+08:00"),  # 跨月。
+        datetime.fromisoformat("2026-12-29T09:00:00+08:00"),  # 跨年。
+    ],
+)
 def test_candidate_window_handles_month_year_and_exact_seven_day_boundaries(now):
     """推播沿用今日零時起七天的 [start, end)，不是 now 起 168 小時。
 
@@ -215,8 +230,7 @@ def test_candidate_ranking_prefers_tag_matches_then_time_and_id():
     events = [
         event("middle", start_at="2026-11-27T10:00:00+08:00", end_at=None),
         event("early-b"),
-        event("late-high", start_at="2026-11-28T10:00:00+08:00", end_at=None,
-              tags=["工作坊", "人文藝術"]),
+        event("late-high", start_at="2026-11-28T10:00:00+08:00", end_at=None, tags=["工作坊", "人文藝術"]),
         event("early-a"),
     ]
     for source in (events, list(reversed(events))):
@@ -250,10 +264,21 @@ def test_empty_events_or_no_tag_match_skips_without_model(events):
 @pytest.mark.parametrize("registration_method", ["external", "none"])
 def test_single_event_with_null_optional_fields_generates_normally(registration_method):
     source = event(
-        activity_id=None, description=None, end_at=None, location=None, audience=None,
-        perks=None, capacity=None, registered_count=None, registration_status=None,
-        registration_start=None, registration_end=None, info_url=None,
-        learning_passport_hours=None, learning_passport_condition=None, soft_skill_hours=None,
+        activity_id=None,
+        description=None,
+        end_at=None,
+        location=None,
+        audience=None,
+        perks=None,
+        capacity=None,
+        registered_count=None,
+        registration_status=None,
+        registration_start=None,
+        registration_end=None,
+        info_url=None,
+        learning_passport_hours=None,
+        learning_passport_condition=None,
+        soft_skill_hours=None,
         registration_method=registration_method,
     )
     if registration_method == "none":
@@ -272,8 +297,11 @@ def test_single_event_with_null_optional_fields_generates_normally(registration_
 def test_input_minimizes_fields_redacts_contacts_and_preserves_conditions():
     source = event(
         description="<p>聯絡王小姐：test@example.org，0912-345-678。</p>" + "實作" * 200,
-        contact_email="office@example.org", user_id="U-private", host="單位",
-        userId="U-line-private", line_user_id="U-line-private",
+        contact_email="office@example.org",
+        user_id="U-private",
+        host="單位",
+        userId="U-line-private",
+        line_user_id="U-line-private",
         raw_fields={"cookie": "private-cookie"},
         perks="前 50 名完成報名者提供便當",
         learning_passport_hours=[{"category": "人文藝術", "hours": Decimal("1.5")}],
@@ -285,8 +313,13 @@ def test_input_minimizes_fields_redacts_contacts_and_preserves_conditions():
     data = json.loads(payload.to_prompt())
     candidate = data["events"][0]
     assert set(candidate) == {
-        "event_id", "title", "tags", "summary", "perks",
-        "learning_passport_summary", "soft_skill_summary",
+        "event_id",
+        "title",
+        "tags",
+        "summary",
+        "perks",
+        "learning_passport_summary",
+        "soft_skill_summary",
     }
     assert len(candidate["summary"]) <= 180
     assert "test@example.org" not in payload.to_prompt()
@@ -303,22 +336,32 @@ def test_input_minimizes_fields_redacts_contacts_and_preserves_conditions():
 
 
 def test_unknown_passport_condition_is_not_a_guarantee():
-    payload = build_push_input([event(
-        learning_passport_hours=[{"category": "人文藝術", "hours": 2}],
-    )], ["工作坊"])
+    payload = build_push_input(
+        [
+            event(
+                learning_passport_hours=[{"category": "人文藝術", "hours": 2}],
+            )
+        ],
+        ["工作坊"],
+    )
     assert "認證條件待確認" in payload.events[0].learning_passport_summary
     assert payload.events[0].perks is None
 
 
 def test_push_input_uses_shared_redaction_for_every_public_text_field():
     contact = "王小姐 test@example.org 0912-345-678 分機12345"
-    payload = build_push_input([event(
-        title=f"實作工作坊 {contact}",
-        description=contact,
-        perks=f"前 50 名完成報名者提供便當，{contact}",
-        learning_passport_hours=[{"category": contact, "hours": 1.5}],
-        soft_skill_hours=[{"category": contact, "hours": 0.66}],
-    )], ["工作坊"])
+    payload = build_push_input(
+        [
+            event(
+                title=f"實作工作坊 {contact}",
+                description=contact,
+                perks=f"前 50 名完成報名者提供便當，{contact}",
+                learning_passport_hours=[{"category": contact, "hours": 1.5}],
+                soft_skill_hours=[{"category": contact, "hours": 0.66}],
+            )
+        ],
+        ["工作坊"],
+    )
     assert payload.events[0].summary == redact_pii(contact).strip()
     assert MASK in payload.events[0].title
     assert not contains_pii(payload.to_prompt())
@@ -353,14 +396,17 @@ def test_generated_message_uses_source_facts_and_calendar_order():
     assert "registration_url" not in writer.generate.call_args.args[0].to_prompt()
 
 
-@pytest.mark.parametrize("invalid", [
-    draft("invented-id"),
-    {"opening": "你好", "recommendations": []},
-    {"opening": "你好", "recommendations": [{"event_id": "event-1", "reason": "相關"}] * 2},
-    {"opening": "提供 100 小時", "recommendations": [{"event_id": "event-1", "reason": "相關"}]},
-    {"opening": "看這裡 https://evil.example", "recommendations": [{"event_id": "event-1", "reason": "相關"}]},
-    {"opening": "你好", "recommendations": [{"event_id": "event-1", "reason": "保證提供免費便當。"}]},
-])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        draft("invented-id"),
+        {"opening": "你好", "recommendations": []},
+        {"opening": "你好", "recommendations": [{"event_id": "event-1", "reason": "相關"}] * 2},
+        {"opening": "提供 100 小時", "recommendations": [{"event_id": "event-1", "reason": "相關"}]},
+        {"opening": "看這裡 https://evil.example", "recommendations": [{"event_id": "event-1", "reason": "相關"}]},
+        {"opening": "你好", "recommendations": [{"event_id": "event-1", "reason": "保證提供免費便當。"}]},
+    ],
+)
 def test_invalid_ai_response_falls_back_to_source_data(invalid):
     writer = Mock()
     writer.generate.return_value = invalid
@@ -386,8 +432,11 @@ def test_no_candidates_or_no_sendable_data_does_not_call_model():
     writer = Mock()
     result = generate_push([event()], [], now=NOW, writer=writer)
     assert (result.status, result.text, result.event_ids) == ("skipped", None, [])
-    for source in [event(registration_url=None), event(registration_url="javascript:alert(1)"),
-                   event(registration_url="https://example.org/" + "x" * 600)]:
+    for source in [
+        event(registration_url=None),
+        event(registration_url="javascript:alert(1)"),
+        event(registration_url="https://example.org/" + "x" * 600),
+    ]:
         result = generate_push([source], ["工作坊"], now=NOW, writer=writer)
         assert result.status == "skipped"
         assert result.fallback_reason == "no_sendable_events"
@@ -395,8 +444,12 @@ def test_no_candidates_or_no_sendable_data_does_not_call_model():
 
 
 def test_disabled_ai_uses_template_and_registration_free_events_need_no_url():
-    source = event(registration_method="none", registration_url=None,
-                   registration_status="closed", registration_end="2026-11-24T00:00:00+08:00")
+    source = event(
+        registration_method="none",
+        registration_url=None,
+        registration_status="closed",
+        registration_end="2026-11-24T00:00:00+08:00",
+    )
     with patch("llm.gemini_client.genai.Client") as gemini, patch("llm.azure_client.OpenAI") as azure:
         result = generate_push([source], ["工作坊"], now=NOW, writer=None)
         gemini.assert_not_called()
@@ -413,10 +466,16 @@ def test_fallback_only_keeps_eligible_subscribed_and_deduplicated_events():
         event("full", title="額滿場次", registration_status="full"),
         event("closed", title="截止場次", registration_end=NOW.isoformat()),
         event("outside", title="範圍外場次", start_at="2026-12-02T00:00:00+08:00", end_at=None),
-        event("duplicate", title="重複活動晚場", activity_id="activity-a",
-              start_at="2026-11-28T10:00:00+08:00", end_at=None),
-        event("later", title="職涯實作交流", activity_id="activity-b",
-              start_at="2026-11-27T10:00:00+08:00", end_at=None),
+        event(
+            "duplicate",
+            title="重複活動晚場",
+            activity_id="activity-a",
+            start_at="2026-11-28T10:00:00+08:00",
+            end_at=None,
+        ),
+        event(
+            "later", title="職涯實作交流", activity_id="activity-b", start_at="2026-11-27T10:00:00+08:00", end_at=None
+        ),
         event("earlier", title="動手實作工作坊", activity_id="activity-a"),
     ]
     writer = Mock()
@@ -431,19 +490,22 @@ def test_fallback_only_keeps_eligible_subscribed_and_deduplicated_events():
 
 
 def test_registration_link_can_fall_back_to_activity_page():
-    result = generate_push([event(registration_url=None, info_url="https://example.org/details")],
-                           ["工作坊"], now=NOW)
+    result = generate_push([event(registration_url=None, info_url="https://example.org/details")], ["工作坊"], now=NOW)
     assert "報名資訊請見活動頁：https://example.org/details" in result.text
 
 
 def test_long_message_drops_reasons_and_whole_events_preserving_links_and_conditions():
-    events = [event(
-        f"event-{i}",
-        start_at=(NOW + timedelta(days=i, hours=1)).isoformat(), end_at=None,
-        title="實作工作坊" + "題" * 30,
-        registration_url=f"https://example.org/register?event={i}&token=" + "x" * 60,
-        perks="前 50 名完成報名者提供便當",
-    ) for i in range(1, 6)]
+    events = [
+        event(
+            f"event-{i}",
+            start_at=(NOW + timedelta(days=i, hours=1)).isoformat(),
+            end_at=None,
+            title="實作工作坊" + "題" * 30,
+            registration_url=f"https://example.org/register?event={i}&token=" + "x" * 60,
+            perks="前 50 名完成報名者提供便當",
+        )
+        for i in range(1, 6)
+    ]
     writer = Mock()
     writer.generate.return_value = draft(*(source["event_id"] for source in events))
     result = generate_push(events, ["工作坊"], now=NOW, writer=writer)
@@ -464,17 +526,26 @@ def test_long_message_drops_reasons_and_whole_events_preserving_links_and_condit
 def test_oversized_first_event_does_not_hide_sendable_events():
     writer = Mock()
     writer.generate.return_value = draft("small")
-    result = generate_push([
-        event("huge", registration_url="https://example.org/" + "x" * 600), event("small"),
-    ], ["工作坊"], now=NOW, writer=writer)
+    result = generate_push(
+        [
+            event("huge", registration_url="https://example.org/" + "x" * 600),
+            event("small"),
+        ],
+        ["工作坊"],
+        now=NOW,
+        writer=writer,
+    )
     assert result.event_ids == ["small"]
     assert [item.event_id for item in writer.generate.call_args.args[0].events] == ["small"]
 
 
-@pytest.mark.parametrize("provider, writer_type, secret_name", [
-    ("gemini", GeminiLLMClient, "gemini-api-key"),
-    ("azure", AzureLLMClient, "azure-openai-api-key"),
-])
+@pytest.mark.parametrize(
+    "provider, writer_type, secret_name",
+    [
+        ("gemini", GeminiLLMClient, "gemini-api-key"),
+        ("azure", AzureLLMClient, "azure-openai-api-key"),
+    ],
+)
 def test_factory_uses_existing_settings(monkeypatch, provider, writer_type, secret_name):
     monkeypatch.setenv("AI_PROVIDER", provider)
     monkeypatch.setenv("GEMINI_MODEL", "test-model")
@@ -505,7 +576,9 @@ def test_gemini_request_and_structured_response():
     with patch("llm.gemini_client.genai.Client") as factory:
         client = factory.return_value.__enter__.return_value
         client.models.generate_content.return_value.text = draft("event-1").model_dump_json()
-        writer = ActivityPushWriter(GeminiLLMClient(api_key="test-key", model="test-model", timeout=8.0, max_output_tokens=2048))
+        writer = ActivityPushWriter(
+            GeminiLLMClient(api_key="test-key", model="test-model", timeout=8.0, max_output_tokens=2048)
+        )
         assert writer.generate(request) == draft("event-1")
         options = factory.call_args.kwargs["http_options"]
         assert options.timeout == 8000
@@ -522,7 +595,9 @@ def test_gemini_rejects_invalid_response(raw):
         client = factory.return_value.__enter__.return_value
         client.models.generate_content.return_value.text = raw
         with pytest.raises(ValidationError):
-            ActivityPushWriter(GeminiLLMClient(api_key="test-key", model="test-model", timeout=8.0, max_output_tokens=2048)).generate(
+            ActivityPushWriter(
+                GeminiLLMClient(api_key="test-key", model="test-model", timeout=8.0, max_output_tokens=2048)
+            ).generate(
                 build_push_input([event()], ["工作坊"]),
             )
 
@@ -532,10 +607,15 @@ def test_azure_request_and_structured_response():
     with patch("llm.azure_client.OpenAI") as factory:
         client = factory.return_value.__enter__.return_value
         client.responses.parse.return_value.output_parsed = draft("event-1")
-        writer = ActivityPushWriter(AzureLLMClient(
-            base_url="https://example.test/openai/v1/", api_key="test-key", deployment="test-deployment",
-            timeout=8.0, max_output_tokens=2048,
-        ))
+        writer = ActivityPushWriter(
+            AzureLLMClient(
+                base_url="https://example.test/openai/v1/",
+                api_key="test-key",
+                deployment="test-deployment",
+                timeout=8.0,
+                max_output_tokens=2048,
+            )
+        )
         assert writer.generate(request) == draft("event-1")
         assert factory.call_args.kwargs["timeout"] == 8.0
         assert factory.call_args.kwargs["max_retries"] == 0
@@ -552,9 +632,13 @@ def test_azure_request_and_structured_response():
 def test_provider_contract_through_service_sends_only_minimal_fields(mocked_push_provider):
     provider = mocked_push_provider
     source = event(
-        description="動手實作課程", userId="U-line-private", line_user_id="U-line-private",
-        contact_email="private@example.org", raw_fields={"cookie": "private-cookie"},
-        source_url="https://example.org/source", host="主辦單位",
+        description="動手實作課程",
+        userId="U-line-private",
+        line_user_id="U-line-private",
+        contact_email="private@example.org",
+        raw_fields={"cookie": "private-cookie"},
+        source_url="https://example.org/source",
+        host="主辦單位",
     )
     assert isinstance(provider["writer"], ActivityPushWriter)
     result = generate_push([source], ["工作坊"], now=NOW, writer=provider["writer"])
@@ -589,10 +673,12 @@ def test_provider_failures_use_template_once(mocked_push_provider, failure):
         status = 401 if failure == "authentication" else 429
         if provider["name"] == "gemini":
             sdk_call.side_effect = GeminiClientError(
-                status, {"error": {"code": status, "message": "test API failure"}},
+                status,
+                {"error": {"code": status, "message": "test API failure"}},
             )
         else:
-            response = Mock(status_code=status, headers={}, request=Mock())
+            # openai 3.65 起會讀 request.headers、複製 response，Mock 不夠用，改用真的 httpx2 物件
+            response = httpx2.Response(status, request=httpx2.Request("POST", "https://example.test"))
             error_type = AuthenticationError if status == 401 else RateLimitError
             sdk_call.side_effect = error_type("test API failure", response=response, body=None)
 
@@ -622,10 +708,7 @@ def test_untrusted_description_cannot_bypass_output_validation(mocked_push_provi
     result = generate_push([source], ["工作坊"], now=NOW, writer=provider["writer"])
     arguments = provider["sdk_call"].call_args.kwargs
     raw = arguments["contents"] if provider["name"] == "gemini" else arguments["input"]
-    instruction = (
-        arguments["config"].system_instruction if provider["name"] == "gemini"
-        else arguments["instructions"]
-    )
+    instruction = arguments["config"].system_instruction if provider["name"] == "gemini" else arguments["instructions"]
     assert json.loads(raw)["events"][0]["summary"] == attack
     assert instruction == PUSH_PROMPT
     assert attack not in instruction
@@ -639,10 +722,14 @@ def test_untrusted_description_cannot_bypass_output_validation(mocked_push_provi
 
 # ---------- review 修正（PR #27）----------
 
-@pytest.mark.parametrize("subscription, reason", [
-    (["餐點"], "符合你訂閱的餐點主題。"),
-    (["抽獎"], "喜歡抽獎活動的你可以看看。"),
-])
+
+@pytest.mark.parametrize(
+    "subscription, reason",
+    [
+        (["餐點"], "符合你訂閱的餐點主題。"),
+        (["抽獎"], "喜歡抽獎活動的你可以看看。"),
+    ],
+)
 def test_ai_reason_may_mention_subscribed_tag_the_event_has(subscription, reason):
     """prompt 要 AI 說明與訂閱興趣的關聯；訂閱標籤本身不能被當成「福利事實」擋掉。"""
     writer = Mock()
@@ -696,13 +783,24 @@ def test_ai_text_with_mask_marker_is_rejected():
 def test_long_message_drops_lowest_ranked_event_first():
     """要刪活動時刪推薦程度最低的，不是最晚開始的；顯示仍按時間排序。"""
     long = "題" * 60
-    best = event("best", tags=["工作坊", "講座", "職涯"], title="最相關" + long,
-                 start_at=(NOW + timedelta(days=5)).isoformat(), end_at=None,
-                 registration_url="https://example.org/r?e=best&t=" + "x" * 40)
-    others = [event(f"other-{i}", title=f"一般{i}" + long,
-                    start_at=(NOW + timedelta(days=i, hours=1)).isoformat(), end_at=None,
-                    registration_url=f"https://example.org/r?e={i}&t=" + "x" * 40)
-              for i in range(1, 5)]
+    best = event(
+        "best",
+        tags=["工作坊", "講座", "職涯"],
+        title="最相關" + long,
+        start_at=(NOW + timedelta(days=5)).isoformat(),
+        end_at=None,
+        registration_url="https://example.org/r?e=best&t=" + "x" * 40,
+    )
+    others = [
+        event(
+            f"other-{i}",
+            title=f"一般{i}" + long,
+            start_at=(NOW + timedelta(days=i, hours=1)).isoformat(),
+            end_at=None,
+            registration_url=f"https://example.org/r?e={i}&t=" + "x" * 40,
+        )
+        for i in range(1, 5)
+    ]
     result = generate_push([*others, best], ["工作坊", "講座", "職涯"], now=NOW, writer=None)
     assert len(result.event_ids) < 5
     assert "best" in result.event_ids
@@ -712,8 +810,7 @@ def test_long_message_drops_lowest_ranked_event_first():
 
 def test_unsendable_top_candidates_are_replaced_by_next_ones():
     events = [event(f"no-url-{i}", tags=["工作坊", "講座"], registration_url=None) for i in range(2)]
-    events += [event(f"ok-{i}", start_at=(NOW + timedelta(days=i + 1)).isoformat(), end_at=None)
-               for i in range(5)]
+    events += [event(f"ok-{i}", start_at=(NOW + timedelta(days=i + 1)).isoformat(), end_at=None) for i in range(5)]
     result = generate_push(events, ["工作坊", "講座"], now=NOW, writer=None)
     assert result.event_ids == [f"ok-{i}" for i in range(5)]
 
@@ -730,7 +827,8 @@ def test_title_empty_after_cleaning_is_skipped_instead_of_failing_the_batch():
 def test_section_prefixed_subscription_matching(monkeypatch):
     """兩區共用的形式（講座、工作坊、競賽）依區塊前綴＋TAG_CATALOG 的 Category.CAREER 比對。"""
     career_tag = next(
-        tag for tag, category in TAG_CATALOG.items()
+        tag
+        for tag, category in TAG_CATALOG.items()
         if category == Category.CAREER and tag not in {"講座", "工作坊", "競賽"}
     )
     career_talk = event("career-talk", tags=["講座", career_tag])
@@ -749,7 +847,8 @@ def test_section_prefixed_subscription_matching(monkeypatch):
 
     # 2. 娛樂與其他:講座 → 有 講座 且沒有 career 類別標籤
     assert [e["event_id"] for e in select_push_candidates(pool, ["娛樂與其他:講座"], now=NOW)] == [
-        "arts-talk", "plain-talk",
+        "arts-talk",
+        "plain-talk",
     ]
 
     # 3. 其他無前綴訂閱（如 餐點、說明會）→ 維持直接比對
@@ -768,10 +867,8 @@ def test_section_prefixed_subscription_matching(monkeypatch):
     monkeypatch.setitem(TAG_CATALOG, "新職涯標籤", Category.CAREER)
     renamed_career_talk = event("renamed-career-talk", tags=["講座", "新職涯標籤"])
     assert [
-        e["event_id"]
-        for e in select_push_candidates([renamed_career_talk, plain_talk], ["職涯成長:講座"], now=NOW)
+        e["event_id"] for e in select_push_candidates([renamed_career_talk, plain_talk], ["職涯成長:講座"], now=NOW)
     ] == ["renamed-career-talk"]
     assert [
-        e["event_id"]
-        for e in select_push_candidates([renamed_career_talk, plain_talk], ["娛樂與其他:講座"], now=NOW)
+        e["event_id"] for e in select_push_candidates([renamed_career_talk, plain_talk], ["娛樂與其他:講座"], now=NOW)
     ] == ["plain-talk"]

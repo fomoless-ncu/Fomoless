@@ -36,7 +36,9 @@ def contains_pii(text: str | None) -> bool:
     用於 AI 輸出驗證，不修改原文；已遮蔽的文字不會再次被當成個資。
     規則只涵蓋上述格式，不能保證辨識所有姓名或所有形式的個資。
     """
-    return bool(text) and any(pattern.search(text) for pattern in _PATTERNS)
+    if not text:
+        return False
+    return any(pattern.search(text) for pattern in _PATTERNS)
 
 
 def _redact(text: str | None, patterns: list[re.Pattern[str]]) -> str | None:

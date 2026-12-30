@@ -18,9 +18,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from shared.adapters.portal import from_portal_crawler  # noqa: E402
-from shared.import_portal import load_items  # noqa: E402
-from shared.models import TAG_CATALOG, Category, Event  # noqa: E402
+from shared.adapters.portal import from_portal_crawler
+from shared.import_portal import load_items
+from shared.models import TAG_CATALOG, Category, Event
 
 # 改版前 portal.py 的規則：標題含標籤名稱，加上 2 條同義詞
 _OLD_KEYWORDS = {"講座": {"演講", "論壇"}, "競賽": {"比賽", "大賽"}}

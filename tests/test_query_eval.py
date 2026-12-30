@@ -1,18 +1,12 @@
 """scripts/query_eval.py 的測試：標準答案本身要合法，計分邏輯要正確。不連網路。"""
 
 import json
-import sys
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
-
-from llm.activity_query import ActivityQuery  # noqa: E402
-from scripts.query_eval import DEFAULT_CASES, alternatives, normalize, score  # noqa: E402
-from shared.models import TAG_CATALOG  # noqa: E402
+from llm.activity_query import ActivityQuery
+from scripts.query_eval import DEFAULT_CASES, alternatives, normalize, score
+from shared.models import TAG_CATALOG
 
 CASES = json.loads(DEFAULT_CASES.read_text(encoding="utf-8"))
 
@@ -45,9 +39,15 @@ def test_cases_cover_every_query_field():
 def test_score_counts_exact_matches_and_alternatives():
     cases = [
         {"text": "a", "expected": {"period": "this_week", "tags": ["講座"]}},
-        {"text": "b", "expected": [{"period": "next_week", "tags": ["餐點"]}, {"period": "next_week", "perks": ["便當"]}]},
+        {
+            "text": "b",
+            "expected": [{"period": "next_week", "tags": ["餐點"]}, {"period": "next_week", "perks": ["便當"]}],
+        },
     ]
-    results = [normalize({"period": "this_week", "tags": ["講座"]}), normalize({"period": "next_week", "perks": ["便當"]})]
+    results = [
+        normalize({"period": "this_week", "tags": ["講座"]}),
+        normalize({"period": "next_week", "perks": ["便當"]}),
+    ]
 
     report = score(cases, results)
 
@@ -83,7 +83,7 @@ def test_failed_cases_count_against_field_accuracy():
 
     assert report["fields"]["host"] == (1, 2)
     assert report["fields"]["period"] == (1, 2)
-    assert "tags" not in report["fields"]          # 答案沒指定的欄位，失敗時也不計
+    assert "tags" not in report["fields"]  # 答案沒指定的欄位，失敗時也不計
     assert (report["parsed"], report["exact"]) == (1, 1)
 
 

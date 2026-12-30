@@ -1,16 +1,10 @@
 """frontend/events/ 的假資料要跟活動 API 的回傳格式一致，而且要跟 shared/sample_events.json 同步。"""
 
 import json
-import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "backend" / "webhook"), str(ROOT / "scripts")]
-
-import build_frontend_sample  # noqa: E402
-import events_api  # noqa: E402
-
-from shared import models  # noqa: E402
+import build_frontend_sample
+import events_api
+from shared import models
 
 STATES = {"open", "waitlist", "full", "not_started", "closed", "unknown"}
 

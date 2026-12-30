@@ -27,11 +27,18 @@ def test_webhook_layer_makes_tag_catalog_importable(resources, tmp_path):
     layer_source = TEMPLATE.parent / resources[layer_ref]["Properties"]["ContentUri"]
     subprocess.run([sys.executable, str(layer_source / "build_layer.py"), str(tmp_path)], check=True)
     subprocess.run(
-        [sys.executable, "-I", "-c", (
-            "import sys; sys.path[:0] = sys.argv[1:]; "
-            "from app import handler; from llm.activity_query import ActivityQuery; "
-            "assert callable(handler); ActivityQuery(period='this_week', tags=['講座'])"
-        ), str(TEMPLATE.parent / webhook["CodeUri"]), str(tmp_path / "python")],
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            (
+                "import sys; sys.path[:0] = sys.argv[1:]; "
+                "from app import handler; from llm.activity_query import ActivityQuery; "
+                "assert callable(handler); ActivityQuery(period='this_week', tags=['講座'])"
+            ),
+            str(TEMPLATE.parent / webhook["CodeUri"]),
+            str(tmp_path / "python"),
+        ],
         check=True,
     )
 
@@ -126,14 +133,20 @@ def test_ingest_triggers_only_on_portal_json(resources):
 def test_ingest_policies_are_minimal_and_avoid_circular_dependency(resources):
     """保留 S3／DynamoDB 必要權限，新增的 SSM 權限只允許兩個供應商金鑰路徑。"""
     policies = _ingest(resources)["Policies"]
-    assert [next(iter(p)) for p in policies] == ["S3ReadPolicy", "DynamoDBCrudPolicy", "SSMParameterReadPolicy", "SSMParameterReadPolicy"]
+    assert [next(iter(p)) for p in policies] == [
+        "S3ReadPolicy",
+        "DynamoDBCrudPolicy",
+        "SSMParameterReadPolicy",
+        "SSMParameterReadPolicy",
+    ]
     # 用 !Ref IngestBucket 會循環依賴（bucket 的事件通知 → 函式 → 角色 → bucket）
     bucket_name = policies[0]["S3ReadPolicy"]["BucketName"]
     assert bucket_name == resources["IngestBucket"]["Properties"]["BucketName"]
     assert policies[1]["DynamoDBCrudPolicy"]["TableName"] == {"Ref": "EventsTable"}
     # 不能退回整個 /fomoless/{Stage}/*，否則匯入函式也能讀到無關的 LINE 金鑰。
     assert [p["SSMParameterReadPolicy"]["ParameterName"]["Fn::Sub"] for p in policies[2:]] == [
-        "fomoless/${Stage}/azure-openai-api-key", "fomoless/${Stage}/gemini-api-key",
+        "fomoless/${Stage}/azure-openai-api-key",
+        "fomoless/${Stage}/gemini-api-key",
     ]
 
 
@@ -192,7 +205,7 @@ def test_stale_alarm_fires_after_60_hours_without_upload(resources):
     assert props["MetricName"] == "Invocations"
     assert props["Period"] * props["EvaluationPeriods"] == 60 * 3600
     assert props["DatapointsToAlarm"] == props["EvaluationPeriods"]
-    assert props["TreatMissingData"] == "breaching"   # 沒呼叫就沒有資料點
+    assert props["TreatMissingData"] == "breaching"  # 沒呼叫就沒有資料點
     # prod 沒有爬蟲上傳，不建這個告警，否則會一直響
     assert alarm["Condition"] == "HasCrawlerUploaders"
 
@@ -291,6 +304,39 @@ def test_frontend_distribution_uses_https_and_oac(resources):
     behavior = config["DefaultCacheBehavior"]
     assert behavior["ViewerProtocolPolicy"] == "redirect-to-https"  # LIFF 只接受 HTTPS
     assert behavior["AllowedMethods"] == ["GET", "HEAD"]
+
+
+def test_cloudfront_can_read_only_posters_from_ingest_bucket(resources):
+    # portal/ 是還沒遮蔽個資的原始 JSON：權限放寬到整個 bucket 就會公開個資
+    statements = resources["IngestBucketPolicy"]["Properties"]["PolicyDocument"]["Statement"]
+    allow = [s for s in statements if s["Effect"] == "Allow"]
+    assert [s["Resource"] for s in allow] == [{"Fn::Sub": "${IngestBucket.Arn}/posters/*"}]
+    assert allow[0]["Principal"] == {"Service": "cloudfront.amazonaws.com"}
+    assert allow[0]["Action"] == "s3:GetObject"
+    assert "FrontendDistribution" in str(allow[0]["Condition"])  # 只有自己的 distribution 能讀
+
+
+def test_cloudfront_serves_posters_over_https_with_oac(resources):
+    config = resources["FrontendDistribution"]["Properties"]["DistributionConfig"]
+    [behavior] = config["CacheBehaviors"]
+    assert behavior["PathPattern"] == "/posters/*"
+    assert behavior["ViewerProtocolPolicy"] == "redirect-to-https"
+    [origin] = [o for o in config["Origins"] if o["Id"] == behavior["TargetOriginId"]]
+    assert origin["DomainName"] == {"Fn::GetAtt": ["IngestBucket", "RegionalDomainName"]}
+    assert origin["OriginAccessControlId"] == {"Fn::GetAtt": ["FrontendOriginAccessControl", "Id"]}
+
+
+def test_posters_cannot_run_scripts_on_frontend_domain(resources):
+    # 上傳權限只能限制副檔名，內容可能是網頁
+    [behavior] = resources["FrontendDistribution"]["Properties"]["DistributionConfig"]["CacheBehaviors"]
+    assert behavior["ResponseHeadersPolicyId"] == {"Ref": "PosterResponseHeaders"}
+    config = resources["PosterResponseHeaders"]["Properties"]["ResponseHeadersPolicyConfig"]
+    headers = config["SecurityHeadersConfig"]
+    assert headers["ContentSecurityPolicy"] == {
+        "ContentSecurityPolicy": "default-src 'none'; sandbox",
+        "Override": True,
+    }
+    assert headers["ContentTypeOptions"] == {"Override": True}
 
 
 def test_ci_uses_frontend_outputs(resources):

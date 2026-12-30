@@ -57,7 +57,7 @@ Query 在 `app.respond_to_text()` 呼叫模型之前使用 `redact_contacts()`�
 
 Query 的遮罩放在服務入口，因此 Gemini／Azure provider 實作與模型設定不需要為此修改；若其他程式直接呼叫 `parser.parse()`，應先使用同一個 `redact_contacts()` 處理輸入。原始訊息只保留給本機關鍵字備援，不直接傳給模型。
 
-Lambda 透過 `SharedPythonLayer` 載入共用套件，打包方式見 [AI Push Writer](ai-push-writer.md#共用個資遮罩與-lambda-打包)。本機測試明確把 repo 根目錄及 `backend/webhook` 加進搜尋路徑，避免直接執行 `pytest` 與 `python -m pytest` 時的匯入差異。
+Lambda 透過 `SharedPythonLayer` 載入共用套件，打包方式見 [AI Push Writer](ai-push-writer.md#共用個資遮罩與-lambda-打包)。本機測試由 `pyproject.toml` 的 `pythonpath` 把 repo 根目錄及 `backend/webhook` 加進搜尋路徑，避免直接執行 `pytest` 與 `python -m pytest` 時的匯入差異。
 
 新增的 LINE 入口測試會檢查兩家模型 SDK 實際收到的文字，所有 API、DynamoDB 與 LINE 發送仍使用 mock 與假金鑰，不連線真實服務。
 
@@ -73,9 +73,8 @@ Lambda 透過 `SharedPythonLayer` 載入共用套件，打包方式見 [AI Push 
 | `mode`                        | 活動形式：onsite、online、hybrid                             |
 | `registration_method`         | 報名方式：portal、external、none                             |
 | `perks`                       | 使用者明確要求的福利清單                                     |
-| `learning_passport_category`  | 學習護照時數類別                                             |
+| `learning_passport_category`  | 時數類別（時數查詢一律指學習護照，不查軟實力）               |
 | `learning_passport_condition` | 認證方式：sign_in、sign_out、both、other                     |
-| `soft_skill_category`         | 軟實力時數類別                                               |
 
 ### 日期範圍
 
@@ -89,6 +88,7 @@ Lambda 透過 `SharedPythonLayer` 載入共用套件，打包方式見 [AI Push 
 - 名稱、承辦單位、講者與地點採不分大小寫的文字包含比對。
 - 活動形式、報名方式與護照認證方式採精確比對。
 - 多個福利條件必須全部符合。
+- 標籤符合任一個就列出，符合越多排越前面；只符合部分標籤時，回覆會標示「符合 2/3」（#43）。
 - 福利會比對活動的福利說明與既有標籤，並排除部分明確否定福利的文字。
 - 時數類別必須相同，且該類別時數大於 0。
 - 未指定的條件不參與篩選。

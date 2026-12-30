@@ -98,9 +98,9 @@ aws iam simulate-principal-policy \
 | 檔案 | 路徑 | ContentType |
 | --- | --- | --- |
 | 爬蟲 JSON | `portal/YYYY-MM-DD-HHMM.json`（爬取時間） | `application/json` |
-| 海報 | `posters/YYYY/MM/<活動 pk>.<副檔名>`，例如 `posters/2026/11/2590.webp` | `image/webp` 等 |
+| 海報 | `posters/<圖片內容 SHA-256 前 16 碼>.<副檔名>` | `image/webp` 等 |
 
-- 海報路徑會寫進 `Event.poster_key`（見 `shared/models.py`），所以 JSON 裡要記錄每個活動的海報路徑。
+- 每個場次的 `poster_keys`（list）依原順序記錄海報路徑；沒有海報是空 list，下載或上傳失敗的那張是 `null`（匯入時會保留資料庫裡原本的海報）。
 - 每天跑完整的爬取，不要用 `--new-only`。
 - JSON 不要放承辦人姓名、個人信箱。
 - access key 不要 commit、不要貼到群組。
@@ -114,12 +114,18 @@ aws s3 cp output.json s3://fomoless-dev-ingest-697438195832/portal/2026-11-24-09
 import boto3
 
 s3 = boto3.Session(profile_name="fomoless-crawler").client("s3")
-s3.upload_file("output.json", "fomoless-dev-ingest-697438195832",
-               "portal/2026-11-24-0900.json",
-               ExtraArgs={"ContentType": "application/json"})
-s3.upload_file("2590.webp", "fomoless-dev-ingest-697438195832",
-               "posters/2026/11/2590.webp",
-               ExtraArgs={"ContentType": "image/webp"})
+s3.upload_file(
+    "output.json",
+    "fomoless-dev-ingest-697438195832",
+    "portal/2026-11-24-0900.json",
+    ExtraArgs={"ContentType": "application/json"},
+)
+s3.upload_file(
+    "2590.webp",
+    "fomoless-dev-ingest-697438195832",
+    "posters/2026/11/2590.webp",
+    ExtraArgs={"ContentType": "image/webp"},
+)
 ```
 
 ## 變更紀錄

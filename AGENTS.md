@@ -14,6 +14,8 @@
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 pytest                      # 在 repo 根目錄跑，不要用 python -m pytest（CI 用的是 pytest）
+ruff check --fix . && ruff format .   # lint＋格式化，設定在 pyproject.toml
+mypy                        # 型別檢查
 cfn-lint template.yaml      # 有改 template.yaml 才需要
 ```
 
@@ -100,3 +102,4 @@ cfn-lint template.yaml      # 有改 template.yaml 才需要
 - 不要手動 `sam deploy` 到 dev／prod，只由 CI/CD 部署（手動部署會讓環境跟 repo 不一致）。
 - 不要在沒討論的情況下改 `TAG_CATALOG` 的名稱或刪標籤（訂閱資料存的就是名稱）。
 - 不要加沒有用到的參數、設定或抽象層。
+- 不要提到比賽決賽，也不要拿它當排程、合併時機或優先順序的理由：專案沒有決賽行程，一律照正常 sprint 進行。

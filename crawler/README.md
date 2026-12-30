@@ -21,7 +21,8 @@ py portal_activity_crawler.py samples output/portal_activities_日期.json   # �
 在程式裡用：
 ```python
 from portal_activity_crawler import crawl
-activities = crawl()   # list[dict]，所有還沒結束的活動
+
+activities = crawl()  # list[dict]，所有還沒結束的活動
 ```
 
 ## 輸出欄位

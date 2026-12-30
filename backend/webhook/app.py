@@ -15,32 +15,35 @@ API Gateway 收到後交給這支 Lambda 處理：
 """
 
 # ---------- 匯入套件 ----------
-import base64       # 解碼 API Gateway 可能用 base64 包裝的請求內容
+import base64  # 解碼 API Gateway 可能用 base64 包裝的請求內容
 import json
-import logging      # 寫日誌，可用 `sam logs` 或 CloudWatch 查看
-import os           # 讀取環境變數（template.yaml 裡設定的 EVENTS_TABLE 等）
+import logging  # 寫日誌，可用 `sam logs` 或 CloudWatch 查看
+import os  # 讀取環境變數（template.yaml 裡設定的 EVENTS_TABLE 等）
 import re
-from functools import lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
+from collections.abc import Sequence
+from functools import cache, lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
 
-import boto3        # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
-from linebot.v3 import WebhookParser                      # LINE SDK：驗證簽章並解析事件
+import boto3  # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
+from linebot.v3 import WebhookParser  # LINE SDK：驗證簽章並解析事件
 from linebot.v3.exceptions import InvalidSignatureError
-from linebot.v3.messaging import (                        # LINE SDK：送出回覆訊息
+from linebot.v3.messaging import (  # LINE SDK：送出回覆訊息
     ApiClient,
     Configuration,
     FlexMessage,
+    MessageAction,
     MessagingApi,
+    QuickReply,
+    QuickReplyItem,
     ReplyMessageRequest,
     TextMessage,
 )
 from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
 
-from activity_flex import ActivityReply, build_activity_reply
-from search import find_events_this_week, search_events
-
+from activity_flex import PARTIAL_MATCH_NOTICE, ActivityReply, build_activity_reply, build_website_reply, match_label
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_intent_classifier, create_query_parser
 from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message
+from search import count_matched_tags, find_events_this_week, search_events
 from shared.privacy import redact_contacts
 
 # ---------- 全域設定 ----------
@@ -48,7 +51,8 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 # 這兩個值由 template.yaml 的 Environment.Variables 傳進來，dev 和 prod 會不同
-SSM_PREFIX = os.environ.get("SSM_PREFIX", "/fomoless/dev")     # 金鑰在 Parameter Store 的路徑前綴
+SSM_PREFIX = os.environ.get("SSM_PREFIX", "/fomoless/dev")  # 金鑰在 Parameter Store 的路徑前綴
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "").rstrip("/")  # 活動網頁的網址，「所有活動」卡片用
 
 # LLM 無法解析時，用既有關鍵字提供接下來 7 天的活動清單。
 LINE_TEXT_LIMIT = 5000  # LINE 文字訊息字數上限
@@ -61,9 +65,9 @@ FIXED_ACTIVITY_QUERIES = {
     "這週有自我探索與生涯規劃時數的活動嗎": ActivityQuery(
         period="this_week", learning_passport_category="自我探索與生涯規劃"
     ),
-    "這週有人文藝術時數的活動嗎": ActivityQuery(
-        period="this_week", learning_passport_category="人文藝術"
-    ),
+    "這週有人文藝術時數的活動嗎": ActivityQuery(period="this_week", learning_passport_category="人文藝術"),
+    "這週有講座嗎": ActivityQuery(period="this_week", tags=["講座"]),
+    "有供餐的活動": ActivityQuery(period="upcoming", tags=["餐點"]),
     "下週有什麼活動": ActivityQuery(period="next_week"),
     "這週有線上的活動嗎": ActivityQuery(period="this_week", mode="online"),
     # #47：問卷反映查到的活動常已截止，也想看新上架的活動
@@ -74,6 +78,23 @@ FIXED_ACTIVITY_QUERIES = {
     "最近新上架的活動": ActivityQuery(period="upcoming", newly_listed=True),
     "有什麼新活動": ActivityQuery(period="upcoming", newly_listed=True),
 }
+
+ALL_ACTIVITIES_TEXT = "所有活動"  # 回一張連到活動網頁的卡片
+TRY_ASKING_TEXT = "試試這樣問"  # rich menu 的按鈕（scripts/setup_rich_menu.py）
+
+# 每則回覆下方的快速回覆，點了就送出同樣的文字；都由固定問句處理，不經過 AI。
+# 打開鍵盤時 rich menu 會收起來，所以最常用的兩個放最前面。
+QUICK_REPLY_TEXTS = (
+    "本週活動",
+    ALL_ACTIVITIES_TEXT,
+    "這週有講座嗎",
+    "有供餐的活動",
+    "還能報名的活動",
+    "最近新上架的活動",
+)
+QUICK_REPLY = QuickReply(
+    items=[QuickReplyItem(action=MessageAction(label=text, text=text)) for text in QUICK_REPLY_TEXTS]
+)
 
 # 回覆標題的期間文字
 PERIOD_LABELS = {
@@ -87,10 +108,7 @@ WEEKLY_HOST_QUESTION = re.compile(
 )
 
 # 固定的回覆文字
-WELCOME_TEXT = (
-    "歡迎加入 FomoLess！\n"
-    "輸入「本週活動」看看接下來 7 天有哪些校內活動。"
-)
+WELCOME_TEXT = "歡迎加入 FomoLess！\n點下方的按鈕，或輸入「本週活動」看看接下來 7 天有哪些校內活動。"
 HELP_TEXT = (
     "Hello FomoLess！👋\n"
     "直接用聊天的方式問我校內活動，例如：\n"
@@ -99,10 +117,8 @@ HELP_TEXT = (
     "・下週有餐點的活動嗎？\n"
     "・這週有人文藝術時數的活動嗎？"
 )
-UNRELATED_TEXT = (
-    "我只能幫你找校內活動喔！🙌\n"
-    "可以問我「本週活動」或「下週有講座嗎？」"
-)
+UNRELATED_TEXT = "我只能幫你找校內活動喔！🙌\n可以問我「本週活動」或「下週有講座嗎？」"
+NO_WEBSITE_TEXT = "活動網頁暫時無法開啟，先輸入「本週活動」看看吧！"  # 沒有設定 FRONTEND_URL 時
 # Jev 輸入路由判斷不是活動查詢時的固定回覆
 INTENT_REPLIES = {
     "greeting": WELCOME_TEXT,
@@ -117,7 +133,7 @@ JEV_MIN_CONFIDENCE = float(os.environ.get("JEV_MIN_CONFIDENCE") or DEFAULT_MIN_C
 # 一、讀取金鑰
 # LINE 的金鑰不寫在程式碼裡（會被 commit 到 GitHub），而是存在 AWS Parameter Store。
 # =====================================================================
-@lru_cache(maxsize=None)
+@cache
 def get_secret(name: str) -> str:
     """讀取金鑰：本機測試時優先讀環境變數，部署到 AWS 後讀 Parameter Store。
 
@@ -133,16 +149,17 @@ def get_secret(name: str) -> str:
     return resp["Parameter"]["Value"]
 
 
-@lru_cache(maxsize=None)
+@cache
 def get_parser() -> WebhookParser:
     """簽章驗證器：用 Channel secret 檢查請求是否真的來自 LINE。"""
     return WebhookParser(get_secret("line-channel-secret"))
 
 
-@lru_cache(maxsize=None)
+@cache
 def get_line_config() -> Configuration:
     """回覆訊息用的設定：用 Channel access token 呼叫 LINE API。"""
     return Configuration(access_token=get_secret("line-channel-access-token"))
+
 
 @lru_cache(maxsize=1)
 def get_query_parser() -> ActivityQueryParser:
@@ -168,6 +185,7 @@ def get_intent_classifier() -> IntentClassifier | None:
         logger.warning("Jev unavailable, routing with rules only: %s", type(error).__name__)
         return None
 
+
 # =====================================================================
 # 二、把活動整理成 LINE 訊息文字
 # =====================================================================
@@ -178,17 +196,19 @@ def _num(v) -> str:
     return str(int(f)) if f.is_integer() else f"{f:g}"
 
 
-def format_event_line(e: dict) -> str:
+def format_event_line(e: dict, tags: Sequence[str] = ()) -> str:
     """一筆活動的顯示文字，例如：
     • 11-10 10:00 院週會｜國際會議廳
       ⏱ 院週會 2h｜👥 已額滿
-    第二行只在有時數、名額或福利時才會出現。
+    第二行只在有時數、名額或福利時才會出現；有傳 tags 時最前面加上「🏷 符合 2/3」。
     """
     when = e.get("start_at", "")[5:16].replace("T", " ")  # 2026-11-10T10:00:00+08:00 → 11-10 10:00
     place = f"｜{e['location']}" if e.get("location") else ""
     line = f"• {when} {e.get('title', '（未命名活動）')}{place}"
 
     extras = []
+    if tags:
+        extras.append(f"🏷 {match_label(e, tags)}")
     hours = e.get("learning_passport_hours") or []
     if hours:  # 學習護照時數，例如「⏱ 院週會 2h」
         extras.append("⏱ " + "、".join(f"{h['category']} {_num(h['hours'])}h" for h in hours))
@@ -203,12 +223,15 @@ def format_event_line(e: dict) -> str:
 def format_events(
     events: list[dict],
     label: str = "接下來 7 天",
+    tags: Sequence[str] = (),
 ) -> str:
-    """把活動清單組成一則訊息；最多列 8 筆，避免訊息太長。"""
+    """把活動清單組成一則訊息；最多列 8 筆，避免訊息太長。tags 有值時標示每筆符合幾個標籤。"""
     if not events:
         return f"{label}還沒有收錄到活動，之後再來看看！"
     lines = [f"📅 {label}的活動："]
-    lines.extend(format_event_line(e) for e in events[:8])
+    if tags:
+        lines.append(PARTIAL_MATCH_NOTICE)
+    lines.extend(format_event_line(e, tags) for e in events[:8])
     if len(events) > 8:
         lines.append(f"…還有 {len(events) - 8} 個活動")
     text = "\n".join(lines)
@@ -245,6 +268,10 @@ def respond_to_text(text: str) -> str | ActivityReply:
 
     if not text:
         return HELP_TEXT
+    if text == TRY_ASKING_TEXT:
+        return HELP_TEXT
+    if text == ALL_ACTIVITIES_TEXT:
+        return build_website_reply(f"{FRONTEND_URL}/events/") if FRONTEND_URL else NO_WEBSITE_TEXT
 
     query = fixed_activity_query(text)
     if query is None:
@@ -257,7 +284,7 @@ def respond_to_text(text: str) -> str | ActivityReply:
     try:
         try:
             if query is None:
-                parser = get_query_parser()     # 依設定取得 Azure 或 Gemini 解析器
+                parser = get_query_parser()  # 依設定取得 Azure 或 Gemini 解析器
                 # 送進模型前遮掉信箱、電話、分機（規則在 shared.privacy，與 Push 共用）。
                 # 不遮「王小姐」這類稱謂：那條規則會誤遮「有關專員培訓」等一般查詢，改變篩選語意。
                 # 原始 text 保留給本機關鍵字備援，不直接送進模型。
@@ -267,9 +294,8 @@ def respond_to_text(text: str) -> str | ActivityReply:
             # 只有 LLM 設定或解析失敗才備援；資料庫失敗由外層處理。
             if any(keyword in text for keyword in WEEK_KEYWORDS):
                 events = find_events_this_week()
-                return (
-                    "暫時無法解析查詢條件，先提供接下來 7 天的活動清單"
-                    "（未套用其他篩選條件）：\n" + format_events(events)
+                return "暫時無法解析查詢條件，先提供接下來 7 天的活動清單（未套用其他篩選條件）：\n" + format_events(
+                    events
                 )
             return "暫時無法查詢活動，請稍後再試。"
 
@@ -284,27 +310,30 @@ def respond_to_text(text: str) -> str | ActivityReply:
         if not matched:
             return f"{label}沒有符合查詢條件的活動。"
 
-        text_reply = format_events(matched, label=label)
+        # 有活動只符合部分標籤時，才標示各活動符合幾個；全部都符合就不用多說
+        partial = any(count_matched_tags(event, query.tags) < len(query.tags) for event in matched)
+        tags = query.tags if partial else []
+        text_reply = format_events(matched, label=label, tags=tags)
         # 本週與接下來 30 天以卡片呈現，下週沿用文字清單。
         if query.period in ("this_week", "upcoming"):
-            return ActivityReply(build_activity_reply(matched, label), text_reply)
+            return ActivityReply(build_activity_reply(matched, label, tags), text_reply)
         return text_reply
 
     except Exception as error:
         logger.warning("Activity query failed: %s", type(error).__name__)
         return "暫時無法查詢活動，請稍後再試。"
 
+
 def reply(reply_token: str, content: str | list[FlexMessage | TextMessage]) -> None:
-    """用 Reply API 回覆文字或活動卡片。
+    """用 Reply API 回覆文字或活動卡片，並附上快速回覆。
 
     reply_token 是 LINE 隨事件附上的「回覆憑證」，只能用一次、而且要在短時間內使用。
     用 Reply API 回覆不計入官方帳號的每月訊息額度；主動推播（Push API）才會計費。
     """
     messages = [TextMessage(text=content)] if isinstance(content, str) else content
+    messages[-1].quick_reply = QUICK_REPLY  # LINE 只顯示最後一則訊息的快速回覆
     with ApiClient(get_line_config()) as api_client:
-        MessagingApi(api_client).reply_message(
-            ReplyMessageRequest(reply_token=reply_token, messages=messages)
-        )
+        MessagingApi(api_client).reply_message(ReplyMessageRequest(reply_token=reply_token, messages=messages))
 
 
 def handle_event(event) -> None:

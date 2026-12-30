@@ -1,11 +1,8 @@
 import json
 import logging
-import sys
 from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from shared.adapters.portal import from_portal_crawler
 from shared.models import Event, RegistrationMethod, RegistrationStatus
@@ -14,7 +11,7 @@ SAMPLES_DIR = Path(__file__).resolve().parent / "fixtures" / "portal"
 
 
 def _load_sample(filename: str) -> dict:
-    with open(SAMPLES_DIR / filename, "r", encoding="utf-8") as f:
+    with open(SAMPLES_DIR / filename, encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -38,6 +35,32 @@ def test_full_2590():
     assert event.is_full is True
     assert event.capacity == 50
     assert event.registered_count == 50
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"poster_keys": ["posters/aaa.webp", "posters/bbb.png"]}, "posters/aaa.webp"),  # 第一張當封面
+        ({"poster_keys": []}, None),  # 沒有海報
+    ],
+)
+def test_poster_key_is_first_poster(fields, expected):
+    event = from_portal_crawler({**_load_sample("full_2590.json"), **fields})
+    assert event.poster_key == expected
+    assert "poster_key" in event.model_fields_set
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"poster_keys": [None, "posters/bbb.png"]},  # 封面這次下載失敗，不拿第二張頂替
+        {},  # 舊的爬蟲 JSON 沒有這個欄位
+    ],
+)
+def test_unknown_poster_is_left_unset(fields):
+    event = from_portal_crawler({**_load_sample("full_2590.json"), **fields})
+    assert event.poster_key is None
+    assert "poster_key" not in event.model_fields_set
 
 
 # 3. 2417：registration_method 與 registration_url 正確
@@ -175,7 +198,6 @@ def test_audience_and_raw_fields_none_handled_gracefully():
     assert event.description is None
 
 
-
 # 12. 時數逐項容錯：不合理的那一項丟掉，活動照常建立
 # 只有學習護照時數會記 warning；軟實力、時數標籤用不到，安靜丟掉
 def test_invalid_soft_skill_hours_dropped_silently(caplog):
@@ -298,13 +320,13 @@ def test_list_fields_none_become_empty():
         ("線上授課", "online"),
         ("YouTube 直播", "online"),
         ("Zoom 線上會議室", "online"),  # 「會議室」是虛擬空間，不算實體地點
-        ("Zoom 會議室", "online"),      # 平台名稱後的「會議室」也是虛擬空間，不能因為「室」判成混合
+        ("Zoom 會議室", "online"),  # 平台名稱後的「會議室」也是虛擬空間，不能因為「室」判成混合
         ("Teams 會議", "online"),
         # 實體地點加線上
         ("國際會議廳＋線上直播", "hybrid"),
         ("工程五館 E1-101 / Teams 同步", "hybrid"),
         ("大禮堂（同步直播）", "hybrid"),
-        ("線上學習中心＋Zoom 同步", "hybrid"),   # 名稱含「線上」的實體地點，加上真的線上
+        ("線上學習中心＋Zoom 同步", "hybrid"),  # 名稱含「線上」的實體地點，加上真的線上
         ("工程五館 E1-101（Zoom 會議室同步）", "hybrid"),
         # 實體
         ("文學一館A-107文學院學士班巢映電影空間", "onsite"),
@@ -342,16 +364,30 @@ def _with_text(title: str, content: str = "", session_note: str = "", organizer:
 @pytest.mark.parametrize(
     "case, data, present, absent",
     [
-        ("2663 福利只寫在場次說明", _with_text("職涯探索", "職涯中心公版說明。", "前 70 名簽到送餐盒"), {"餐點", "職涯"}, set()),
+        (
+            "2663 福利只寫在場次說明",
+            _with_text("職涯探索", "職涯中心公版說明。", "前 70 名簽到送餐盒"),
+            {"餐點", "職涯"},
+            set(),
+        ),
         ("2458 福利寫在活動內容", _with_text("社團交流", "當天提供午餐，請準時出席"), {"餐點"}, set()),
         ("否定說法", _with_text("社團交流", "本活動不提供便當"), set(), {"餐點"}),
-        ("2590 同一筆有肯定也有否定", _with_text(
-            "職涯輔導講座", "※完整參與者，提供餐卷一份 ※無故缺席者，惟不提供餐券。"), {"餐點", "職涯", "講座"}, set()),
+        (
+            "2590 同一筆有肯定也有否定",
+            _with_text("職涯輔導講座", "※完整參與者，提供餐卷一份 ※無故缺席者，惟不提供餐券。"),
+            {"餐點", "職涯", "講座"},
+            set(),
+        ),
         ("公版：抽獎等權益", _with_text("講座", "無故缺席將影響抽獎等權益"), {"講座"}, {"抽獎"}),
         ("公版：午餐/午休", _with_text("講座", "11:50-12:50 午餐/午休"), set(), {"餐點"}),
         ("公版：禁止飲食", _with_text("電影欣賞", "場內禁止飲食，請勿攜帶飲料"), {"電影"}, {"餐點"}),
         ("公版：全程免費", _with_text("講座", "全程免費參加"), set(), {"餐點", "贈品"}),
-        ("內文提到企業參訪，標題沒寫", _with_text("設計校園生活", "職涯中心辦理企業參訪、職涯講座"), set(), {"參訪", "講座", "職涯"}),
+        (
+            "內文提到企業參訪，標題沒寫",
+            _with_text("設計校園生活", "職涯中心辦理企業參訪、職涯講座"),
+            set(),
+            {"參訪", "講座", "職涯"},
+        ),
         ("系學會", _with_text("期末聚餐", organizer="資訊工程學系系學會"), {"系學會"}, set()),
     ],
     ids=lambda v: v if isinstance(v, str) else "",

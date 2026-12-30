@@ -19,8 +19,8 @@ import urllib.error
 import urllib.request
 
 EXPECTED_STATUS = 400
-EXPECTED_BODY = "Invalid signature"   # 和 backend/webhook/app.py 的回應一致，有測試檢查
-ATTEMPTS = 5            # 剛部署完可能遇到冷啟動或 API Gateway 尚未就緒，重試幾次
+EXPECTED_BODY = "Invalid signature"  # 和 backend/webhook/app.py 的回應一致，有測試檢查
+ATTEMPTS = 5  # 剛部署完可能遇到冷啟動或 API Gateway 尚未就緒，重試幾次
 RETRY_DELAY_SECONDS = 3
 TIMEOUT_SECONDS = 20
 

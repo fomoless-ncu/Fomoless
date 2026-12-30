@@ -10,6 +10,7 @@
   client = make_client("fomoless-crawler")
   upload_json(client, "output/x.json", "fomoless-dev-ingest-<帳號ID>", build_key(start_time))
 """
+
 from __future__ import annotations
 
 import logging
@@ -22,8 +23,8 @@ TAIPEI = timezone(timedelta(hours=8))
 KEY_PREFIX = "portal/"
 DEFAULT_PROFILE = "fomoless-crawler"
 DEFAULT_REGION = "ap-east-2"
-MAX_RETRIES = 3          # 第一次失敗後再試 3 次（最多 4 次）
-BACKOFF_SECONDS = 5      # 每次重試前等待：5、10、20 秒
+MAX_RETRIES = 3  # 第一次失敗後再試 3 次（最多 4 次）
+BACKOFF_SECONDS = 5  # 每次重試前等待：5、10、20 秒
 DEFAULT_LOG_FILE = "upload.log"
 
 logger = logging.getLogger("fomoless.upload")
@@ -81,12 +82,20 @@ def upload_json(
             return
         except Exception as exc:  # 網路斷線、權限、bucket 不存在…都算失敗，交給重試
             if attempt == attempts:
-                logger.error("上傳失敗 %s → s3://%s/%s：重試 %d 次仍失敗，最後錯誤 %s: %s",
-                             path, bucket, key, retries, type(exc).__name__, exc)
+                logger.error(
+                    "上傳失敗 %s → s3://%s/%s：重試 %d 次仍失敗，最後錯誤 %s: %s",
+                    path,
+                    bucket,
+                    key,
+                    retries,
+                    type(exc).__name__,
+                    exc,
+                )
                 raise UploadError(f"上傳 s3://{bucket}/{key} 失敗：{type(exc).__name__}: {exc}") from exc
             wait = backoff * 2 ** (attempt - 1)
-            logger.warning("上傳失敗（第 %d/%d 次）%s: %s，%g 秒後重試",
-                           attempt, attempts, type(exc).__name__, exc, wait)
+            logger.warning(
+                "上傳失敗（第 %d/%d 次）%s: %s，%g 秒後重試", attempt, attempts, type(exc).__name__, exc, wait
+            )
             sleep(wait)
 
 

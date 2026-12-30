@@ -54,8 +54,11 @@ def main() -> None:
 
     if args.local:
         dynamodb = boto3.resource(
-            "dynamodb", endpoint_url="http://localhost:8000", region_name="ap-east-2",
-            aws_access_key_id="local", aws_secret_access_key="local",
+            "dynamodb",
+            endpoint_url="http://localhost:8000",
+            region_name="ap-east-2",
+            aws_access_key_id="local",
+            aws_secret_access_key="local",
         )
         if args.create:
             create_local_table(dynamodb, args.table)

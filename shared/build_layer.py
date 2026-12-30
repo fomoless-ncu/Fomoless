@@ -16,18 +16,18 @@ import sys
 from pathlib import Path
 
 # 新增要給 Lambda 用的共用模組時，加進這份清單（路徑相對於 shared/）
-# 本 Layer 包含 llm_tagging 的匯入協調與驗證程式；其 backend.webhook.llm 相依模組
+# 本 Layer 包含 llm_tagging 的匯入協調與驗證程式；其 llm.* 相依模組
 # 由 ActivityTaggingLayer 提供，SDK 則由 ingest/requirements.txt 安裝。
 # 只複製檔案、不在建置時 import，讓 webhook 掛載共用 Layer 時不必同時載入補標供應商。
 LAYER_MODULES = (
     "__init__.py",
     "models.py",
     "privacy.py",
-    "tagging.py",             # infer_tags()：Portal adapter 與 webhook 的否定詞共用
-    "import_portal.py",       # convert_items()、upsert_events()
-    "llm_tagging.py",         # 匯入時補標與驗證（供應商程式由 ActivityTaggingLayer 提供）
+    "tagging.py",  # infer_tags()：Portal adapter 與 webhook 的否定詞共用
+    "import_portal.py",  # convert_items()、upsert_events()
+    "llm_tagging.py",  # 匯入時補標與驗證（供應商程式由 ActivityTaggingLayer 提供）
     "adapters/__init__.py",
-    "adapters/portal.py",     # from_portal_crawler()
+    "adapters/portal.py",  # from_portal_crawler()
 )
 
 

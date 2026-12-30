@@ -18,17 +18,17 @@ from functools import lru_cache
 import boto3
 from botocore.config import Config
 
-# 本機從 repository 載入；Lambda 則由 ActivityTaggingLayer 提供相同套件路徑。
+# 和 webhook 一樣用 llm.* 匯入：測試的搜尋路徑含 backend/webhook，Lambda 由 ActivityTaggingLayer 提供。
 # 重用第一階段的 schema、供應商工廠與驗證規則，避免線上／離線各維護一份實作。
-from backend.webhook.llm.activity_tagging import (
-    ActivityTagger,
+from llm.activity_tagging import (
     MAX_TAGS,
+    ActivityTagger,
     TaggingOutput,
     build_tagging_input_from_event,
     merge_and_validate_tags,
 )
-from backend.webhook.llm.factory import create_activity_tagger
-from shared.models import Category, Event, TAG_CATALOG
+from llm.factory import create_activity_tagger
+from shared.models import TAG_CATALOG, Category, Event
 
 logger = logging.getLogger(__name__)
 
@@ -49,8 +49,7 @@ def needs_llm_tagging(tags: list[str]) -> bool:
     未知標籤不算類型，達到總數上限時也不再支付模型呼叫成本。
     """
     return len(tags) < MAX_TAGS and not any(
-        TAG_CATALOG.get(tag) not in (None, Category.CREDIT_HOURS, Category.FREE_PERKS)
-        for tag in tags
+        TAG_CATALOG.get(tag) not in (None, Category.CREDIT_HOURS, Category.FREE_PERKS) for tag in tags
     )
 
 
@@ -117,7 +116,9 @@ def suggest_tags(
             if not 0 < timeout <= 30:
                 raise ValueError("LLM_TAGGING_TIMEOUT_SECONDS must be in (0, 30]")
             tagger = create_activity_tagger(
-                _get_secret, provider=os.getenv("TAGGING_AI_PROVIDER", "azure"), timeout=timeout,
+                _get_secret,
+                provider=os.getenv("TAGGING_AI_PROVIDER", "azure"),
+                timeout=timeout,
             )
         output = tagger.tag(request)
         # 不信任供應商回傳的物件；即使 fake 或 SDK 跳過驗證也會再次套用 schema。
@@ -126,8 +127,7 @@ def suggest_tags(
         # 先濾除不在內文的建議，再套用總數上限，避免無效建議占用有效標籤的名額。
         sources = [text for text in (event.description, event.session_description, event.perks) if text]
         originals = {
-            suggestion.evidence: _original_evidence(suggestion.evidence, sources)
-            for suggestion in output.suggestions
+            suggestion.evidence: _original_evidence(suggestion.evidence, sources) for suggestion in output.suggestions
         }
         output = TaggingOutput(suggestions=[s for s in output.suggestions if originals[s.evidence] is not None])
         merged = merge_and_validate_tags(request, output)

@@ -18,15 +18,15 @@ import pytest
 from moto import mock_aws
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO))
 
+from types import SimpleNamespace  # noqa: E402
+from unittest.mock import Mock  # noqa: E402
+
+from build_tagging_layer import build_layer as build_tagging_layer  # noqa: E402
+from llm.activity_tagging import TaggingOutput, TagSuggestion  # noqa: E402
+from shared import llm_tagging  # noqa: E402
 from shared.build_layer import LAYER_MODULES, build_layer  # noqa: E402
 from shared.seed import create_local_table  # noqa: E402
-from shared import llm_tagging  # noqa: E402
-from backend.webhook.build_tagging_layer import build_layer as build_tagging_layer  # noqa: E402
-from backend.webhook.llm.activity_tagging import TaggingOutput, TagSuggestion  # noqa: E402
-from unittest.mock import Mock  # noqa: E402
-from types import SimpleNamespace  # noqa: E402
 
 # webhook 也叫 app.py：用不同模組名稱載入，避免和 test_lambda_local 的 `import app` 互相覆蓋
 _spec = importlib.util.spec_from_file_location("ingest_app", REPO / "backend" / "ingest" / "app.py")
@@ -135,9 +135,15 @@ def test_ingest_calls_llm_after_rules_and_persists_cache(aws, monkeypatch):
     monkeypatch.setenv("LLM_TAGGING_ENABLED", "true")
     monkeypatch.setenv("LLM_TAGGING_BUDGET_SECONDS", "780")
     # 只替換最外部的模型實作，保留 suggest_tags() 的原文與目錄驗證。
-    tagger = Mock(tag=Mock(return_value=TaggingOutput(suggestions=[
-        TagSuggestion(tag="工作坊", evidence="動手製作信心娃娃"),
-    ])))
+    tagger = Mock(
+        tag=Mock(
+            return_value=TaggingOutput(
+                suggestions=[
+                    TagSuggestion(tag="工作坊", evidence="動手製作信心娃娃"),
+                ]
+            )
+        )
+    )
     monkeypatch.setattr(llm_tagging, "create_activity_tagger", Mock(return_value=tagger))
     raw = unclassified_item()
     upload(s3, "portal/llm.json", [raw])
@@ -153,12 +159,15 @@ def test_ingest_calls_llm_after_rules_and_persists_cache(aws, monkeypatch):
     assert stored(table)[0] == row
 
 
-@pytest.mark.parametrize("context,budget", [
-    # 分別模擬平台只剩一秒、預算主動設為零，以及無效設定；三者都應安全回退。
-    (SimpleNamespace(get_remaining_time_in_millis=lambda: 1000), "780"),
-    (None, "0"),
-    (None, "invalid"),
-])
+@pytest.mark.parametrize(
+    "context,budget",
+    [
+        # 分別模擬平台只剩一秒、預算主動設為零，以及無效設定；三者都應安全回退。
+        (SimpleNamespace(get_remaining_time_in_millis=lambda: 1000), "780"),
+        (None, "0"),
+        (None, "invalid"),
+    ],
+)
 def test_low_time_budget_falls_back_and_allows_next_import_to_retry(aws, monkeypatch, context, budget):
     """沒時間補標仍完成規則匯入，且不能把這次未呼叫模型誤記為成功的空結果。"""
     s3, table = aws
@@ -203,7 +212,7 @@ def test_single_dict_file_is_accepted(aws):
 
 def test_utf8_bom_is_accepted(aws):
     s3, table = aws
-    body = "﻿".encode("utf-8") + json.dumps(portal_items(), ensure_ascii=False).encode("utf-8")
+    body = "﻿".encode() + json.dumps(portal_items(), ensure_ascii=False).encode("utf-8")
     upload(s3, "portal/bom.json", body)
     assert ingest.handler(s3_event("portal/bom.json"), None)["files"][0]["created"] == 3
 
@@ -339,14 +348,16 @@ def test_ingest_with_both_layers_is_importable_on_its_own(tmp_path):
     code = (
         "import sys; sys.path[:0] = sys.argv[1:]; "
         "from app import handler; from shared.llm_tagging import suggest_tags; "
-        "from backend.webhook.llm.azure_client import AzureLLMClient; "
-        "from backend.webhook.llm.gemini_client import GeminiLLMClient; "
+        "from llm.azure_client import AzureLLMClient; "
+        "from llm.gemini_client import GeminiLLMClient; "
         "assert callable(handler); assert callable(suggest_tags)"
     )
     # -I 關閉目前目錄與 PYTHONPATH 的隱式載入，明確只加入 ingest 及 Layer 產物路徑。
     # 同時 import 兩家 SDK adapter，確認切換供應商時不會因漏打包而在雲端才失敗。
     result = subprocess.run(
         [sys.executable, "-I", "-c", code, str(REPO / "backend" / "ingest"), str(tmp_path / "python")],
-        capture_output=True, text=True, cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
     )
     assert result.returncode == 0, result.stderr

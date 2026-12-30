@@ -2,17 +2,14 @@
 
 import json
 import logging
-import sys
 from pathlib import Path
 
 import boto3
 import pytest
 from moto import mock_aws
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from shared import import_portal  # noqa: E402
-from shared.import_portal import (  # noqa: E402
+from shared import import_portal
+from shared.import_portal import (
     convert_items,
     delete_events,
     load_items,
@@ -20,8 +17,8 @@ from shared.import_portal import (  # noqa: E402
     sample_event_ids,
     write_events,
 )
-from shared.models import Event, Source, Status, load_sample_events, make_event_id  # noqa: E402
-from shared.seed import create_local_table  # noqa: E402
+from shared.models import Event, Source, Status, load_sample_events, make_event_id
+from shared.seed import create_local_table
 
 TABLE = "fomoless-test-events"
 REPO = Path(__file__).resolve().parent.parent
@@ -189,3 +186,21 @@ def test_real_adapter_converts_crawler_samples():
     events, skipped = convert_items(items, import_portal._default_converter())
     assert skipped == 0
     assert len(events) == len(items) == 3
+
+
+def test_failed_poster_download_keeps_existing_poster(table):
+    """下載失敗只是這次沒拿到，不能清掉或換掉原本的海報，也不用重新補標。"""
+    item = load_items(REPO / "crawler" / "samples" / "full_2590.json")[0]
+    tagged = []
+
+    def run(**fields) -> str | None:
+        events, _ = convert_items([{**item, **fields}], import_portal._default_converter())
+        import_portal.upsert_events(table, events, tag_suggester=lambda event, tags: tagged.append(event) or [])
+        return table.get_item(Key={"event_id": events[0].event_id})["Item"].get("poster_key")
+
+    assert run(poster_keys=["posters/a.webp", "posters/b.png"]) == "posters/a.webp"
+    assert run(poster_keys=[None, "posters/b.png"]) == "posters/a.webp"  # 封面下載失敗
+    assert run() == "posters/a.webp"  # 舊的 JSON
+    assert len(tagged) == 1
+    assert run(poster_keys=["posters/c.webp"]) == "posters/c.webp"  # 換了新海報
+    assert run(poster_keys=[]) is None  # 主辦單位拿掉海報

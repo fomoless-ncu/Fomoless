@@ -1,30 +1,23 @@
 """LLM 供應商層（#50 ④）：任務只依賴 LLMClient，用假的 client 就能測，不用 mock SDK。"""
 
-import sys
-from pathlib import Path
-
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "backend" / "webhook"))
-
-from llm.activity_push import (  # noqa: E402
+from llm.activity_push import (
     PUSH_PROMPT,
     ActivityPushWriter,
     PushCandidate,
     PushDraft,
     PushInput,
 )
-from llm.activity_query import QUERY_PROMPT, ActivityQuery, ActivityQueryParser  # noqa: E402
-from llm.activity_tagging import (  # noqa: E402
+from llm.activity_query import QUERY_PROMPT, ActivityQuery, ActivityQueryParser
+from llm.activity_tagging import (
     TAGGING_PROMPT,
     ActivityTagger,
     TaggingOutput,
     TagSuggestion,
     build_tagging_input,
 )
-from llm.client import LLMClient, TokenUsage  # noqa: E402
+from llm.client import LLMClient, TokenUsage
 
 
 class FakeLLMClient(LLMClient):
@@ -69,7 +62,9 @@ def test_push_writer_sends_prompt_and_schema():
         user_tags=["工作坊"],
         events=[PushCandidate(event_id="e1", title="插花工作坊", tags=["工作坊"], summary="基礎插花教學")],
     )
-    expected = PushDraft(opening="這週有符合你興趣的活動！", recommendations=[{"event_id": "e1", "reason": "適合喜歡實作的你。"}])
+    expected = PushDraft(
+        opening="這週有符合你興趣的活動！", recommendations=[{"event_id": "e1", "reason": "適合喜歡實作的你。"}]
+    )
     llm = FakeLLMClient(expected)
 
     assert ActivityPushWriter(llm).generate(request) == expected

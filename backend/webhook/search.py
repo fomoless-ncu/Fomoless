@@ -2,20 +2,21 @@
 
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta, timezone
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
 
 from llm.activity_query import ActivityQuery
-from shared.models import Category, TAG_CATALOG
+from shared.models import TAG_CATALOG, Category
 from shared.tagging import NEGATION
 from week import has_ended, months_between, query_bounds, week_range
 
 EVENTS_TABLE = os.environ.get("EVENTS_TABLE", "")
 
-UPCOMING_DAYS = 30      # period=upcoming：從今天起算的天數
-NEW_LISTING_DAYS = 7    # newly_listed：FomoLess 第一次收錄在幾天內算新上架
+UPCOMING_DAYS = 30  # period=upcoming：從今天起算的天數
+NEW_LISTING_DAYS = 7  # newly_listed：FomoLess 第一次收錄在幾天內算新上架
 
 # 報名狀態是這些值時，不管報名時間都不算開放報名（值同 shared.models.RegistrationStatus）
 CLOSED_REGISTRATION_STATUSES = ("closed", "full", "not_started")
@@ -37,7 +38,7 @@ def find_events_this_week(
     """
     if not EVENTS_TABLE:  # 本機測試沒設定資料表時，直接回傳空清單
         return []
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     start, end = week_range(now)
 
     if period == "next_week":
@@ -73,7 +74,7 @@ def _as_datetime(value) -> datetime | None:
 
     不用 isinstance(value, datetime) 判斷：測試會把模組裡的 datetime 換成固定時間的替身。
     """
-    if hasattr(value, "tzinfo") and hasattr(value, "replace"):    # 已經是 datetime
+    if hasattr(value, "tzinfo") and hasattr(value, "replace"):  # 已經是 datetime
         moment = value
     elif isinstance(value, str) and value:
         try:
@@ -124,51 +125,102 @@ def is_newly_listed(event: dict, now: datetime, days: int = NEW_LISTING_DAYS) ->
     return created is not None and now - timedelta(days=days) <= created
 
 
-# 學生的說法 → 福利標籤。#26 把「免費便當」「免費點心」合併成「餐點」，
-# 問「有便當嗎」時要能比對到「餐點」標籤。
+# 福利標籤的同義詞。兩個方向都會用到：
+# - 學生的說法 → 標籤：#26 把「免費便當」「免費點心」合併成「餐點」，問「有便當嗎」要能比對到「餐點」標籤
+# - 標籤 → 福利說明：還沒貼標籤的舊場次寫「送小禮物」，查「贈品」時也要找得到
 PERK_TAG_SYNONYMS: dict[str, tuple[str, ...]] = {
     "餐點": ("便當", "餐盒", "餐券", "餐卷", "午餐", "晚餐", "早餐", "點心", "輕食", "吃"),
+    "抽獎": ("摸彩",),
+    "贈品": ("禮物", "紀念品", "伴手禮", "參加禮", "好禮", "禮品", "禮券", "禮卷"),
+    "證書": (
+        "證明書",
+        "研習證明",
+        "參加證明",
+        "參與證明",
+        "結業證明",
+        "完訓證明",
+        "結訓證明",
+        "時數證明",
+    ),
 }
 
-# 福利說明提到要自己付錢時，不算免費福利（例如「便當需自費 80 元」）
-PAID_PERK = re.compile(r"自費|付費|自理|另收|酌收")
+# 「無需付費」「不用另外付費」是免費的意思，先換成「免費」，才不會被當成要付錢
+_NO_CHARGE = re.compile(r"(?:無|不|毋|免)(?:需|須|用|必|會)?(?:再|另外|額外|自行)?(?:自費|付費|另收|酌收)")
+_PAID = r"(?:自費|付費|自理|另收|酌收)"
+_GIVE = r"(?:提供|供應|備有|發放|送|贈|領|獲)"
+
+# 福利前面、同一子句內的否定或自費，中間又出現「提供」「送」等字就不算（「交通自理 現場送便當」）。
+# 否定詞和匯入時貼標籤用同一份（shared/tagging.py）；「取消」只加在這裡，不影響匯入規則
+_DENIED_BEFORE = re.compile(rf"(?:(?:{NEGATION}|取消)(?:提供|供應|發放)?|{_PAID})(?:(?!{_GIVE}).)*$")
+# 福利後面要自費：「便當需自費」「便當，需自費 80 元」；空格後面是另一句（「提供餐盒 住宿自理」）
+_PAID_AFTER = re.compile(rf"(?:[^，,。；;！!？?\s]|(?<=\d)\s|\s(?=[\d需須要]))*(?:[，,]\s*[需須要]?)?{_PAID}")
+# 已經發完或取消；「發完為止」還拿得到，所以一定要有「已」
+_GONE_AFTER = re.compile(
+    r"[\s，,（(]*(?:皆|都|均)?已(?:經)?(?:全數|全部)?(?:發完|送完|領完|用完|用罄|(?:發放|發送|領取|索取)完畢)"
+    r"|(?:活動)?(?:已經?取消|取消(?=$|[，,。；;！!）)]))"
+)
+# 子句邊界。空格也算，但「自費 80 元購買便當」數字旁的空格不算。頓號不算：「不提供便當、點心」兩個都沒有
+_CLAUSE_BOUNDARY = re.compile(r"[，,：:。；;！!？?\n]|(?<!\d)\s+(?!\d)|但|惟|僅|只")
+
+
+def _perk_offered(description: str, words: Sequence[str]) -> bool | None:
+    """福利說明裡有沒有提供 words 其中一種；完全沒提到時回傳 None。
+
+    逐處判斷：「上午場提供便當，下午場不提供便當」有一處提供就算有。
+    但「提供便當，便當已發完」的已發完是最後的結果，同一種說法只要發完或取消就算沒有。
+    """
+    description = _NO_CHARGE.sub("免費", description.casefold())
+    # 長的說法先比對，「研習證明書」才不會被拆成「證明書」、看不到前面的「不提供」
+    pattern = "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True))
+    offered: set[str] = set()
+    gone: set[str] = set()
+    mentions = list(re.finditer(pattern, description))
+    for mention in mentions:
+        before = _CLAUSE_BOUNDARY.split(description[: mention.start()])[-1]
+        after = description[mention.end() :]
+        if _GONE_AFTER.match(after):
+            gone.add(mention[0])
+        elif after.startswith(("券", "卷")):
+            offered.add(mention[0])  # 在講憑證，不是否定福利（例如「無抽獎券者可補領」）
+        elif not _DENIED_BEFORE.search(before) and not _PAID_AFTER.match(after):
+            offered.add(mention[0])
+    return bool(offered - gone) if mentions else None
 
 
 def activity_has_perk(event: dict, perk: str) -> bool:
-    """從福利說明與既有標籤比對福利，排除明確否定該福利的文字。"""
-    perk = perk.strip()
-    if not perk:
+    """這個場次有沒有某個福利；perk 可以是福利標籤，也可以是學生的說法（例如「便當」）。
+
+    福利說明寫得最清楚，先看說明，沒提到時才看標籤。
+    所以貼了「餐點」但說明寫「不提供便當」不算有餐點。
+    """
+    word = perk.strip().casefold()
+    if not word:
         return False
+
+    # 這個說法屬於哪個福利標籤。福利標籤本來就是免費的，「免費便當」等於「便當」；
+    # 其他說法要保留「免費」，否則「停車每小時 30 元」會符合「免費停車」
+    perk_tag = next((tag for tag, words in PERK_TAG_SYNONYMS.items() if any(w in word for w in (tag, *words))), None)
+    if perk_tag:
+        word = word.removeprefix("免費")
 
     description = event.get("perks") or ""
-    denied_perk = perk.removeprefix("免費") or perk
-    # 福利後面接「券」時是在講憑證，不是否定福利（例如「無抽獎券者可補領」）
-    # 否定詞和匯入時貼標籤用同一份（shared/tagging.py），避免兩邊判斷不一致
-    negative = rf"(?:{NEGATION})\s*(?:免費)?{re.escape(denied_perk)}(?![券卷])"
-    if re.search(negative, description, flags=re.IGNORECASE):
-        return False
+    offered = _perk_offered(description, (word, *PERK_TAG_SYNONYMS.get(word, ())))
+    if offered is not None:
+        return offered
 
-    expected = perk.casefold()
     tags = event.get("tags") or []
-    if expected in description.casefold() or any(expected in tag.casefold() for tag in tags):
-        return True
-    # 標籤名稱和學生的說法不同時，查同義詞（例如「便當」→「餐點」）
-    return any(
-        tag in tags and any(word in expected for word in words)
-        for tag, words in PERK_TAG_SYNONYMS.items()
+    if perk_tag is None:
+        return any(word in tag.casefold() for tag in tags)
+    # 說明沒提到「便當」但寫「餐點需自費」時，貼了「餐點」也不算
+    return perk_tag in tags and _perk_offered(description, (perk_tag, *PERK_TAG_SYNONYMS[perk_tag])) is not False
+
+
+def count_matched_tags(event: dict, tags: Sequence[str]) -> int:
+    """這個場次符合幾個查詢標籤。福利標籤另外看福利說明，舊場次可能還沒貼標籤。"""
+    return sum(
+        activity_has_perk(event, tag) if TAG_CATALOG[tag] == Category.FREE_PERKS else tag in (event.get("tags") or [])
+        for tag in tags
     )
-
-
-def _event_has_tag(event: dict, tag: str) -> bool:
-    if TAG_CATALOG[tag] != Category.FREE_PERKS:
-        return tag in (event.get("tags") or [])
-    # 福利標籤沿用既有的否定詞判斷；舊場次可能還沒貼標籤，改比對福利文字與同義詞。
-    if activity_has_perk(event, tag):
-        return True
-    description = event.get("perks") or ""
-    if PAID_PERK.search(description):
-        return False
-    return any(activity_has_perk(event, word) for word in PERK_TAG_SYNONYMS.get(tag, ()))
 
 
 def filter_events(
@@ -176,9 +228,12 @@ def filter_events(
     query: ActivityQuery,
     now: datetime | None = None,
 ) -> list[dict]:
-    """依文字、代碼、福利、時數類別、報名狀態及上架時間篩選，同一場次須符合所有條件。"""
+    """依文字、代碼、福利、時數類別、報名狀態及上架時間篩選，同一場次須符合所有條件。
+
+    標籤例外：符合任一個就留下，符合幾個由 count_matched_tags() 計算。不改變原本的順序。
+    """
     matched = events
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
 
     # 報名狀態與上架時間（#47：問卷反映查到的活動常已截止，也想看新上架的活動）
     if query.registration_open:
@@ -188,16 +243,12 @@ def filter_events(
 
     # 名稱、單位、講者與地點的文字包含條件
     for field in ("title", "host", "speaker", "location"):
-        expected = getattr(query, field)    # 依欄位名稱取得查詢值
+        expected = getattr(query, field)  # 依欄位名稱取得查詢值
         # 使用者有指定這個條件時才篩選
         if expected:
             expected = expected.strip().casefold()
 
-            matched = [
-                event
-                for event in matched
-                if expected in (event.get(field) or "").casefold()
-            ]
+            matched = [event for event in matched if expected in (event.get(field) or "").casefold()]
     # 活動形式、報名方式與護照認證方式
     for field in (
         "mode",
@@ -207,44 +258,37 @@ def filter_events(
         expected = getattr(query, field)
 
         if expected is not None:
-            matched = [
-                event
-                for event in matched
-                if event.get(field) == expected
-            ]
+            matched = [event for event in matched if event.get(field) == expected]
 
     # 福利條件，同一場次必須提供清單中所有福利
     for perk in query.perks:
         matched = [event for event in matched if activity_has_perk(event, perk)]
 
-    # 分別檢查學習護照與軟實力時數，類別須相同且時數大於零。
-    for query_field, hours_field in (
-        ("learning_passport_category", "learning_passport_hours"),
-        ("soft_skill_category", "soft_skill_hours"),
-    ):
-        category = getattr(query, query_field)
-        if category:
-            matched = [
-                event
-                for event in matched
-                if any(
-                    hour.get("category") == category and (hour.get("hours") or 0) > 0
-                    for hour in (event.get(hours_field) or [])
-                )
-            ]
+    # 學習護照時數，類別須相同且時數大於零
+    if query.learning_passport_category:
+        matched = [
+            event
+            for event in matched
+            if any(
+                hour.get("category") == query.learning_passport_category and (hour.get("hours") or 0) > 0
+                for hour in (event.get("learning_passport_hours") or [])
+            )
+        ]
 
     if query.tags:
-        matches = any if query.tag_match == "any" else all
-        matched = [event for event in matched if matches(_event_has_tag(event, tag) for tag in query.tags)]
+        matched = [event for event in matched if count_matched_tags(event, query.tags)]
 
     return matched
+
 
 def search_events(
     query: ActivityQuery,
     now: datetime | None = None,
 ) -> list[dict]:
-    """查出指定期間的活動，再套用查詢條件。"""
+    """查出指定期間的活動並套用查詢條件，符合標籤多的排前面，一樣多的依開始時間排。"""
     if query.period == "unsupported":
         return []
-    now = now or datetime.now(timezone.utc)
-    return filter_events(find_events_this_week(now, period=query.period), query, now)
+    now = now or datetime.now(UTC)
+    matched = filter_events(find_events_this_week(now, period=query.period), query, now)
+    # sorted 是穩定排序，find_events_this_week() 已依開始時間排好，同分會維持時間順序
+    return sorted(matched, key=lambda event: -count_matched_tags(event, query.tags))
