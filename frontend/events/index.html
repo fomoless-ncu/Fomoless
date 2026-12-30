@@ -128,9 +128,10 @@
   .cal button.out{color:var(--faint)}
   .cal button.today{box-shadow:inset 0 0 0 1px var(--line)}
   .cal button[aria-pressed="true"]{background:var(--primary);color:var(--on-primary)}
-  .cal .dots{display:flex;gap:2px;height:5px}
-  .cal .dots i{width:5px;height:5px;border-radius:50%;background:var(--muted)}
-  .cal button[aria-pressed="true"] .dots i{background:var(--on-primary)}
+  /* 一場一個點：有訂閱的用區塊顏色，沒訂閱的是黑色；點數＝活動數，多了會換行 */
+  .cal .dots{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;max-width:34px;min-height:5px}
+  .cal .dots i{width:5px;height:5px;border-radius:50%;background:var(--fg)}
+  .cal button[aria-pressed="true"] .dots i:not([style]){background:var(--on-primary)}
   .calhead{display:flex;justify-content:space-between;align-items:center}
   .calhead b{font-family:var(--num);font-weight:600}
   .calhead .ib{width:32px;height:32px}

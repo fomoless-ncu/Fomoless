@@ -92,6 +92,13 @@
   }
   const matchesMine = e => (e.tags || []).some(t => subscribedSection(t));
 
+  // 行事曆的點：一場活動一個點（點數＝活動數），顏色用第一個有訂閱到的區塊（照 SECTIONS 順序）；沒訂閱是黑色
+  function calDot(e) {
+    const keys = new Set((e.tags || []).map(subscribedSection).filter(Boolean).map(s => s.key));
+    const sec = SECTIONS.find(s => keys.has(s.key));
+    return sec ? `<i style="background:var(--${sec.key})"></i>` : "<i></i>";
+  }
+
   // 「找活動」上方的五大區：活動形式在兩區都有時不算進任何一區
   const inSection = (e, key) => (e.tags || []).some(t => {
     const secs = TAG_SECTIONS[t] || [];
@@ -304,7 +311,7 @@
         <div class="cal">${[...WD].map(w => `<div class="wd">${w}</div>`).join("")}
         ${cells.map(c => {
           const k = keyOf(c), n = (by[k] || []).length;
-          return `<button data-day="${k}" class="${c.getUTCMonth() !== ui.calM ? "out" : ""} ${k === dayKey(TODAY) ? "today" : ""}" aria-pressed="${k === ui.calDay}" aria-label="${c.getUTCMonth() + 1} 月 ${c.getUTCDate()} 日，${n} 場活動"><span>${c.getUTCDate()}</span><span class="dots">${"<i></i>".repeat(Math.min(n, 3))}</span></button>`;
+          return `<button data-day="${k}" class="${c.getUTCMonth() !== ui.calM ? "out" : ""} ${k === dayKey(TODAY) ? "today" : ""}" aria-pressed="${k === ui.calDay}" aria-label="${c.getUTCMonth() + 1} 月 ${c.getUTCDate()} 日，${n} 場活動"><span>${c.getUTCDate()}</span><span class="dots">${(by[k] || []).map(g => calDot(g[0])).join("")}</span></button>`;
         }).join("")}</div>
       </div>
       <div class="daylist"><h2>${sm + 1}/${sd} 的活動</h2>${rows(by[ui.calDay] || [], "這天沒有活動。")}</div></div>
