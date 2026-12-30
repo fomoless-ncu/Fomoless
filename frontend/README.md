@@ -19,6 +19,7 @@
 | --- | --- | --- | --- |
 | `subscription/` | 我的標籤（訂閱標籤） | #23 FE-1 | 假資料，存在瀏覽器 localStorage；右上角可切換深色／淺色（預設跟手機系統） |
 | `events/` | 找活動、搜尋、行事曆、活動詳細頁（照 Figma 學生端） | — | 部署後讀活動 API；本機讀假資料 |
+| `submit/`、`host-guide/`、`career-fair/`、`faq/`、`feedback/`、`guide/` | 「即將推出」預留頁，給 LINE rich menu 的按鈕連（見 `docs/rich-menu.md`） | — | 功能做好後直接換掉 `index.html`，網址不變 |
 
 ### `events/` 活動頁
 

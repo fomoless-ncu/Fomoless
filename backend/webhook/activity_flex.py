@@ -269,3 +269,37 @@ def build_activity_reply(events: list[dict], label: str, tags: Sequence[str] = (
     if remaining:
         messages.append(TextMessage(text=f"還有 {remaining} 個活動未顯示。"))
     return messages
+
+
+def build_website_reply(url: str) -> ActivityReply:
+    """「所有活動」的回覆：一張連到活動網頁的卡片。"""
+    card = {
+        "type": "bubble",
+        "size": "mega",
+        "body": {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "md",
+            "backgroundColor": WHITE,
+            "contents": [
+                _text("所有活動", size="lg", weight="bold"),
+                _text("到活動網頁瀏覽接下來 30 天的活動，可以搜尋、篩選，也可以看行事曆。"),
+            ],
+        },
+        "footer": {
+            "type": "box",
+            "layout": "vertical",
+            "backgroundColor": WHITE,
+            "contents": [
+                {
+                    "type": "button",
+                    "style": "primary",
+                    "height": "sm",
+                    "color": BURGUNDY,
+                    "action": {"type": "uri", "label": "打開活動網頁", "uri": url},
+                }
+            ],
+        },
+    }
+    message = FlexMessage(alt_text="所有活動：打開活動網頁", contents=FlexContainer.from_dict(card))
+    return ActivityReply([message], f"所有活動：{url}")

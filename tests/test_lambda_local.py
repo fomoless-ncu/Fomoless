@@ -16,6 +16,7 @@ import pytest
 
 import app
 import search
+import setup_rich_menu
 from llm.activity_query import ActivityQuery
 from shared.adapters.portal import from_portal_crawler
 from shared.privacy import MASK, redact_contacts
@@ -596,6 +597,68 @@ def test_greeting_and_help_reply_without_ai_or_database(local_services, text, ex
     assert request.messages[0].text == expected
     local_services["gemini"].assert_not_called()
     local_services["dynamodb"].assert_not_called()
+
+
+RICH_MENU_TEXTS = [
+    button.target
+    for tab in setup_rich_menu.TABS
+    for row in tab.rows
+    for button in row
+    if not button.target.startswith("/")
+]
+
+
+@pytest.mark.parametrize("text", dict.fromkeys([*app.QUICK_REPLY_TEXTS, *RICH_MENU_TEXTS]))
+def test_menu_and_quick_reply_texts_answer_without_ai(local_services, monkeypatch, text):
+    """rich menu 與快速回覆送出的文字都不經過 AI，回覆下方也都附上快速回覆。"""
+    monkeypatch.setattr(app, "FRONTEND_URL", "https://example.cloudfront.net")
+    classifier = Mock(side_effect=AssertionError("不該呼叫 Jev"))
+    monkeypatch.setattr(app, "get_intent_classifier", classifier)
+
+    assert app.handler(signed_event(text), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    labels = [item.action.text for item in request.messages[-1].quick_reply.items]
+    assert labels[:2] == ["本週活動", "所有活動"]
+    local_services["gemini"].assert_not_called()
+    local_services["azure"].assert_not_called()
+
+
+def test_all_activities_replies_with_website_card(local_services, monkeypatch):
+    monkeypatch.setattr(app, "FRONTEND_URL", "https://example.cloudfront.net")
+
+    assert app.handler(signed_event("所有活動"), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    message = request.messages[0].to_dict()
+    assert message["type"] == "flex"
+    button = message["contents"]["footer"]["contents"][0]
+    assert button["action"]["uri"] == "https://example.cloudfront.net/events/"
+    local_services["dynamodb"].assert_not_called()
+
+
+def test_all_activities_without_website_url_replies_without_ai(local_services, monkeypatch):
+    """本機沒有設定 FRONTEND_URL 時也回固定文字，不會落到 AI 解析。"""
+    monkeypatch.setattr(app, "FRONTEND_URL", "")
+
+    assert app.handler(signed_event("所有活動"), None)["statusCode"] == 200
+    request = local_services["messaging"].return_value.reply_message.call_args.args[0]
+    assert request.messages[0].text == app.NO_WEBSITE_TEXT
+    local_services["gemini"].assert_not_called()
+
+
+def test_switching_rich_menu_tab_sends_no_reply(local_services):
+    """切換分頁時 LINE 會送 postback 事件，不用回覆學生。"""
+    event = json.loads(signed_event("x")["body"])
+    event["events"][0].pop("message")
+    event["events"][0] |= {
+        "type": "postback",
+        "postback": {"data": "tab=help", "params": {"newRichMenuAliasId": "help", "status": "SUCCESS"}},
+    }
+    body = json.dumps(event)
+    signature = base64.b64encode(hmac.new(SECRET.encode(), body.encode(), hashlib.sha256).digest()).decode()
+
+    response = app.handler({"headers": {"X-Line-Signature": signature}, "body": body}, None)
+    assert response["statusCode"] == 200
+    local_services["messaging"].assert_not_called()
 
 
 class StubClassifier:
