@@ -72,6 +72,21 @@ def test_small_webp_becomes_jpg_without_enlarging(s3):
     assert uploaded(s3, picture("WEBP")).size == (40, 30)
 
 
+def test_animated_gif_becomes_jpg_of_first_frame(s3):
+    output = BytesIO()
+    first, second = (Image.new("RGB", (40, 30), color) for color in ("black", "white"))
+    first.save(output, "GIF", save_all=True, append_images=[second])
+    image = uploaded(s3, output.getvalue())
+    assert image.size == (40, 30)
+    assert max(image.getpixel((5, 5))) < 10
+
+
+def test_16_bit_grayscale_keeps_brightness(s3):
+    """中灰色轉檔後還是中灰色，不會變成全白。"""
+    image = uploaded(s3, picture("PNG", (1500, 3000), color=32768, mode="I;16"))
+    assert image.getpixel((5, 5)) == pytest.approx((128, 128, 128), abs=2)
+
+
 def test_transparent_area_becomes_white(s3):
     image = uploaded(s3, picture("WEBP", color=(0, 0, 0, 0), mode="RGBA", lossless=True))
     assert image.getpixel((5, 5)) == (255, 255, 255)
@@ -86,8 +101,8 @@ def test_rotated_photo_is_turned_upright(s3):
 
 @pytest.mark.parametrize(
     "data",
-    [b"<html>login</html>", picture("GIF"), picture("PNG", (300, 300))[:-60]],
-    ids=["html", "gif", "truncated"],
+    [b"<html>login</html>", picture("BMP"), picture("PNG", (300, 300))[:-60]],
+    ids=["html", "bmp", "truncated"],
 )
 def test_unusable_image_is_not_uploaded(s3, data):
     with pytest.raises(OSError):

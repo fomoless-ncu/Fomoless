@@ -29,14 +29,17 @@ def is_poster_url(url: str) -> bool:
 def prepare_poster(data: bytes) -> tuple[bytes, str, str]:
     """整理成 LINE 卡片能顯示的圖，回傳 (內容, 副檔名, Content-Type)。
 
-    已經符合規定的 JPG、PNG 原樣回傳，不重複壓縮；WebP 或太大的圖縮小後轉成 JPG。
-    不是 jpg、png、webp（可能是 gif 或登入頁）或圖檔損壞時拋出例外。
+    已經符合規定的 JPG、PNG 原樣回傳，不重複壓縮；WebP、GIF（取第一格）或太大的圖縮小後轉成 JPG。
+    其他格式（可能是登入頁）或圖檔損壞時拋出例外。
     """
-    with Image.open(BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as image:
+    with Image.open(BytesIO(data), formats=["JPEG", "PNG", "WEBP", "GIF"]) as image:
         image.load()  # 真的解碼一次，下載不完整的圖在這裡就會失敗
         if image.format in KEEP_FORMATS and max(image.size) <= MAX_SIDE and len(data) <= MAX_BYTES:
             return data, *KEEP_FORMATS[image.format]
-        upright = ImageOps.exif_transpose(image).convert("RGBA")  # 手機照片的方向存在 EXIF，轉檔後會遺失，先轉正
+        upright = ImageOps.exif_transpose(image)  # 手機照片的方向存在 EXIF，轉檔後會遺失，先轉正
+    if upright.mode.startswith("I"):  # 16-bit 灰階：直接轉檔會把超過 255 的亮度都變成白色，先換算成 8-bit
+        upright = upright.convert("I").point(lambda value: value * (1 / 256)).convert("L")
+    upright = upright.convert("RGBA")
     upright.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)  # 維持比例，只縮小不放大
     poster = Image.new("RGB", upright.size, "white")  # JPG 沒有透明，透明的地方補白
     poster.paste(upright, mask=upright.getchannel("A"))
