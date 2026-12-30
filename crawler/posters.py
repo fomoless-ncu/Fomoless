@@ -3,14 +3,22 @@
 import hashlib
 import logging
 from collections.abc import Callable
+from io import BytesIO
 from urllib.parse import urlparse
 
 from botocore.exceptions import ClientError
+from PIL import Image, ImageOps
 
 logger = logging.getLogger("fomoless.upload")
 
 POSTER_HOST = "cis.ncu.edu.tw"  # 其他網域目前都是內文的 emoji 小圖，而且不能把 cookie 送過去
 DEFAULT_IMAGE = "/images/ncu_photo.png"  # 沒放海報的活動，Portal 會顯示這張預設圖
+
+# LINE 卡片的圖片規定：JPEG 或 PNG、最大 1024×1024 px、10 MB
+MAX_SIDE = 1024
+MAX_BYTES = 10_000_000
+KEEP_FORMATS = {"JPEG": ("jpg", "image/jpeg"), "PNG": ("png", "image/png")}
+JPEG_QUALITY = 85
 
 
 def is_poster_url(url: str) -> bool:
@@ -18,28 +26,33 @@ def is_poster_url(url: str) -> bool:
     return parts.scheme == "https" and parts.netloc == POSTER_HOST and not parts.path.endswith(DEFAULT_IMAGE)
 
 
-def image_type(data: bytes) -> tuple[str, str] | None:
-    """看檔案開頭判斷格式 → (副檔名, Content-Type)；不是 jpg、png、webp 就回傳 None。"""
-    if data.startswith(b"\xff\xd8\xff"):
-        return "jpg", "image/jpeg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "png", "image/png"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "webp", "image/webp"
-    return None
+def prepare_poster(data: bytes) -> tuple[bytes, str, str]:
+    """整理成 LINE 卡片能顯示的圖，回傳 (內容, 副檔名, Content-Type)。
+
+    已經符合規定的 JPG、PNG 原樣回傳，不重複壓縮；WebP 或太大的圖縮小後轉成 JPG。
+    不是 jpg、png、webp（可能是 gif 或登入頁）或圖檔損壞時拋出例外。
+    """
+    with Image.open(BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as image:
+        image.load()  # 真的解碼一次，下載不完整的圖在這裡就會失敗
+        if image.format in KEEP_FORMATS and max(image.size) <= MAX_SIDE and len(data) <= MAX_BYTES:
+            return data, *KEEP_FORMATS[image.format]
+        upright = ImageOps.exif_transpose(image).convert("RGBA")  # 手機照片的方向存在 EXIF，轉檔後會遺失，先轉正
+    upright.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)  # 維持比例，只縮小不放大
+    poster = Image.new("RGB", upright.size, "white")  # JPG 沒有透明，透明的地方補白
+    poster.paste(upright, mask=upright.getchannel("A"))
+    output = BytesIO()
+    poster.save(output, "JPEG", quality=JPEG_QUALITY, optimize=True)
+    return output.getvalue(), *KEEP_FORMATS["JPEG"]
 
 
 def poster_key(data: bytes, ext: str) -> str:
-    """圖片內容 → S3 路徑。內容一樣，路徑就一樣。"""
+    """圖片內容（整理後）→ S3 路徑。內容一樣，路徑就一樣。"""
     return f"posters/{hashlib.sha256(data).hexdigest()[:16]}.{ext}"
 
 
 def upload_poster(client, bucket: str, data: bytes) -> tuple[str, bool]:
-    """上傳一張圖，回傳 (key, 是不是新上傳的)。"""
-    kind = image_type(data)
-    if kind is None:
-        raise ValueError("不是 jpg、png、webp（可能是 gif 或登入頁）")
-    ext, content_type = kind
+    """整理並上傳一張圖，回傳 (key, 是不是新上傳的)。"""
+    data, ext, content_type = prepare_poster(data)
     key = poster_key(data, ext)
     try:
         # IfNoneMatch="*"：S3 上已經有這個檔案就拒絕寫入（412），不需要讀取權限

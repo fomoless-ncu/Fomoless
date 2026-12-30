@@ -12,7 +12,7 @@
 
 ## 跑
 ```
-py -m pip install requests beautifulsoup4
+py -m pip install -r requirements.txt
 py portal_activity_crawler.py crawl              # (用這個)所有還沒結束的活動 → output/portal_activities_日期.json
 py portal_activity_crawler.py crawl -n 5         # 測試：只抓 5 則
 py portal_activity_crawler.py samples output/portal_activities_日期.json   # 挑 3 筆範例 → samples/

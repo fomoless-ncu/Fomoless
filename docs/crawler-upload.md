@@ -98,8 +98,9 @@ aws iam simulate-principal-policy \
 | 檔案 | 路徑 | ContentType |
 | --- | --- | --- |
 | 爬蟲 JSON | `portal/YYYY-MM-DD-HHMM.json`（爬取時間） | `application/json` |
-| 海報 | `posters/<圖片內容 SHA-256 前 16 碼>.<副檔名>` | `image/webp` 等 |
+| 海報 | `posters/<整理後圖片內容的 SHA-256 前 16 碼>.<jpg 或 png>` | `image/jpeg`、`image/png` |
 
+- 海報上傳前會整理成 LINE 卡片能顯示的圖（JPEG 或 PNG、最大 1024×1024 px）：WebP 和太大的圖縮小並轉成 JPG，已經符合的原樣上傳。
 - 每個場次的 `poster_keys`（list）依原順序記錄海報路徑；沒有海報是空 list，下載或上傳失敗的那張是 `null`（匯入時會保留資料庫裡原本的海報）。
 - 每天跑完整的爬取，不要用 `--new-only`。
 - JSON 不要放承辦人姓名、個人信箱。

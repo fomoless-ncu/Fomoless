@@ -8,6 +8,7 @@ moto[dynamodb,s3]==5.2.7  # 測試用：模擬 DynamoDB、S3，不連真的 AWS
 pytest==9.2.0
 requests==2.34.2          # crawler/portal_activity_crawler.py（iNCU 爬蟲）的測試需要
 beautifulsoup4==4.15.0    # 同上
+Pillow==13.0.0            # crawler/posters.py（海報縮圖）的測試需要
 ruff==0.17.6       # lint＋格式化，設定在 pyproject.toml
 mypy==2.4.1        # 型別檢查，設定在 pyproject.toml
 cfn-lint==1.64.0   # tests/test_template.py 用到 cfnlint.decode 內部函式，升級前先確認測試沒壞
