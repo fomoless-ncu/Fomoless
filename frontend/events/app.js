@@ -304,7 +304,7 @@
     const arrow = (id, label, ok, d) => `<button class="ib" id="${id}" aria-label="${label}" ${ok ? "" : "disabled style='opacity:.3'"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="${d}"/></svg></button>`;
     return `<div class="view">
       <div class="pagehead"><h1 class="ph1">行事曆</h1><p class="sub">點日期看當天的活動，只列出接下來 30 天。</p></div>
-      <div class="filterline"><span>${inMonth ? `<span class="num">${inMonth}</span> 場活動在這個月` : "這個月目前沒有活動"}</span>
+      <div class="filterline"><span>${inMonth ? `這個月有 <span class="num">${inMonth}</span> 場活動` : "這個月目前沒有活動"}</span>
         <label class="toggle"><input type="checkbox" id="mine" ${ui.onlyMine ? "checked" : ""}><span></span>只看符合我的標籤</label></div>
       <div class="calgrid"><div class="calbox">
         <div class="calhead">${arrow("prevM", "上個月", cur > lo, "M15 6l-6 6 6 6")}<b>${ui.calY} 年 ${ui.calM + 1} 月</b>${arrow("nextM", "下個月", cur < hi, "M9 6l6 6-6 6")}</div>
