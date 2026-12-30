@@ -34,15 +34,39 @@
 
 ## 換圖
 
-目前是暫用圖。視覺稿的規格：
+三張圖都從 `scripts/rich_menu/source.html` 匯出，不要直接改 PNG。改完原稿後，用 Chrome 匯出（電腦要先裝 Noto Sans TC 字體，`<repo>` 換成 repo 的絕對路徑，每個分頁各跑一次）：
+
+```bash
+chrome --headless=new --hide-scrollbars --force-device-scale-factor=1 --window-size=2500,1686 \
+  --screenshot=<repo>/scripts/rich_menu/find.png "file:///<repo>/scripts/rich_menu/source.html#find"
+```
+
+規格：
 
 - 每個分頁一張，共三張：`find.png`、`host.png`、`help.png`
 - 2500×1686 px、PNG、每張 1 MB 以內
 - 上方 286 px 是分頁列，平均分三格；三張圖的位置要一樣，只差亮哪一個
 - 按鈕位置：找活動上排 2 格、下排 3 格（每排高 700 px）；辦活動左右 2 格；幫助與回饋左右 3 格
 
-換掉檔案、測試通過後，再套用一次。要改按鈕的數量或排法時，`TABS` 要一起改。
+換掉檔案、測試通過後，再套用一次。要改按鈕的數量或排法時，`TABS` 要一起改；改按鈕文字時，`source.html` 也要改。
 
 ## 預留頁做好之後
 
 直接換掉 `frontend/<頁面>/index.html`，不用重新套用選單。
+
+## 配色
+
+選單和活動卡片（`backend/webhook/activity_flex.py`）用同一組顏色，改的時候兩邊一起改。活動網頁目前還是黑白灰，沒有套用。
+
+| 用途 | 顏色 |
+| --- | --- |
+| 深藍：主按鈕、目前分頁、日期 | `#1B2D4F` |
+| 米白：選單底、日期封面、標籤底 | `#EBE0CC` |
+| 暖白：卡片底、選單按鈕底 | `#FFFDF9` |
+| 框線（只有選單） | `#DCCEB5` |
+| 文字／次要文字 | `#1B2438`／`#696A70` |
+
+- 綠色 `#3E6A36` 只用在「開放報名」。
+- 標籤一律米白底，前面的小圓點沿用活動網頁五大區的顏色。
+- 活動沒有海報，或海報是 LINE 不支援的 WebP 時，用米白底的日期封面。
+- LINE 規定卡片圖片最大 1024×1024 px、10 MB；爬蟲目前沒有縮圖，超過時可能顯示不出來，會看到米白底色。
