@@ -77,8 +77,13 @@
   .ok:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
   .form-head{display:flex;align-items:center;gap:10px}
   .form-head .sub{flex:1;margin:0}
-  .ok-all{all:unset;cursor:pointer;flex:none;font-size:12px;font-weight:500;padding:6px 12px;border-radius:999px;border:1px solid var(--chip-line);color:var(--text)}
-  .ok-all:disabled{cursor:default;color:var(--muted);opacity:.6}
+  /* 全部確認：三狀態勾選框（都沒勾 ☐／勾了一部分 ⊟／全部勾 ☑） */
+  .ok-all{all:unset;cursor:pointer;flex:none;display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--text)}
+  .ok-all::before{content:"";width:15px;height:15px;box-sizing:border-box;border:1.5px solid var(--muted);border-radius:3px;display:grid;place-items:center;font-size:11px;line-height:1;color:var(--card)}
+  .ok-all[aria-checked="mixed"]::before{content:"–";background:var(--text);border-color:var(--text);font-weight:700}
+  .ok-all[aria-checked="true"]::before{content:"✓";background:var(--text);border-color:var(--text)}
+  .ok-all:disabled{cursor:default;opacity:.5}
+  .ok-all:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
   .hint{font-size:12px;color:var(--muted);margin:0}
   input[type=text],input[type=url],input[type=email],input[type=number],input[type=datetime-local],select,textarea{
     width:100%;font:inherit;font-size:15px;color:var(--text);background:var(--card);
@@ -207,7 +212,7 @@
       <h2>檢查表單 <span class="cnt" id="todoCnt"></span></h2>
       <div class="form-head">
         <p class="sub">紅框部分是 AI 幫你填的，看過沒問題就勾「確認？」，改過也會自動確認。<b>*</b> 是必填。</p>
-        <button class="ok-all" id="okAll" type="button">全部確認</button>
+        <button class="ok-all" id="okAll" type="button" role="checkbox" aria-checked="false">全部確認</button>
       </div>
       <div id="form"></div>
       <details>
@@ -373,7 +378,9 @@
     const now = JSON.stringify(draft(), null, 2);
     const dirty = savedDraft !== null && now !== savedDraft;
     $("#todoCnt").textContent = unconfirmed ? `還有 ${unconfirmed} 欄沒確認` : "全部確認完成";
-    $("#okAll").disabled = submitted || unconfirmed === 0;
+    const aiCount = FIELDS.filter(f => state[f.key].src).length;
+    $("#okAll").setAttribute("aria-checked", unconfirmed === 0 ? "true" : unconfirmed === aiCount ? "false" : "mixed");
+    $("#okAll").disabled = submitted || aiCount === 0;
     $("#preview").textContent = now;
     const next = $("#next"), submit = $("#submit");
     if (submitted){
@@ -459,7 +466,12 @@
     toast(first ? "已存成草稿，確認沒問題就按「確定送出」" : "草稿已更新");
   });
 
-  $("#okAll").addEventListener("click", () => { FIELDS.forEach(f => confirm(f.key)); render(); });
+  // 全部勾了 → 全部取消；其他狀態 → 全部勾
+  $("#okAll").addEventListener("click", () => {
+    const all = $("#okAll").getAttribute("aria-checked") === "true";
+    FIELDS.forEach(f => { if (all){ if (state[f.key].src) state[f.key].confirmed = false; } else confirm(f.key); });
+    render();
+  });
 
   // 步驟 4：確定送出，交給 FomoLess 團隊審核（假的，之後改呼叫投稿 API）
   $("#submit").addEventListener("click", () => {
