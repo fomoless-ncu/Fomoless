@@ -623,10 +623,11 @@ def test_menu_and_quick_reply_texts_answer_without_ai(local_services, monkeypatc
     local_services["azure"].assert_not_called()
 
 
-def test_all_activities_replies_with_website_card(local_services, monkeypatch):
+@pytest.mark.parametrize("text", ["所有活動", "所有活動？", "所有活動 ?"])
+def test_all_activities_replies_with_website_card(local_services, monkeypatch, text):
     monkeypatch.setattr(app, "FRONTEND_URL", "https://example.cloudfront.net")
 
-    assert app.handler(signed_event("所有活動"), None)["statusCode"] == 200
+    assert app.handler(signed_event(text), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     message = request.messages[0].to_dict()
     assert message["type"] == "flex"
