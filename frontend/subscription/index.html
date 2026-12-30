@@ -65,11 +65,11 @@
   section>h2 .cnt{font-size:12px;color:var(--muted);font-weight:400}
   .group{display:flex;flex-direction:column;gap:8px}
   .glabel{font-size:12px;font-weight:500;color:var(--muted);display:flex;gap:8px;align-items:center}
-  /* 全選：三狀態勾選框（都沒選 ☐／選了一部分 ⊟／全選 ☑），顏色跟著大區 */
+  /* 全選：三狀態勾選框（都沒選 ☐／選了一部分 ⊟／全選 ☑），黑白、跟投稿表單一致 */
   .glabel button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text)}
   .glabel button::before{content:"";width:14px;height:14px;box-sizing:border-box;border:1.5px solid var(--muted);border-radius:3px;display:grid;place-items:center;font-size:10px;line-height:1;color:var(--card)}
-  .glabel button[aria-checked="mixed"]::before{content:"–";background:var(--c);border-color:var(--c);font-weight:700}
-  .glabel button[aria-checked="true"]::before{content:"✓";background:var(--c);border-color:var(--c)}
+  .glabel button[aria-checked="mixed"]::before{content:"–";background:var(--text);border-color:var(--text);font-weight:700}
+  .glabel button[aria-checked="true"]::before{content:"✓";background:var(--text);border-color:var(--text)}
   .glabel button:focus-visible{outline:2px solid var(--muted);outline-offset:2px;border-radius:2px}
   .chips{display:flex;flex-wrap:wrap;gap:10px}
   .chip{appearance:none;border:1px solid var(--chip-line);background:var(--chip-bg);color:var(--text);
