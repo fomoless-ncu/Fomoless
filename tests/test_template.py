@@ -156,7 +156,7 @@ def test_ingest_uses_shared_layer_built_by_makefile(resources):
     layer = resources["SharedPythonLayer"]
     assert layer["Metadata"] == {"BuildMethod": "makefile", "BuildArchitecture": "arm64"}
     assert layer["Properties"]["ContentUri"] == "shared/"
-    makefile = (TEMPLATE.parent / "shared" / "Makefile").read_text()
+    makefile = (TEMPLATE.parent / "shared" / "Makefile").read_text(encoding="utf-8")
     assert "build-SharedPythonLayer:" in makefile
 
 
