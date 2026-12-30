@@ -64,6 +64,7 @@
 
   /* 欄位 */
   .field{display:flex;flex-direction:column;gap:6px;border-radius:12px;padding:10px;margin:0 -10px;transition:background .2s}
+  #form{display:flex;flex-direction:column;gap:8px}  /* 一欄一列，紅框之間留空隙 */
   .field.ai{background:var(--ai-bg);box-shadow:inset 0 0 0 1.5px var(--ai)}
   .lab{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;flex-wrap:wrap}
   .lab .req{color:var(--warn)}
@@ -148,7 +149,7 @@
     transition:opacity .2s,transform .2s;box-shadow:0 6px 20px rgba(0,0,0,.15)}
   .toast.show{opacity:1;transform:translate(-50%,0)}
   @media (prefers-reduced-motion:reduce){.toast,.field{transition:none}}
-  /* 電腦（760px 以上）：寬版。步驟 1 文案在左、海報在右；步驟 2 表單兩欄，長欄位佔整排；按鈕靠右 */
+  /* 電腦（760px 以上）：寬版。步驟 1 文案、海報上下排；步驟 2 表單一欄一列；按鈕靠右 */
   @media (min-width:760px){
     body{background:var(--card)}
     .app{max-width:none}
@@ -156,8 +157,6 @@
     main{width:100%;max-width:960px;margin:0 auto;padding:28px 32px 130px}
     #copy{min-height:200px}
     #demo{width:auto;align-self:flex-start;padding-inline:24px}
-    #form{display:grid;grid-template-columns:1fr 1fr;gap:6px 40px;align-items:stretch}  /* 同一排的框一樣高 */
-    #form>[data-key="title"],#form>[data-key="tags"],#form>[data-key="learning_passport_hours"],#form>[data-key="description"],#form>[data-key="contact_email"]{grid-column:1/-1}
     .bar>div{max-width:960px;flex-direction:row;align-items:center;justify-content:flex-end;padding-inline:32px;gap:16px}
     .bar .left{text-align:right;flex:1}
     .bar .btns .btn{width:auto;flex:0 0 200px}
