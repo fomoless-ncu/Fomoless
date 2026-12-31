@@ -38,7 +38,6 @@
   }
   :root[data-theme="dark"] .btn.primary{color:var(--bg)}
   :root[data-theme="dark"] .toast{color:var(--bg)}
-  :root[data-theme="dark"] .bar{background:linear-gradient(to top,var(--card) 70%,rgba(28,29,32,0))}
   *{box-sizing:border-box}
   html,body{margin:0}
   body{background:var(--bg);color:var(--text);
@@ -46,7 +45,24 @@
     -webkit-font-smoothing:antialiased}
   .app{max-width:480px;margin:0 auto;min-height:100vh;background:var(--card);display:flex;flex-direction:column}
   header.top{position:sticky;top:0;z-index:2;background:var(--card);border-bottom:1px solid var(--line);
-    padding:14px 16px;font-weight:700;font-size:16px;display:flex;justify-content:space-between;align-items:center}
+    padding:8px 10px;display:flex;justify-content:space-between;align-items:center}
+  /* 選單和活動頁相同（events/index.html 的 .topnav） */
+  .brand{font-family:"Inter","Noto Sans TC",system-ui,sans-serif;font-weight:600;letter-spacing:-.02em;font-size:15px;padding-left:6px}
+  .top .right{display:flex;align-items:center;gap:4px}
+  .icons{display:flex;gap:2px}
+  .ib{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:var(--muted);text-decoration:none}
+  .ib[aria-current="page"]{color:var(--text);background:var(--format-bg)}
+  .ib:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
+  .ib svg{width:20px;height:20px}
+  .ib:has(span){width:auto;display:inline-flex;gap:4px;padding:0 8px;font-size:13px;white-space:nowrap}
+  .ib:has(span) svg{width:18px;height:18px}
+  @media (max-width:430px){
+    header.top{padding-inline:8px}
+    .ib{width:32px}
+    .ib:has(span){padding:0 5px;gap:3px;font-size:12px}
+    .ib:has(span) svg{width:16px;height:16px}
+    .top .right{gap:2px}
+  }
   .theme{all:unset;cursor:pointer;height:32px;width:32px;justify-content:center;border-radius:8px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;border:1px solid var(--line)}
   .theme:focus-visible{outline:2px solid var(--muted)}
   .theme svg{width:16px;height:16px}
@@ -65,7 +81,7 @@
   #form{display:flex;flex-direction:column;gap:8px}  /* 一欄一列，紅框之間留空隙 */
   .field.ai{background:var(--ai-bg);box-shadow:inset 0 0 0 1.5px var(--ai)}
   .lab{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;flex-wrap:wrap}
-  .lab .req{color:var(--warn)}
+  .req{color:var(--warn)}
   .src{font-size:11px;font-weight:500;border-radius:999px;padding:2px 8px;border:1px solid var(--chip-line);color:var(--muted)}
   .field.ai .src{border-color:transparent;background:var(--card);color:var(--ai)}
   .ok{all:unset;cursor:pointer;margin-left:auto;display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ai)}
@@ -87,6 +103,8 @@
   input[type=text],input[type=url],input[type=email],input[type=number],input[type=datetime-local],select,textarea{
     width:100%;font:inherit;font-size:15px;color:var(--text);background:var(--card);
     border:1px solid var(--chip-line);border-radius:10px;padding:10px 12px;min-height:44px}
+  select{appearance:none;padding-right:40px;background-repeat:no-repeat;background-position:right 14px center;background-size:16px;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23808489' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")}
   textarea{min-height:110px;resize:vertical;line-height:1.6}
   input:focus,select:focus,textarea:focus{outline:none}
   input:focus,select:focus,textarea:focus{border-color:var(--text)}
@@ -143,9 +161,10 @@
   .add:disabled{opacity:.4;cursor:default}
 
   .bar{position:fixed;left:0;right:0;bottom:0;z-index:3;display:flex;justify-content:center;
-    background:linear-gradient(to top,var(--card) 70%,rgba(255,255,255,0))}
+    background:var(--card);border-top:1px solid var(--line)}
   .bar>div{width:100%;max-width:480px;display:flex;flex-direction:column;gap:6px;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
   .bar .left{font-size:12px;color:var(--muted);text-align:center}
+  .bar .left .add{font-size:inherit}
   .btns{display:flex;gap:10px}
   .btns .btn{flex:1}
   .btn.done:disabled{opacity:1;color:var(--muted)}
@@ -176,8 +195,16 @@
 </head>
 <body>
 <div class="app">
-  <header class="top">FomoLess
-    <button class="theme" id="theme" type="button"></button>
+  <header class="top">
+    <span class="brand">FomoLess</span>
+    <div class="right"><nav class="icons" aria-label="主選單">
+      <a class="ib" href="../subscription/index.html" aria-label="我的標籤"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c1.2-3.6 4-5.5 7-5.5s5.8 1.9 7 5.5"/></svg></a>
+      <a class="ib" href="../events/index.html#cal" aria-label="行事曆"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></a>
+      <a class="ib" href="../events/index.html#search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><span>我要找活動</span></a>
+      <a class="ib" href="index.html" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2h5c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></svg><span>我要辦活動</span></a>
+    </nav>
+      <button class="theme" id="theme" type="button"></button>
+    </div>
   </header>
   <main>
     <div>
@@ -219,10 +246,11 @@
     <section id="step2" hidden>
       <button class="add back" id="back" type="button">回上一步改文案</button>
       <h2>檢查表單 <span class="cnt" id="todoCnt"></span></h2>
-      <div class="form-head">
-        <p class="sub">紅框部分是 AI 幫你填的，看過沒問題就勾「確認？」，改過也會自動確認。<b>*</b> 是必填。</p>
+      <div class="form-head" id="aiHead">
+        <p class="sub">紅框部分是 AI 幫你填的，看過沒問題就勾「確認？」，改過也會自動確認。</p>
         <button class="ok-all" id="okAll" type="button" role="checkbox" aria-checked="false">全部確認</button>
       </div>
+      <p class="sub"><span class="req">*</span> 是必填。</p>
       <div id="notices"></div>
       <div id="form"></div>
       <div id="posterSlot"></div>
@@ -230,7 +258,7 @@
     </section>
   </main>
   <div class="bar"><div>
-    <div class="left" id="left"></div>
+    <div class="left"><span id="left"></span> <button class="add" id="jump" type="button" hidden>帶我去填</button></div>
     <div class="btns">
       <button class="btn primary" id="next" type="button" disabled>AI 預填表單</button>
       <button class="btn primary" id="submit" type="button" hidden>確定送出</button>
@@ -436,20 +464,21 @@
   // 和後端相同的檢查，先在頁面擋；後端仍會用 Event 再驗證一次
   function todo(){
     const items = [];
+    const add = (key, text) => items.push({key, text});
     for (const f of FIELDS){
       const s = state[f.key], v = s.value;
-      if (f.required && !String(v ?? "").trim()) items.push(`${f.label}還沒填`);
-      else if (s.ai && !s.confirmed && (f.required || s.warn)) items.push(`${f.label}還沒確認`);
-      else if (f.type === "email" && v && !EMAIL_RE.test(v.trim())) items.push(`${f.label}格式不對`);
-      else if (f.type === "url" && v && !isWebUrl(v.trim())) items.push(`${f.label}要是 http 或 https 網址`);
-      else if (f.max && v.length > f.max) items.push(`${f.label}最多 ${f.max} 字`);
-      else if (f.type === "hours" && v.some(h => !(h.hours > 0 && h.hours <= 100))) items.push(`${f.label}要大於 0、不超過 100`);
+      if (f.required && !String(v ?? "").trim()) add(f.key, `${f.label}還沒填`);
+      else if (s.ai && !s.confirmed && (f.required || s.warn)) add(f.key, `${f.label}還沒確認`);
+      else if (f.type === "email" && v && !EMAIL_RE.test(v.trim())) add(f.key, `${f.label}格式不對`);
+      else if (f.type === "url" && v && !isWebUrl(v.trim())) add(f.key, `${f.label}要是 http 或 https 網址`);
+      else if (f.max && v.length > f.max) add(f.key, `${f.label}最多 ${f.max} 字`);
+      else if (f.type === "hours" && v.some(h => !(h.hours > 0 && h.hours <= 100))) add(f.key, `${f.label}要大於 0、不超過 100`);
     }
     const start = state.start_at.value, end = state.end_at.value;
     // 進行中的活動可以投稿：有結束時間就看結束時間
-    if ((end || start) && new Date(taipei(end || start)) <= new Date()) items.push(`${end ? "結束" : "開始"}時間已經過了`);
-    if (start && end && end < start) items.push("結束時間早於開始時間");
-    if (allTags().length > MAX_TAGS) items.push(`標籤加上學習護照類別最多 ${MAX_TAGS} 個`);
+    if ((end || start) && new Date(taipei(end || start)) <= new Date()) add(end ? "end_at" : "start_at", `${end ? "結束" : "開始"}時間已經過了`);
+    if (start && end && end < start) add("end_at", "結束時間早於開始時間");
+    if (allTags().length > MAX_TAGS) add("tags", `標籤加上學習護照類別最多 ${MAX_TAGS} 個`);
     return items;
   }
 
@@ -467,6 +496,8 @@
   const snapshot = () => JSON.stringify({...draft(), poster_key: null});
 
   // 重畫會換掉所有元素，把焦點還給原本的控制項，鍵盤操作才不會中斷
+  // 活動說明依內容長高，不用在小框裡捲動
+  function grow(el){ el.style.height = "auto"; el.style.height = `${el.scrollHeight + 2}px`; }
   function render(){
     const el = document.activeElement;
     let selector = null;
@@ -476,8 +507,9 @@
     }
     $("#form").innerHTML = FIELDS.map(fieldHTML).join("");
     const rejection = editable() && reviewNote ? [`${status === "rejected" ? "沒有通過審核，原因" : "上次退回的原因"}：${reviewNote}`] : [];
-    $("#notices").innerHTML = [...rejection, ...notices].map(n => `<p class="hint warn">${esc(n)}</p>`).join("")
+    $("#notices").innerHTML = [...rejection, ...(editable() ? notices : [])].map(n => `<p class="hint warn">${esc(n)}</p>`).join("")
       + (aiFailed && editable() ? `<button type="button" class="add" id="retry">再試一次</button>` : "");
+    document.querySelectorAll("#form textarea").forEach(grow);
     if (locked()) lockForm();
     const next = selector && $("#form").querySelector(selector);
     if (next) next.focus({preventScroll: true});
@@ -557,7 +589,8 @@
       submit.classList.add("done");
       $("#left").textContent = text();
       if (eventId) $("#left").insertAdjacentHTML("beforeend", ` <a class="add" href="../events/index.html#event/${encodeURIComponent(eventId)}">打開活動頁</a>`);
-      $("#okAll").disabled = true;
+      $("#jump").hidden = true;
+      $("#aiHead").hidden = true;
       $("#todoCnt").textContent = "";
       return;
     }
@@ -565,10 +598,12 @@
     const ai = FIELDS.filter(f => state[f.key].ai), pending = ai.filter(f => !state[f.key].confirmed);
     const dirty = savedDraft !== null && (posterChanged || snapshot() !== savedDraft);
     $("#todoCnt").textContent = pending.length ? `還有 ${pending.length} 欄沒確認` : ai.length ? "全部確認完成" : "";
-    $("#okAll").hidden = ai.length === 0;
+    $("#aiHead").hidden = ai.length === 0;   // 重新整理後的草稿沒有紅框
     $("#okAll").setAttribute("aria-checked", pending.length === 0 ? "true" : pending.length === ai.length ? "false" : "mixed");
     $("#okAll").disabled = busy;
-    const problem = serverError || (t.length ? `還不能存：${t.join("、")}` : "");
+    const left = new Set(t.map(x => x.key)).size;
+    const problem = serverError || (t.length ? `${left > 1 ? `還差 ${left} 欄，` : ""}${t[0].text}` : "");
+    $("#jump").hidden = Boolean(serverError) || !t.length;
     submit.classList.remove("done"); submit.textContent = "確定送出";
     next.hidden = false;
     if (savedDraft === null){
@@ -617,6 +652,7 @@
   function canPrefill(){ return Boolean($("#copy").value.trim()); }
   function step1Bar(){
     keepWork();
+    $("#jump").hidden = true;
     $("#manual").textContent = hasForm() ? "不重新預填，回到剛剛的表單" : "不用 AI，直接自己填表單";
     const ready = canPrefill() && !busy;
     $("#next").textContent = "AI 預填表單"; $("#next").disabled = !ready; $("#next").hidden = false;
@@ -727,6 +763,14 @@
     });
   });
 
+  $("#jump").addEventListener("click", () => {
+    const [first] = todo();
+    const field = first && $(`#form [data-key="${first.key}"]`);
+    if (!field) return;
+    field.scrollIntoView({block: "center"});
+    const target = field.querySelector("input, select, textarea, button");
+    if (target) target.focus({preventScroll: true});
+  });
   $("#back").addEventListener("click", () => {
     if (busy) return;
     changed();
@@ -824,6 +868,7 @@
     if (t.dataset.in) state[key].value = t.value;
     else state[key].value[+t.dataset.h].hours = Number(t.value);
     changed(); confirm(key);
+    if (t.tagName === "TEXTAREA") grow(t);
     // 不重畫，避免輸入時游標跳掉
     const field = t.closest(".field"), ok = field.querySelector(".ok");
     field.classList.remove("ai");
@@ -865,6 +910,9 @@
     applyTheme(theme);
   });
 
+  // 範例文案只給本機和 dev 示範用
+  const {stage} = window.FOMOLESS_CONFIG || {};
+  $("#demo").hidden = Boolean(stage) && stage !== "dev";
   step1Bar();
   resume();
 })();
