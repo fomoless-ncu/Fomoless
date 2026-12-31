@@ -854,9 +854,9 @@ Resources:
               Effect: Allow
               Action: [s3:GetObject, s3:PutObject]
               Resource: !Sub ${SubmissionBucket.Arn}/uploads/*
-            - Sid: KeepDraftPosters
+            - Sid: KeepDraftPosters    # GetObject 是給投稿頁顯示海報的短期網址用的
               Effect: Allow
-              Action: [s3:PutObject]
+              Action: [s3:GetObject, s3:PutObject]
               Resource: !Sub ${SubmissionBucket.Arn}/posters/*
         - SSMParameterReadPolicy:
             ParameterName: !Sub fomoless/${Stage}/azure-openai-api-key

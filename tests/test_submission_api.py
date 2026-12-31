@@ -389,6 +389,18 @@ def test_poster_cannot_be_swapped_after_saving(aws):
     assert call("PUT /submissions/{submission_id}", draft(None), **mine)[1]["poster_key"] is None
 
 
+def test_saved_poster_can_be_viewed_replaced_and_removed(aws):
+    mine = create(poster_key=upload_poster())
+    first = call("GET /submissions/{submission_id}", **mine)[1]
+    assert first["poster_key"] in first["poster_url"] and "X-Amz-Expires=600" in first["poster_url"]
+
+    status, body = call("PUT /submissions/{submission_id}", draft(upload_poster()), **mine)
+    assert status == 200 and body["poster_key"] not in (None, first["poster_key"])
+
+    assert call("PUT /submissions/{submission_id}", draft(None), **mine)[1]["poster_key"] is None
+    assert call("GET /submissions/{submission_id}", **mine)[1]["poster_url"] is None
+
+
 def test_updating_poster_repeatedly_is_limited(aws, monkeypatch):
     uploaded, mine = upload_poster(), create()
     monkeypatch.setattr(submission_api, "CLIENT_DAILY_LIMIT", 2)

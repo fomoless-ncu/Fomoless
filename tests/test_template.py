@@ -234,6 +234,7 @@ def test_submission_api_cannot_touch_events_table(resources):
         {"Fn::Sub": "${SubmissionBucket.Arn}/posters/*"},
     ]
     assert not any("Delete" in a or "*" in a for s in inline["Statement"] for a in s["Action"])
+    assert "s3:GetObject" in inline["Statement"][2]["Action"]  # 少了它，海報的短期網址會回 403
     assert [p["SSMParameterReadPolicy"]["ParameterName"]["Fn::Sub"] for p in ssm] == [
         "fomoless/${Stage}/azure-openai-api-key",
         "fomoless/${Stage}/gemini-api-key",

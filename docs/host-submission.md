@@ -40,7 +40,7 @@ AI 讀取失敗時，主辦方可以自己填，文案仍會放進活動說明�
 | `POST /submissions/poster-url` | `{ content_type }` | `poster_key`、`url`、`fields`：用 `multipart/form-data` 直接傳到 S3，5 分鐘內有效，上限 10 MB |
 | `POST /submissions/prefill` | `{ copy }`，最多 3000 字 | `fields`、`warnings` |
 | `POST /submissions` | `{ event, submitter_email, poster_key? }` | `submission_id`、`edit_token`、`poster_key` |
-| `GET /submissions/{submission_id}` | 標頭 `X-Edit-Token` | 草稿與審核狀態；核准後多一個 `event_id`，可以連到活動頁 |
+| `GET /submissions/{submission_id}` | 標頭 `X-Edit-Token` | 草稿與審核狀態；`poster_url` 是已存海報的網址，10 分鐘內有效；核准後多一個 `event_id`，可以連到活動頁 |
 | `PUT /submissions/{submission_id}` | 同建立草稿，加上標頭；草稿和被退回的投稿可以改，改完回到草稿 | 更新後的狀態 |
 | `POST /submissions/{submission_id}/submit` | 標頭 `X-Edit-Token` | 送審；重複呼叫沒關係 |
 

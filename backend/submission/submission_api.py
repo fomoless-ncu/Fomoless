@@ -48,6 +48,7 @@ logger.setLevel(logging.INFO)
 MAX_COPY_CHARS = 3000  # 文案原文會存成活動說明，和 Event.description 的上限一致
 MAX_TAGS = 10
 UPLOAD_SECONDS = 300
+POSTER_VIEW_SECONDS = 600  # 投稿頁顯示已存海報的網址
 DAILY_LIMITS = {"upload": 200, "prefill": 200, "create": 200, "poster": 200}  # 全站每日上限，控制 AI 與儲存費用
 CLIENT_DAILY_LIMIT = 40  # 每個來源 IP、每種動作；校園網路多人共用 IP，不能太低
 POSTER_KEY = re.compile(r"^uploads/[0-9a-f]{32}\.(?:jpg|png|webp)$")
@@ -282,6 +283,14 @@ def update_draft(item: dict, body: dict, client: str, now: datetime) -> dict:
     return {"submission_id": item["submission_id"], "state": "draft", "poster_key": poster_key}
 
 
+def _poster_view_url(key: str) -> str:
+    return _s3().generate_presigned_url(
+        "get_object",
+        Params={"Bucket": os.environ["SUBMISSION_BUCKET"], "Key": key},
+        ExpiresIn=POSTER_VIEW_SECONDS,
+    )
+
+
 def _public_draft(item: dict) -> dict:
     event = Event.from_dynamo_item(item["event"]).model_dump(mode="json", include=set(EDITABLE))
     return {
@@ -290,6 +299,7 @@ def _public_draft(item: dict) -> dict:
         "event": event,
         "submitter_email": item["submitter_email"],
         "poster_key": item.get("poster_key"),
+        "poster_url": _poster_view_url(item["poster_key"]) if item.get("poster_key") else None,
         "review_note": item.get("review_note"),
         "event_id": item["event"]["event_id"] if item["state"] == "approved" else None,  # 發布後才有活動頁
     }
