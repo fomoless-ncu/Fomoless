@@ -1,14 +1,18 @@
 """LB-2：用真實 Portal 樣本與邊界資料檢查活動卡片與文字回覆格式。"""
 
 import json
+from datetime import datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from flex_helpers import texts_in
 
 import app
+import search
 from activity_flex import CREAM, MAX_TITLE_CHARS, OPEN_GREEN, build_activity_reply
 from shared.adapters.portal import from_portal_crawler
+from week import TAIPEI
 
 FIXTURES = sorted((Path(__file__).parent / "fixtures" / "portal").glob("*.json"))
 
@@ -52,6 +56,30 @@ def test_missing_location_and_end_time():
     texts = body_texts(card_of(base_event()))
     assert "11/12（四）09:00" in texts
     assert "地點" not in texts
+
+
+def test_ongoing_event_shows_end_date_instead_of_past_start(monkeypatch):
+    """展覽開始日期已經過了：文字清單、封面、海報旁的日期都改寫到哪一天，不讓學生以為已經結束。"""
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime(2026, 12, 31, 12, 0, tzinfo=TAIPEI)
+    monkeypatch.setattr(search, "datetime", clock)
+    exhibition = base_event(start_at="2026-10-01T09:00:00+08:00", end_at="2027-01-20T17:00:00+08:00", location="圖書館")
+
+    assert app.format_event_line(exhibition) == "• 進行中，到 01-20 17:00 職涯分享｜圖書館"
+    card = card_of(exhibition)
+    assert {"進行中", "到 1/20"} <= set(texts_in(card["hero"]))
+    assert "進行中，到 1/20（三）17:00" in body_texts(card)
+    with_poster = body_texts(card_of(exhibition | {"poster_key": "posters/a.jpg"}, "https://web.example"))
+    assert with_poster[:3] == ["進行中", "到", "1/20"]
+
+    # 今天才開始、還沒開始、沒寫結束時間的活動，照樣顯示開始日期
+    for fields in (
+        {"start_at": "2026-12-31T09:00:00+08:00", "end_at": "2027-01-20T17:00:00+08:00"},
+        {"start_at": "2027-01-02T09:00:00+08:00", "end_at": "2027-01-20T17:00:00+08:00"},
+        {"start_at": "2026-12-30T09:00:00+08:00"},
+    ):
+        event = base_event(**fields)
+        assert "進行中" not in app.format_event_line(event) + "".join(texts_in(card_of(event)))
 
 
 def test_full_capacity_overrides_stale_status():

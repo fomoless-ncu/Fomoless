@@ -28,7 +28,7 @@ from botocore.exceptions import ClientError
 from poster import MAX_POSTER_BYTES, POSTER_TYPES, PosterError, to_jpeg
 from prefill import build_prefill
 from pydantic import ValidationError
-from store import SubmissionError, SubmissionStore
+from store import EDITABLE_STATES, SubmissionError, SubmissionStore
 
 from llm.factory import create_host_extractor
 from shared.models import (
@@ -48,6 +48,7 @@ logger.setLevel(logging.INFO)
 MAX_COPY_CHARS = 3000  # 文案原文會存成活動說明，和 Event.description 的上限一致
 MAX_TAGS = 10
 UPLOAD_SECONDS = 300
+POSTER_VIEW_SECONDS = 600  # 投稿頁顯示已存海報的網址
 DAILY_LIMITS = {"upload": 200, "prefill": 200, "create": 200, "poster": 200}  # 全站每日上限，控制 AI 與儲存費用
 CLIENT_DAILY_LIMIT = 40  # 每個來源 IP、每種動作；校園網路多人共用 IP，不能太低
 POSTER_KEY = re.compile(r"^uploads/[0-9a-f]{32}\.(?:jpg|png|webp)$")
@@ -189,8 +190,9 @@ def prefill(body: dict, client: str, now: datetime) -> dict:
     except Exception as exc:
         logger.warning("Prefill extraction failed: %s", type(exc).__name__)
     result = build_prefill(copy=copy, redacted_copy=redacted, extraction=extraction, today=now.date())
+    result["ai_failed"] = extraction is None
     if extraction is None:
-        result["warnings"].append({"field": None, "message": "AI 這次讀不到文案，請自己填或稍後重試"})
+        result["warnings"].append({"field": None, "message": "AI 這次讀不到文案，可以再試一次，或直接自己填"})
     logger.info("Prefill done: fields=%d ai=%s", len(result["fields"]), extraction is not None)
     return result
 
@@ -273,13 +275,21 @@ def create_draft(body: dict, client: str, now: datetime) -> dict:
 
 
 def update_draft(item: dict, body: dict, client: str, now: datetime) -> dict:
-    if item["state"] != "draft":
+    if item["state"] not in EDITABLE_STATES:
         raise SubmissionError(409, "invalid_state", "已經送出審核，不能再修改")
     event, email = _parse_draft(body, item["event"]["event_id"], now)
     current = item.get("poster_key")
     poster_key = _keep_poster(_poster_key(body, current), client, now, current)
     _store().update(item, event, email, poster_key, now)
     return {"submission_id": item["submission_id"], "state": "draft", "poster_key": poster_key}
+
+
+def _poster_view_url(key: str) -> str:
+    return _s3().generate_presigned_url(
+        "get_object",
+        Params={"Bucket": os.environ["SUBMISSION_BUCKET"], "Key": key},
+        ExpiresIn=POSTER_VIEW_SECONDS,
+    )
 
 
 def _public_draft(item: dict) -> dict:
@@ -290,7 +300,9 @@ def _public_draft(item: dict) -> dict:
         "event": event,
         "submitter_email": item["submitter_email"],
         "poster_key": item.get("poster_key"),
+        "poster_url": _poster_view_url(item["poster_key"]) if item.get("poster_key") else None,
         "review_note": item.get("review_note"),
+        "event_id": item["event"]["event_id"] if item["state"] == "approved" else None,  # 發布後才有活動頁
     }
 
 

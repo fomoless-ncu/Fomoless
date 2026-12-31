@@ -9,7 +9,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 from linebot.v3.messaging import FlexContainer, FlexMessage, TextMessage
 
-from search import count_matched_tags
+from search import count_matched_tags, is_ongoing
 from shared.models import TAG_CATALOG, Category
 
 # 配色跟 rich menu 圖片（scripts/rich_menu/source.html）一致，說明見 docs/rich-menu.md
@@ -102,6 +102,8 @@ def _session_time(session: dict) -> str:
         end = datetime.fromisoformat(session["end_at"]) if session.get("end_at") else None
     except (TypeError, ValueError):
         end = None
+    if end is not None and is_ongoing(session):
+        return f"進行中，到 {end.month}/{end.day}（{WEEKDAYS[end.weekday()]}）{end:%H:%M}"
     text = f"{start.month}/{start.day}（{WEEKDAYS[start.weekday()]}）{start:%H:%M}"
     if end is None:
         return text
@@ -208,17 +210,25 @@ def _poster_url(sessions: list[dict], frontend_url: str) -> str | None:
     return None
 
 
+def _ongoing_until(session: dict) -> str | None:
+    """進行中的活動到哪一天，例如「1/20」；不是進行中就回傳 None。"""
+    if not is_ongoing(session):
+        return None
+    end = datetime.fromisoformat(session["end_at"])
+    return f"{end.month}/{end.day}"
+
+
 def _date_cover(session: dict, kind: str) -> dict:
-    """沒有海報時的封面：米白底、大字日期、活動形式與主辦單位。"""
-    start = _start(session)
-    date = f"{start.month}/{start.day}" if start else "日期待確認"
+    """沒有海報時的封面：米白底、大字日期（進行中的活動寫「進行中」）、活動形式與主辦單位。"""
+    start, until = _start(session), _ongoing_until(session)
+    date = "進行中" if until else f"{start.month}/{start.day}" if start else "日期待確認"
     top = [_text(kind, size="xs", color=NAVY, wrap=False, flex=0)]
     if host := session.get("host"):
         top.append(_text(clip(host, MAX_COVER_CHARS), size="xs", color=NAVY, wrap=False, align="end"))
     bottom = [_text(date, size="52px" if start else "xl", color=NAVY, wrap=False)]
     if start:
-        weekday = f"週{WEEKDAYS[start.weekday()]}"
-        bottom.append(_text(weekday, color=NAVY, wrap=False, flex=0, gravity="bottom"))
+        note = f"到 {until}" if until else f"週{WEEKDAYS[start.weekday()]}"
+        bottom.append(_text(note, color=NAVY, wrap=False, flex=0, gravity="bottom"))
     return {
         "type": "box",
         "layout": "vertical",
@@ -233,9 +243,11 @@ def _date_cover(session: dict, kind: str) -> dict:
     }
 
 
-def _date_block(start: datetime) -> dict:
-    """有海報時放在標題左邊的日期方塊。"""
+def _date_block(start: datetime, until: str | None) -> dict:
+    """有海報時放在標題左邊的日期方塊；until 有值（進行中的活動）時改寫到哪一天。"""
     lines = [(f"{start.month} 月", "xxs"), (str(start.day), "xl"), (f"週{WEEKDAYS[start.weekday()]}", "xxs")]
+    if until:
+        lines = [("進行中", "xxs"), ("到", "xxs"), (until, "sm")]  # 方塊很窄，日期用小字才放得下「12/31」
     return {
         "type": "box",
         "layout": "vertical",
@@ -298,7 +310,7 @@ def _activity_card(sessions: list[dict], tags: Sequence[str] = (), frontend_url:
         }
         if url:
             hero["action"] = {"type": "uri", "label": "查看活動", "uri": url}
-        heading = [_date_block(start), title] if start else [title]
+        heading = [_date_block(start, _ongoing_until(first)), title] if start else [title]
         details = [{"type": "box", "layout": "horizontal", "spacing": "md", "contents": heading}]
     else:
         kind = next((tag for tag in shown_tags if TAG_CATALOG[tag] is Category.FORMAT), None)

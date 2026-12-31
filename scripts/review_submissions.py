@@ -2,8 +2,8 @@
 
     python scripts/review_submissions.py list
     python scripts/review_submissions.py show <submission_id>
-    python scripts/review_submissions.py approve <submission_id>
-    python scripts/review_submissions.py reject <submission_id> --reason "時間不完整"
+    python scripts/review_submissions.py approve <submission_id> --version <show 印出的版本>
+    python scripts/review_submissions.py reject <submission_id> --version <版本> --reason "時間不完整"
 
 預設操作 dev，正式環境加 --stage prod。審核完要自己寄信通知投稿者，指令會印出 email。
 """
@@ -63,6 +63,9 @@ def copy_poster(s3, item: dict, outputs: dict[str, str]) -> str | None:
 
 def show(item: dict, s3, outputs: dict[str, str]) -> None:
     print(f"編號　　{item['submission_id']}\n狀態　　{item['state']}\n投稿者　{printable(item['submitter_email'])}")
+    print(f"版本　　{item.get('version', '還沒送審')}")
+    if item.get("review_note"):
+        print(f"上次退回原因　{printable(item['review_note'])}")
     event = Event.from_dynamo_item(item["event"])
     hidden = {
         "event_id",
@@ -91,15 +94,20 @@ def run(args: argparse.Namespace, store: SubmissionStore, s3, outputs: dict[str,
     if args.command == "list":
         items = store.list_submitted()
         for item in items:
-            print(f"{item['submission_id']}  {item['event']['start_at'][:16]}  {printable(item['event']['title'])}")
+            again = "（重新送審）" if item.get("review_note") else ""
+            title = printable(item["event"]["title"])
+            print(f"{item['submission_id']}  {item['event']['start_at'][:16]}  {title}{again}")
         print(f"共 {len(items)} 份待審核")
         return
     item = store.get(args.submission_id)
     if args.command == "show":
         show(item, s3, outputs)
-    elif args.command == "approve":
-        if item["state"] != "submitted":
-            raise SubmissionError(409, "invalid_state", f"這份投稿是 {item['state']}，不是待審核")
+        return
+    if item["state"] != "submitted":
+        raise SubmissionError(409, "invalid_state", f"這份投稿是 {item['state']}，不是待審核")
+    if item["version"] != args.version:
+        raise SubmissionError(409, "stale_version", "主辦方重新送審過，內容可能不同，請先用 show 再看一次")
+    if args.command == "approve":
         event = store.approve(
             item,
             outputs["EventsTableName"],
@@ -121,6 +129,8 @@ def main() -> None:
     for name in ("show", "approve", "reject"):
         command = commands.add_parser(name)
         command.add_argument("submission_id")
+        if name != "show":
+            command.add_argument("--version", required=True, help="show 印出的版本，確認審核的是看過的內容")
         if name == "reject":
             command.add_argument("--reason", required=True)
     args = parser.parse_args()
