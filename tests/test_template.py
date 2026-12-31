@@ -21,6 +21,19 @@ def resources():
     return load(str(TEMPLATE))["Resources"]
 
 
+def test_webhook_timeout_covers_every_wait(resources):
+    """載入動畫、Jev、LLM 都等到逾時，仍要留時間查資料和回覆；動畫要撐到 Lambda 結束。"""
+    import app
+    from llm.factory import QUERY_TIMEOUT_SECONDS
+    from llm.jev_router import DEFAULT_TIMEOUT_SECONDS
+
+    webhook = resources["LineWebhookFunction"]["Properties"]
+    limit = webhook.get("Timeout") or load(str(TEMPLATE))["Globals"]["Function"]["Timeout"]
+    assert limit - 3 >= app.LOADING_TIMEOUT_SECONDS + DEFAULT_TIMEOUT_SECONDS + QUERY_TIMEOUT_SECONDS
+    assert limit <= app.LOADING_SECONDS
+    assert app.LOADING_SECONDS % 5 == 0  # LINE 規定要是 5 的倍數
+
+
 def test_webhook_layer_makes_tag_catalog_importable(resources, tmp_path):
     webhook = resources["LineWebhookFunction"]["Properties"]
     layer_ref = webhook["Layers"][0]["Ref"]
