@@ -354,7 +354,8 @@
   const WORK_KEY = "fomoless-host-work";     // 還沒存的內容，重新整理或 LINE 關掉頁面後接著填
   const WORK_DAYS = 7;                       // 裡面有 email，不在別人也會用的電腦上留太久
   const DRAFT_KEY = "fomoless-host-draft";   // {id, token}：目前這份，重新整理後可以接著改
-  const MINE_KEY = "fomoless-host-mine";     // [{id, token, title, state}]：這個瀏覽器投過的活動，新的在前
+  const MINE_KEY = "fomoless-host-mine";     // [{id, token, title, state, at}]：這個瀏覽器投過的活動，新的在前
+  const MINE_DAYS = 30;                      // 太久沒打開就忘掉，權杖不在共用電腦上一直留著；用專屬連結還是能回來
   const MAX_MINE = 20;
 
   class ApiError extends Error {
@@ -432,15 +433,18 @@
 
   // ---- 投過的活動 ----
   const STATE_LABELS = {draft: "草稿", submitted: "審核中", approved: "已發布", rejected: "退回，可以修改"};
-  const readMine = () => { try { return JSON.parse(localStorage.getItem(MINE_KEY)) || []; } catch (e) { return []; } };
+  const readMine = () => {
+    try { return (JSON.parse(localStorage.getItem(MINE_KEY)) || []).filter(m => Date.now() - m.at < MINE_DAYS * 864e5); }
+    catch (e) { return []; }
+  };
   function writeMine(list){
     try { localStorage.setItem(MINE_KEY, JSON.stringify(list.slice(0, MAX_MINE))); } catch (e) {}
     renderMine();
   }
   const forgetMine = id => writeMine(readMine().filter(m => m.id !== id));
   // 已經在清單裡的留在原位，新的放最前面
-  function noteMine({id, token}, title, state){
-    const list = readMine(), entry = {id, token, title, state}, at = list.findIndex(m => m.id === id);
+  function noteMine({id, token}, title, state, opened = Date.now()){
+    const list = readMine(), entry = {id, token, title, state, at: opened}, at = list.findIndex(m => m.id === id);
     if (at < 0) list.unshift(entry); else list[at] = entry;
     writeMine(list);
   }
@@ -452,7 +456,7 @@
       const now = saved && saved.id === m.id;
       return `<li><button type="button" class="open" data-open="${esc(m.id)}" ${now ? "disabled" : ""}>${esc(m.title)}${now ? "（目前這份）" : ""}</button>
         <span class="st ${esc(m.state)}">${esc(STATE_LABELS[m.state])}</span>
-        ${now ? "" : `<button type="button" class="x" data-forget="${esc(m.id)}" aria-label="從清單移除${esc(m.title)}">×</button>`}</li>`;
+        <button type="button" class="x" data-forget="${esc(m.id)}" aria-label="從這台裝置移除${esc(m.title)}">×</button></li>`;
     }).join("");
   }
   // 審核結果會變，展開清單時才去問；過期被刪掉的投稿從清單拿掉
@@ -460,7 +464,7 @@
     await Promise.all(readMine().map(async m => {
       try {
         const found = await api("GET", `/submissions/${m.id}`, null, m.token);
-        noteMine(m, found.event.title, found.state);
+        noteMine(m, found.event.title, found.state, m.at);
       } catch (e) { if (e.status === 404) forgetMine(m.id); }
     }));
   }
@@ -479,7 +483,13 @@
     const found = LINK_RE.exec(location.hash);
     if (!found) return false;
     history.replaceState(null, "", location.pathname + location.search);   // 不留在網址列，截圖或分享頁面才不會外流
-    openDraft({id: found[1], token: found[2]});
+    const [, id, token] = found, known = readMine(), last = readSaved();
+    // 別人可能傳自己的投稿連結來騙人填資料，沒打開過的要先問
+    if (!known.some(m => m.id === id) && !(last && last.id === id)
+        && !window.confirm("要打開這個連結的投稿嗎？傳連結給你的人也看得到你填的內容，確定是自己的投稿再打開。")) return false;
+    // 目前這份如果還沒記進清單（舊版存的），先記下來，不要被連結蓋掉
+    if (last && last.id && last.id !== id && !known.some(m => m.id === last.id)) noteMine(last, "先前的投稿", "draft");
+    openDraft({id, token});
     return true;
   }
 
@@ -1002,7 +1012,9 @@
     if (busy) return;
     const {open, forget} = e.target.dataset;
     if (open) openDraft(readMine().find(m => m.id === open));
-    if (forget && window.confirm("從清單移除後，要有專屬連結才能再打開。確定移除嗎？")) forgetMine(forget);
+    if (!forget || !window.confirm("從這台裝置移除後，要有專屬連結才能再打開。確定移除嗎？")) return;
+    forgetMine(forget);
+    if (saved && saved.id === forget){ canKeep = false; remember(null); forgetWork(); location.reload(); }
   });
   window.addEventListener("hashchange", openLink);   // 在已經打開的投稿頁貼上連結
 
@@ -1116,7 +1128,7 @@
   const {stage} = window.FOMOLESS_CONFIG || {};
   $("#demo").hidden = Boolean(stage) && stage !== "dev";
   step1Bar();
-  renderMine();
+  writeMine(readMine());   // 順便把過期的真的刪掉
   if (!openLink()) resume();
 })();
 </script>
