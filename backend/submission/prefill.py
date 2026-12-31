@@ -8,7 +8,7 @@ from datetime import date, datetime, time
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from dates import parse_date, parse_end_time, parse_time, weekday_mismatch
+from dates import parse_date, parse_end_time, parse_start_date, parse_time, weekday_mismatch
 
 from llm.host_submission import SELECTABLE_TAGS, HostExtraction
 from shared.models import LEARNING_PASSPORT_CATEGORIES, TAIPEI
@@ -17,6 +17,8 @@ from shared.privacy import MASK, contains_pii
 MAX_PREFILL_TAGS = 5
 # 和 Event 的欄位長度一致；超過多半是抄錯段落，留給主辦方填
 TEXT_LIMITS = {"title": 120, "host": 60, "speaker": 100, "location": 120, "perks": 200}
+# 模型抄主辦單位時，有時會連欄位名稱一起抄
+_HOST_LABEL = re.compile(r"^(?:主辦|承辦)(?:單位)?(?:\s*[:：]\s*|\s+)")
 
 
 class Candidate(NamedTuple):
@@ -61,21 +63,27 @@ class _Reader:
 
     def _times(self) -> dict[str, Candidate]:
         raw_date, raw_time = self.quoted(self.data.start_date), self.quoted(self.data.start_time)
-        day = parse_date(raw_date, self.today) if raw_date else None
+        raw_end_date = self.quoted(self.data.end_date)
+        day, year_unsure = parse_start_date(raw_date, raw_end_date, self.today) if raw_date else (None, False)
         clock = parse_time(raw_time) if raw_time else None
+        other = self.quoted(self.data.other_session)
+        if other and _normalize(other) not in _normalize(f"{raw_date or ''}{raw_time or ''}"):
+            self._warn("start_at", f"好像不只一個場次（還有「{other}」），這裡只填一場，請確認時間")
         if day is None or raw_date is None:
             if raw_date or raw_time:
                 self._warn("start_at", f"寫「{raw_date or raw_time}」，看不出完整日期，請自己填")
             return {}
         if weekday_mismatch(raw_date, day):
             self._warn("start_at", f"寫「{raw_date}」，但 {day:%Y/%m/%d} 不是那個星期，請確認日期")
+        elif year_unsure:
+            self._warn("start_at", f"沒寫年份，先當作 {day:%Y/%m/%d}，請確認年份")
         if clock is None or raw_time is None:
             self._warn("start_at", f"只看得出日期 {day:%Y/%m/%d}，請補上開始時間")
             return {}
         start = datetime.combine(day, clock, TAIPEI)
         found = {"start_at": Candidate(start.isoformat(), f"{raw_date} {raw_time}")}
 
-        raw_end_date, raw_end = self.quoted(self.data.end_date), self.quoted(self.data.end_time)
+        raw_end = self.quoted(self.data.end_time)
         end_day = parse_date(raw_end_date, day) if raw_end_date else day
         same_day_start: time | None = clock if end_day == day else None
         end_clock = parse_end_time(raw_end, same_day_start) if raw_end else None
@@ -94,6 +102,8 @@ class _Reader:
         found = self._times()
         for key, limit in TEXT_LIMITS.items():
             value = self.quoted(getattr(self.data, key))
+            if value and key == "host":
+                value = _HOST_LABEL.sub("", value)
             if value and len(value) <= limit:
                 found[key] = Candidate(value, value)
         if (url := self.quoted(self.data.registration_url)) and web_url(url):

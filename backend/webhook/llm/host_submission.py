@@ -47,6 +47,7 @@ class HostExtraction(_Strict):
     start_time: str | None = Field(description="開始時間原文，含上午／下午，例如 下午2點")
     end_date: str | None = Field(description="結束日期原文；和開始同一天就是 null")
     end_time: str | None = Field(description="結束時間原文")
+    other_session: str | None = Field(description="還有其他場次時，抄其中一場的日期和時間原文；只有一場就是 null")
     location: str | None
     perks: str | None = Field(description="餐點、贈品等福利的原文片段")
     registration_url: str | None = Field(description="報名用的網址")
@@ -63,7 +64,8 @@ HOST_SUBMISSION_PROMPT = f"""你負責從校園活動的文案找出欄位，給
 - 原文沒寫或不確定，就填 null 或空清單。留空比填錯好。
 - 日期和時間分開抄。日期保留年份和星期，時間保留「上午」「下午」「晚上」等字。
 - 只抄活動本身的時間。報名截止、報到、入場時間不是活動開始時間。
-- 有多個場次時，只抄最早的一場。
+- 有多個場次時，日期和時間只抄最早的一場，再把另外一場抄到 other_session。連續多天的展覽算一場。
+- host 只抄單位名稱，不要抄「主辦單位：」這幾個字。
 - host 是主辦或承辦單位，不是講者，也不是場地。
 - registration_url 只填報名用的網址，不填社群頁或地圖。
 - mode：有實體場地是 onsite，只在線上舉行是 online，兩者都有是 hybrid；沒有依據就是 null。
