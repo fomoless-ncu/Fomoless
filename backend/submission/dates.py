@@ -6,8 +6,11 @@ import re
 import unicodedata
 from datetime import date, time
 
-_FULL_DATE = re.compile(r"(?<!\d)(\d{2,4})\s*[年/.\-]\s*(\d{1,2})\s*[月/.\-]\s*(\d{1,4})(?!\d)")
-_SHORT_DATE = re.compile(r"(?<!\d)(\d{1,2})\s*[月/]\s*(\d{1,2})(?!\d|\s*/\s*\d)")
+# 西元年後面可以只有空白（書展寫法「2026 11.3」）
+_FULL_DATE = re.compile(
+    r"(?<!\d)(\d{2,4}(?=\s*[年/.\-])|\d{4}(?=\s))\s*[年/.\-]?\s*(\d{1,2})\s*[月/.\-]\s*(\d{1,4})(?!\d)"
+)
+_SHORT_DATE = re.compile(r"(?<!\d)(\d{1,2})\s*[月/.]\s*(\d{1,2})(?!\d|\s*[/.]\s*\d)")
 _WEEKDAY = re.compile(r"(?:星期|禮拜|週|周|\()\s*([一二三四五六日天])")
 _WEEKDAYS = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
 
@@ -19,6 +22,7 @@ _TIME = re.compile(
     rf"(?:(?::\s*(?P<minute>\d{{2}})|[點時]\s*(?:(?P<minute2>\d{{1,2}})\s*分?|(?P<half>半))?)\s*(?P<after>am|pm)?"
     rf"|(?P<only>am|pm))(?!\d)"
 )
+_RANGE = re.compile(r"[-–—~〜至到]")
 _DIGITS = {"一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
 
@@ -77,7 +81,8 @@ def parse_time(text: str) -> time | None:
 
 
 def parse_end_time(text: str, start: time | None) -> time | None:
-    """「下午 2 點到 4 點」的結束時間沒有再寫下午，跟著開始時間推到下午。"""
+    """「下午 2 點到 4 點」的結束時間沒有再寫下午，跟著開始時間推到下午。寫成範圍時取後面的時間。"""
+    text = next((part for part in reversed(_RANGE.split(_clean(text))) if parse_time(part)), text)
     end = parse_time(text)
     if end is None or start is None or end > start or re.search(_MARKER, _clean(text)) or end.hour >= 12:
         return end

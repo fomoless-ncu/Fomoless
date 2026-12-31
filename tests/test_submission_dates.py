@@ -19,6 +19,13 @@ TODAY = date(2026, 12, 28)
         ("12/28", date(2026, 12, 28)),  # 今天也算
         ("1月8日", date(2027, 1, 8)),  # 沒寫年份：取最近的未來日期
         ("12/18", date(2027, 12, 18)),
+        ("2026 11.3", date(2026, 11, 3)),  # 書展寫法：年份後面只有空白，月日用點
+        ("2027 1.31（日）", date(2027, 1, 31)),
+        ("2026.11.3", date(2026, 11, 3)),
+        ("1.31", date(2027, 1, 31)),
+        ("2026年 11.3", date(2026, 11, 3)),
+        ("27.1.8", None),
+        ("1.8.2027", None),
         ("27/1/8", None),  # 兩位數年份分不出民國或西元
         ("1/8/2027", None),
         ("2/30", None),
@@ -65,6 +72,21 @@ def test_end_time_follows_afternoon_start():
     assert parse_end_time("21:00", time(19)) == time(21)
     assert parse_end_time("上午9:00", time(19)) == time(9)  # 有寫上午就照原文
     assert parse_end_time("11:00", time(9)) == time(11)
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "expected"),
+    [
+        ("10:10-11:00", time(10, 10), time(11)),
+        ("晚上7:00–9:00", time(19), time(21)),
+        ("下午2點到4點", time(14), time(16)),
+        ("9:00 ～ 17:00", time(9), time(17)),
+        ("17:00 報到", time(9), time(17)),  # 「到」不一定是範圍
+        ("21:00（20:30 截止入場）", time(19), time(21)),
+    ],
+)
+def test_end_time_uses_the_later_half_of_a_range(text, start, expected):
+    assert parse_end_time(text, start) == expected
 
 
 def test_weekday_mismatch():
