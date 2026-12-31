@@ -190,8 +190,9 @@ def prefill(body: dict, client: str, now: datetime) -> dict:
     except Exception as exc:
         logger.warning("Prefill extraction failed: %s", type(exc).__name__)
     result = build_prefill(copy=copy, redacted_copy=redacted, extraction=extraction, today=now.date())
+    result["ai_failed"] = extraction is None
     if extraction is None:
-        result["warnings"].append({"field": None, "message": "AI 這次讀不到文案，請自己填或稍後重試"})
+        result["warnings"].append({"field": None, "message": "AI 這次讀不到文案，可以再試一次，或直接自己填"})
     logger.info("Prefill done: fields=%d ai=%s", len(result["fields"]), extraction is not None)
     return result
 

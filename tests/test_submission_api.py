@@ -114,8 +114,10 @@ def create(**kwargs):
 
 
 def review(command, submission_id=None, **kwargs):
-    args = argparse.Namespace(command=command, submission_id=submission_id, **kwargs)
     store = SubmissionStore(boto3.resource("dynamodb").Table("submissions"))
+    if submission_id:
+        kwargs.setdefault("version", store.get(submission_id).get("version"))
+    args = argparse.Namespace(command=command, submission_id=submission_id, **kwargs)
     review_submissions.run(args, store, submission_api._s3(), OUTPUTS)
 
 
@@ -192,6 +194,7 @@ def test_prefill_survives_llm_failure_without_leaking_to_log(aws, monkeypatch, c
     assert status == 200
     assert body["fields"]["description"]["value"] == "祕密活動文案"
     assert "讀不到文案" in body["warnings"][0]["message"]
+    assert body["ai_failed"] is True
     assert "TimeoutError" in caplog.text
     assert "祕密活動文案" not in caplog.text and "機密內容" not in caplog.text
 
@@ -352,6 +355,23 @@ def test_rejected_submission_can_be_fixed_and_resubmitted(aws, capsys):
     assert event["location"] == "工程五館 E1-102" and event["poster_key"]
     # 核准後就不能再改
     assert call("PUT /submissions/{submission_id}", draft(), **mine)[0] == 409
+
+
+def test_reviewer_cannot_approve_a_version_they_have_not_seen(aws):
+    """看完之後，別人退回、主辦方改過重送：舊的版本不能拿來核准新的內容。"""
+    mine = create()
+    call("POST /submissions/{submission_id}/submit", {}, **mine)
+    store = SubmissionStore(aws.Table("submissions"))
+    seen = store.get(mine["submission_id"])
+    review("reject", mine["submission_id"], reason="地點不完整")
+    call("PUT /submissions/{submission_id}", draft(title="換掉的內容"), **mine)
+    call("POST /submissions/{submission_id}/submit", {}, **mine)
+
+    with pytest.raises(SubmissionError):
+        review("approve", mine["submission_id"], version=seen["version"])
+    with pytest.raises(SubmissionError):  # 讀完到寫入之間才被換掉，由資料庫條件擋下
+        store.approve(seen, "events", datetime.now(TAIPEI), info_url=None, poster_key=None)
+    assert aws.Table("events").scan()["Items"] == []
 
 
 def test_concurrent_approval_publishes_once(aws):

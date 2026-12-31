@@ -6,7 +6,7 @@
           ↑ 修改　　　　　　　　　　└→ rejected（可以修改後重新送審）
 
 一筆投稿：submission_id、state、event（Event 草稿）、submitter_email（只用來通知，不進 Event）、
-edit_token_hash、poster_key、review_note（上次退回原因）、created_at、updated_at、expires_at（DynamoDB TTL）。
+edit_token_hash、poster_key、review_note（上次退回原因）、version（這次送審的版本）、created_at、updated_at、expires_at（DynamoDB TTL）。
 """
 
 from __future__ import annotations
@@ -121,7 +121,12 @@ class SubmissionStore:
         self._transition(
             item["submission_id"],
             "draft",
-            {"state": "submitted", "submitted_at": now.isoformat(), "updated_at": now.isoformat()},
+            {
+                "state": "submitted",
+                "submitted_at": now.isoformat(),
+                "updated_at": now.isoformat(),
+                "version": secrets.token_hex(4),  # 每次送審都不同，審核時核對看過的是不是這一版
+            },
             "這份投稿已經處理過了",
             remove="expires_at",
         )
@@ -173,11 +178,13 @@ class SubmissionStore:
                             "TableName": self.table.name,
                             "Key": {"submission_id": item["submission_id"]},
                             "UpdateExpression": "SET #s = :new, reviewed_at = :now, expires_at = :expires",
-                            "ConditionExpression": "#s = :submitted",
+                            # 退回後可以重新送審，要確認發布的就是審核者看過的那一版
+                            "ConditionExpression": "#s = :submitted AND version = :seen",
                             "ExpressionAttributeNames": {"#s": "state"},
                             "ExpressionAttributeValues": {
                                 ":new": "approved",
                                 ":submitted": "submitted",
+                                ":seen": item["version"],
                                 ":now": now.isoformat(),
                                 ":expires": _expires(now, REVIEWED_DAYS),
                             },
