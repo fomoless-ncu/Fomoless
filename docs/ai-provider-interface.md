@@ -73,9 +73,8 @@ Lambda 透過 `SharedPythonLayer` 載入共用套件，打包方式見 [AI Push 
 | `mode`                        | 活動形式：onsite、online、hybrid                             |
 | `registration_method`         | 報名方式：portal、external、none                             |
 | `perks`                       | 使用者明確要求的福利清單                                     |
-| `learning_passport_category`  | 學習護照時數類別                                             |
+| `learning_passport_category`  | 時數類別（時數查詢一律指學習護照，不查軟實力）               |
 | `learning_passport_condition` | 認證方式：sign_in、sign_out、both、other                     |
-| `soft_skill_category`         | 軟實力時數類別                                               |
 
 ### 日期範圍
 
@@ -89,6 +88,7 @@ Lambda 透過 `SharedPythonLayer` 載入共用套件，打包方式見 [AI Push 
 - 名稱、承辦單位、講者與地點採不分大小寫的文字包含比對。
 - 活動形式、報名方式與護照認證方式採精確比對。
 - 多個福利條件必須全部符合。
+- 標籤符合任一個就列出，符合越多排越前面；只符合部分標籤時，回覆會標示「符合 2/3」（#43）。
 - 福利會比對活動的福利說明與既有標籤，並排除部分明確否定福利的文字。
 - 時數類別必須相同，且該類別時數大於 0。
 - 未指定的條件不參與篩選。

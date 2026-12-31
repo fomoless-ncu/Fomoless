@@ -1,0 +1,10 @@
+/* 「即將推出」預留頁共用的樣式，配色跟 events/ 一樣，深淺色跟手機系統 */
+:root{--bg:#FFFFFF;--fg:#1D1F22;--muted:#6B6F76;--chip:#F1F1EF;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#1C1D20;--fg:#E8E9EB;--muted:#9A9EA6;--chip:#26282C;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--fg);text-align:center;
+  font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;font-size:15px;line-height:1.6}
+h1{font-size:22px;margin:12px 0 4px}
+p{margin:0;color:var(--muted)}
+.tag{display:inline-block;padding:4px 12px;border-radius:999px;background:var(--chip);font-size:13px}
+a{display:inline-block;margin-top:24px;padding:11px 24px;border-radius:12px;background:var(--fg);color:var(--bg);text-decoration:none}

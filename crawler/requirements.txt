@@ -1,3 +1,4 @@
 requests==2.34.2
 beautifulsoup4==4.15.0
 boto3==1.45.8             # --upload 上傳 S3 用；只爬不上傳可以不裝
+Pillow==13.0.0            # 海報縮圖、轉 JPG；同樣只有 --upload 需要
