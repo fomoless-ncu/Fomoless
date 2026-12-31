@@ -96,6 +96,13 @@ def _as_datetime(value) -> datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone(timedelta(hours=8)))
 
 
+def is_ongoing(event: dict, now: datetime | None = None) -> bool:
+    """今天以前就開始、還沒結束的活動（例如展覽）；開始日期已經過了，要改顯示到哪一天。規則同活動頁。"""
+    now = now or datetime.now(UTC)
+    start, end = _as_datetime(event.get("start_at")), _as_datetime(event.get("end_at"))
+    return start is not None and end is not None and start < week_range(now)[0] and end > now
+
+
 def is_registration_open(event: dict, now: datetime) -> bool:
     """這個場次現在還能不能報名。
 

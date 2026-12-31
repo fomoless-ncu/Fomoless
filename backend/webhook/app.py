@@ -43,7 +43,7 @@ from activity_flex import PARTIAL_MATCH_NOTICE, ActivityReply, build_activity_re
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_intent_classifier, create_query_parser
 from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message
-from search import count_matched_tags, find_events_this_week, search_events
+from search import count_matched_tags, find_events_this_week, is_ongoing, search_events
 from shared.privacy import redact_contacts
 
 # ---------- 全域設定 ----------
@@ -200,9 +200,12 @@ def format_event_line(e: dict, tags: Sequence[str] = ()) -> str:
     """一筆活動的顯示文字，例如：
     • 11-10 10:00 院週會｜國際會議廳
       ⏱ 院週會 2h｜👥 已額滿
+    進行中的活動（例如展覽）開始日期已經過了，改顯示「進行中，到 01-20 17:00」。
     第二行只在有時數、名額或福利時才會出現；有傳 tags 時最前面加上「🏷 符合 2/3」。
     """
     when = e.get("start_at", "")[5:16].replace("T", " ")  # 2026-11-10T10:00:00+08:00 → 11-10 10:00
+    if is_ongoing(e):
+        when = f"進行中，到 {e['end_at'][5:16].replace('T', ' ')}"
     place = f"｜{e['location']}" if e.get("location") else ""
     line = f"• {when} {e.get('title', '（未命名活動）')}{place}"
 
