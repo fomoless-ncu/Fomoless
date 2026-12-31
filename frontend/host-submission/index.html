@@ -386,16 +386,25 @@
     return slot.poster_key;
   }
 
-  const readSaved = () => { try { return JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch (e) { return null; } };
+  // 太久沒打開就忘掉；舊版存的沒有 at，打開一次後會補上
+  const isFresh = x => Date.now() - x.at < MINE_DAYS * 864e5;
+  function readSaved(){
+    try {
+      const last = JSON.parse(localStorage.getItem(DRAFT_KEY));
+      if (!last || !last.at || isFresh(last)) return last;
+      localStorage.removeItem(DRAFT_KEY);
+    } catch (e) {}
+    return null;
+  }
   function remember(value){
     saved = value;
-    try { value ? localStorage.setItem(DRAFT_KEY, JSON.stringify(value)) : localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+    try { value ? localStorage.setItem(DRAFT_KEY, JSON.stringify({...value, at: Date.now()})) : localStorage.removeItem(DRAFT_KEY); } catch (e) {}
   }
 
   // ---- 投過的活動 ----
   const STATE_LABELS = {draft: "草稿", submitted: "審核中", approved: "已發布", rejected: "退回，可以修改"};
   const readMine = () => {
-    try { return (JSON.parse(localStorage.getItem(MINE_KEY)) || []).filter(m => Date.now() - m.at < MINE_DAYS * 864e5); }
+    try { return (JSON.parse(localStorage.getItem(MINE_KEY)) || []).filter(isFresh); }
     catch (e) { return []; }
   };
   function writeMine(list){
@@ -425,7 +434,8 @@
     await Promise.all(readMine().map(async m => {
       try {
         const found = await api("GET", `/submissions/${m.id}`, null, m.token);
-        noteMine(m, found.event.title, found.state, m.at);
+        // 等回應的時候可能已經被移除，不要加回來
+        if (readMine().some(x => x.id === m.id)) noteMine(m, found.event.title, found.state, m.at);
       } catch (e) { if (e.status === 404) forgetMine(m.id); }
     }));
   }
@@ -908,8 +918,15 @@
     const {open, forget} = e.target.dataset;
     if (open) openDraft(readMine().find(m => m.id === open));
     if (!forget || !window.confirm("從這台裝置移除後，要有專屬連結才能再打開。確定移除嗎？")) return;
+    // 另一個分頁可能換過目前這份，記憶體和瀏覽器存的都要看
+    const last = readSaved();
     forgetMine(forget);
-    if (saved && saved.id === forget){ canKeep = false; remember(null); forgetWork(); location.reload(); }
+    if ([saved, last].some(x => x && x.id === forget)){ canKeep = false; remember(null); forgetWork(); location.reload(); }
+  });
+  // 在別的分頁移除了目前這份，這個分頁也不要留著
+  window.addEventListener("storage", e => {
+    if (e.key !== MINE_KEY) return;
+    if (saved && !busy && !readMine().some(m => m.id === saved.id)) location.reload(); else renderMine();
   });
   window.addEventListener("hashchange", openLink);   // 在已經打開的投稿頁貼上連結
 
@@ -930,7 +947,7 @@
         toast("找不到這份投稿，可能已經過期");
         return work && restoreWork(work);
       }
-      saved = mine; status = found.state; reviewNote = found.review_note || ""; eventId = found.event_id;
+      remember({id: mine.id, token: mine.token}); status = found.state; reviewNote = found.review_note || ""; eventId = found.event_id;
       poster = {file: null, key: found.poster_key};
       showPoster(found.poster_url, "目前的海報");
       const fields = Object.fromEntries(Object.entries(found.event).map(([k, value]) => [k, {value}]));
