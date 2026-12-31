@@ -982,7 +982,7 @@
         ${poster ? `<div class="heading">${date}${title}</div>` : title}
         ${tags.length ? `<div class="tags">${tags.slice(0, CARD.MAX_TAGS_SHOWN).map(t => `<span>${esc(t)}</span>`).join("")}</div>` : ""}
         ${rows.map(([name, value]) => `<div class="kv"><span>${name}</span><p>${esc(value)}</p></div>`).join("")}
-        <div><div class="act main">查看活動</div><div class="act">加入行事曆</div></div></div></div>
+        <div><div class="act main">查看活動</div><div class="act">加入行事曆</div><div class="act">分享給朋友</div></div></div></div>
       <div class="note">${notes.map(n => `${esc(n)}<br>`).join("")}這是示意圖，實際字體大小依手機的 LINE 設定。</div>`;
   }
   function showView(name){
