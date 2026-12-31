@@ -76,6 +76,8 @@ def local_services(monkeypatch, request):
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(search, "EVENTS_TABLE", "local-test-events")
+    # 替身每次查詢都回傳同一批活動，不往前查才不會重複；進行中的活動在 test_search.py 用 moto 測
+    monkeypatch.setattr(search, "ONGOING_DAYS", 0)
     monkeypatch.delenv("INTENT_CLASSIFIER", raising=False)  # Jev 輸入路由只用規則，不連外部服務
     caches = (
         app.get_secret,

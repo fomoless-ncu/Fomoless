@@ -114,8 +114,10 @@ def create(**kwargs):
 
 
 def review(command, submission_id=None, **kwargs):
-    args = argparse.Namespace(command=command, submission_id=submission_id, **kwargs)
     store = SubmissionStore(boto3.resource("dynamodb").Table("submissions"))
+    if submission_id:
+        kwargs.setdefault("version", store.get(submission_id).get("version"))
+    args = argparse.Namespace(command=command, submission_id=submission_id, **kwargs)
     review_submissions.run(args, store, submission_api._s3(), OUTPUTS)
 
 
@@ -151,6 +153,7 @@ def test_whole_flow_from_copy_to_line_card(aws, monkeypatch, capsys):
     assert "host@example.com" in capsys.readouterr().out
 
     (found,) = search.find_events_this_week(now)
+    assert call("GET /submissions/{submission_id}", **mine)[1]["event_id"] == found["event_id"]
     assert found["title"] == "改過的標題"
     assert found["info_url"] == f"https://web.example/events/#event/{found['event_id']}"
     submission_api._s3().head_object(Bucket="ingest-bucket", Key=found["poster_key"])
@@ -191,6 +194,7 @@ def test_prefill_survives_llm_failure_without_leaking_to_log(aws, monkeypatch, c
     assert status == 200
     assert body["fields"]["description"]["value"] == "祕密活動文案"
     assert "讀不到文案" in body["warnings"][0]["message"]
+    assert body["ai_failed"] is True
     assert "TimeoutError" in caplog.text
     assert "祕密活動文案" not in caplog.text and "機密內容" not in caplog.text
 
@@ -324,6 +328,52 @@ def test_only_submitted_can_be_reviewed(aws):
     assert call("GET /submissions/{submission_id}", **mine)[1]["review_note"] == "時間不完整"
 
 
+def test_rejected_submission_can_be_fixed_and_resubmitted(aws, capsys):
+    key = upload_poster()
+    mine = create(poster_key=key)
+    call("POST /submissions/{submission_id}/submit", {}, **mine)
+    review("reject", mine["submission_id"], reason="地點不完整")
+    rejected = call("GET /submissions/{submission_id}", **mine)[1]
+    assert (rejected["state"], rejected["review_note"]) == ("rejected", "地點不完整")
+    # 沒有修改就不能直接重送
+    assert call("POST /submissions/{submission_id}/submit", {}, **mine)[0] == 409
+
+    status, body = call(
+        "PUT /submissions/{submission_id}", draft(rejected["poster_key"], location="工程五館 E1-102"), **mine
+    )
+    assert (status, body["state"], body["poster_key"]) == (200, "draft", rejected["poster_key"])
+    assert call("POST /submissions/{submission_id}/submit", {}, **mine)[0] == 200
+
+    capsys.readouterr()
+    review("list")
+    assert "重新送審" in capsys.readouterr().out
+    review("show", mine["submission_id"])
+    shown = capsys.readouterr().out
+    assert "地點不完整" in shown and "工程五館 E1-102" in shown
+    review("approve", mine["submission_id"])
+    (event,) = aws.Table("events").scan()["Items"]
+    assert event["location"] == "工程五館 E1-102" and event["poster_key"]
+    # 核准後就不能再改
+    assert call("PUT /submissions/{submission_id}", draft(), **mine)[0] == 409
+
+
+def test_reviewer_cannot_approve_a_version_they_have_not_seen(aws):
+    """看完之後，別人退回、主辦方改過重送：舊的版本不能拿來核准新的內容。"""
+    mine = create()
+    call("POST /submissions/{submission_id}/submit", {}, **mine)
+    store = SubmissionStore(aws.Table("submissions"))
+    seen = store.get(mine["submission_id"])
+    review("reject", mine["submission_id"], reason="地點不完整")
+    call("PUT /submissions/{submission_id}", draft(title="換掉的內容"), **mine)
+    call("POST /submissions/{submission_id}/submit", {}, **mine)
+
+    with pytest.raises(SubmissionError):
+        review("approve", mine["submission_id"], version=seen["version"])
+    with pytest.raises(SubmissionError):  # 讀完到寫入之間才被換掉，由資料庫條件擋下
+        store.approve(seen, "events", datetime.now(TAIPEI), info_url=None, poster_key=None)
+    assert aws.Table("events").scan()["Items"] == []
+
+
 def test_concurrent_approval_publishes_once(aws):
     mine = create()
     call("POST /submissions/{submission_id}/submit", **mine)
@@ -357,6 +407,18 @@ def test_poster_cannot_be_swapped_after_saving(aws):
     assert call("PUT /submissions/{submission_id}", draft(kept), **mine)[1]["poster_key"] == kept
     assert call("PUT /submissions/{submission_id}", draft("posters/" + "0" * 32 + ".jpg"), **mine)[0] == 400
     assert call("PUT /submissions/{submission_id}", draft(None), **mine)[1]["poster_key"] is None
+
+
+def test_saved_poster_can_be_viewed_replaced_and_removed(aws):
+    mine = create(poster_key=upload_poster())
+    first = call("GET /submissions/{submission_id}", **mine)[1]
+    assert first["poster_key"] in first["poster_url"] and "X-Amz-Expires=600" in first["poster_url"]
+
+    status, body = call("PUT /submissions/{submission_id}", draft(upload_poster()), **mine)
+    assert status == 200 and body["poster_key"] not in (None, first["poster_key"])
+
+    assert call("PUT /submissions/{submission_id}", draft(None), **mine)[1]["poster_key"] is None
+    assert call("GET /submissions/{submission_id}", **mine)[1]["poster_url"] is None
 
 
 def test_updating_poster_repeatedly_is_limited(aws, monkeypatch):
