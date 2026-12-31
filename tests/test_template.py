@@ -34,6 +34,19 @@ def test_webhook_timeout_covers_every_wait(resources):
     assert app.LOADING_SECONDS % 5 == 0  # LINE 規定要是 5 的倍數
 
 
+def test_webhook_can_only_call_itself_and_remember_deliveries(resources):
+    webhook = resources["LineWebhookFunction"]["Properties"]
+    remember, run_self = webhook["Policies"][-1]["Statement"]
+    assert (remember["Action"], remember["Resource"]) == (
+        "dynamodb:PutItem",
+        {"Fn::GetAtt": ["WebhookDeliveriesTable", "Arn"]},
+    )
+    assert run_self["Action"] == "lambda:InvokeFunction"
+    assert run_self["Resource"]["Fn::Sub"].endswith(f":function:{webhook['FunctionName']['Fn::Sub']}")
+    # 重試時 reply token 已經過期，學生也不會收到
+    assert webhook["EventInvokeConfig"]["MaximumRetryAttempts"] == 0
+
+
 def test_webhook_layer_makes_tag_catalog_importable(resources, tmp_path):
     webhook = resources["LineWebhookFunction"]["Properties"]
     layer_ref = webhook["Layers"][0]["Ref"]

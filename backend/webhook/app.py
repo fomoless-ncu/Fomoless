@@ -9,6 +9,7 @@ API Gateway 收到後交給這支 Lambda 處理：
       2. Jev 輸入路由判斷意圖：打招呼、問用法、無關請求直接回固定文字（llm/jev_router.py）
       3. 活動查詢才使用 Azure／Gemini 解析文字條件，再查詢及篩選 DynamoDB 活動資料
       4. 用 Reply API 回覆學生（免費，不計入 LINE 訊息額度）
+    需要等 AI 的訊息交給背景執行（delivery.py），先回 200 給 LINE
 
 【建議閱讀順序】
 從檔案最下面的 handler() 開始往上看：handler → handle_event → respond_to_text → route_message → search_events
@@ -41,6 +42,7 @@ from linebot.v3.messaging import (  # LINE SDK：送出回覆訊息
 from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent, UserSource
 
 from activity_flex import PARTIAL_MATCH_NOTICE, ActivityReply, build_activity_reply, build_website_reply, match_label
+from delivery import first_delivery, run_in_background
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_intent_classifier, create_query_parser
 from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message, rule_intent
@@ -269,6 +271,14 @@ def fixed_activity_query(text: str) -> ActivityQuery | None:
     return None
 
 
+def needs_ai(text: str) -> bool:
+    """這則訊息是不是要等外部模型；固定問句和規則就能判斷的打招呼、問用法不用等。"""
+    text = text.strip()
+    if text.rstrip("?？").rstrip() in ("", TRY_ASKING_TEXT, ALL_ACTIVITIES_TEXT) or fixed_activity_query(text):
+        return False
+    return rule_intent(text) not in INTENT_REPLIES
+
+
 def show_loading(user_id: str) -> None:
     """在一對一聊天顯示載入動畫；失敗只記 log，不影響回覆。
 
@@ -303,8 +313,7 @@ def respond_to_text(text: str, user_id: str | None = None) -> str | ActivityRepl
 
     query = fixed_activity_query(text)
     if query is None:
-        # 規則就能判斷的打招呼、問用法會馬上回覆，不用顯示動畫
-        if user_id and rule_intent(text) not in INTENT_REPLIES:
+        if user_id and needs_ai(text):
             show_loading(user_id)
         # Jev 輸入路由：打招呼、問用法、無關請求直接回固定文字，不花 LLM 和資料庫查詢
         route = route_message(text, get_intent_classifier, min_confidence=JEV_MIN_CONFIDENCE)
@@ -367,6 +376,14 @@ def reply(reply_token: str, content: str | list[FlexMessage | TextMessage]) -> N
         MessagingApi(api_client).reply_message(ReplyMessageRequest(reply_token=reply_token, messages=messages))
 
 
+def waits_for_ai(event) -> bool:
+    return (
+        isinstance(event, MessageEvent)
+        and isinstance(event.message, TextMessageContent)
+        and needs_ai(event.message.text)
+    )
+
+
 def handle_event(event) -> None:
     """依事件類型決定怎麼回覆。之後要新增指令（例如「訂閱」），就在這裡加判斷。"""
     if isinstance(event, FollowEvent):
@@ -399,7 +416,10 @@ def _response(status: int, body: str) -> dict:
 
 
 def handler(event, context):
-    """event：API Gateway 傳來的 HTTP 請求內容（標頭、body）；context：Lambda 執行資訊（這裡沒用到）。"""
+    """event：API Gateway 傳來的 HTTP 請求內容（標頭、body）；context：Lambda 執行資訊（這裡沒用到）。
+
+    背景執行時收到的是同一份內容，多一個 background=True（只有我們自己呼叫得到，HTTP 請求帶不進來）。
+    """
     # 1. 取出 LINE 附上的簽章與請求內容
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}  # 標頭名稱統一轉小寫
     signature = headers.get("x-line-signature", "")
@@ -414,9 +434,16 @@ def handler(event, context):
         logger.warning("Invalid LINE signature")
         return _response(400, "Invalid signature")
 
-    # 3. 一次請求可能包含多個事件，逐一處理
+    # 3. 一次請求可能包含多個事件，逐一處理；要等 AI 的交給背景，交不出去才在這裡處理
+    background = event.get("background", False)
+    if background:
+        line_events = [e for e in line_events if waits_for_ai(e)]
+    elif any(waits_for_ai(e) for e in line_events) and run_in_background(event):
+        line_events = [e for e in line_events if not waits_for_ai(e)]
     for line_event in line_events:
         try:
+            if not first_delivery(line_event.webhook_event_id):
+                continue
             handle_event(line_event)
         except Exception:
             # 某個事件出錯時記錄下來，但繼續處理其他事件。
