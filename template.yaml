@@ -18,7 +18,7 @@
 #  10. EventsApiFunction：LIFF 網頁用的唯讀活動 API（GET /events、GET /events/{event_id}）
 #  11. 學生端 LIFF 網頁：FrontendBucket（私有 S3）＋ FrontendDistribution（CloudFront，HTTPS）
 #      CI 部署完把 frontend/ 同步上去，說明見 frontend/README.md
-#  12. 主辦方投稿：SubmissionApiFunction＋SubmissionsTable＋SubmissionBucket，說明見 docs/host-submission.md
+#  12. 主辦方投稿：SubmissionApiFunction＋ReviewApiFunction＋SubmissionsTable＋SubmissionBucket，說明見 docs/host-submission.md
 #  13. 使用者訂閱：UsersApiFunction＋UsersTable（LINE 登入後讀寫自己的設定），說明見 docs/user-subscription-design.md
 #
 # AI 查詢設定：
@@ -893,6 +893,61 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-submission-api
+      RetentionInDays: 14
+
+  # 審核網頁的 API：跟投稿 API 分開，只有這個函式能發布活動，而且要登入、在審核名單裡
+  ReviewApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fomoless-${Stage}-review-api
+      CodeUri: backend/submission/
+      Handler: review_api.handler
+      Description: Review API for host submissions (signed-in reviewers only)
+      Layers:
+        - !Ref SharedPythonLayer
+      Environment:
+        Variables:
+          SUBMISSIONS_TABLE: !Ref SubmissionsTable
+          SUBMISSION_BUCKET: !Ref SubmissionBucket
+          INGEST_BUCKET: !Ref IngestBucket
+          LINE_LOGIN_CHANNEL_ID: !Ref LineLoginChannelId
+          FRONTEND_URL: !Sub https://${FrontendDistribution.DomainName}
+      Policies:
+        - SSMParameterReadPolicy:
+            ParameterName: !Sub fomoless/${Stage}/reviewers
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: ReviewSubmissions
+              Effect: Allow
+              Action: [dynamodb:Scan, dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt SubmissionsTable.Arn
+            - Sid: PublishEvent
+              Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt EventsTable.Arn
+            - Sid: ReadDraftPosters
+              Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub ${SubmissionBucket.Arn}/posters/*
+            - Sid: PublishPoster
+              Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub ${IngestBucket.Arn}/posters/*
+      Events:
+        ListSubmissions:
+          Type: HttpApi
+          Properties: {Path: /review/submissions, Method: GET}
+        Approve:
+          Type: HttpApi
+          Properties: {Path: '/review/submissions/{submission_id}/approve', Method: POST}
+        Reject:
+          Type: HttpApi
+          Properties: {Path: '/review/submissions/{submission_id}/reject', Method: POST}
+
+  ReviewApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-review-api
       RetentionInDays: 14
 
   # -------------------------------------------------------------------

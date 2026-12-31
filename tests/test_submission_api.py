@@ -117,7 +117,7 @@ def review(command, submission_id=None, **kwargs):
     store = SubmissionStore(boto3.resource("dynamodb").Table("submissions"))
     if submission_id:
         kwargs.setdefault("version", store.get(submission_id).get("version"))
-    args = argparse.Namespace(command=command, submission_id=submission_id, **kwargs)
+    args = argparse.Namespace(command=command, submission_id=submission_id, reviewer="gl-pupu", **kwargs)
     review_submissions.run(args, store, submission_api._s3(), OUTPUTS)
 
 
@@ -370,7 +370,7 @@ def test_reviewer_cannot_approve_a_version_they_have_not_seen(aws):
     with pytest.raises(SubmissionError):
         review("approve", mine["submission_id"], version=seen["version"])
     with pytest.raises(SubmissionError):  # 讀完到寫入之間才被換掉，由資料庫條件擋下
-        store.approve(seen, "events", datetime.now(TAIPEI), info_url=None, poster_key=None)
+        store.approve(seen, "events", datetime.now(TAIPEI), info_url=None, poster_key=None, reviewer="a")
     assert aws.Table("events").scan()["Items"] == []
 
 
@@ -380,9 +380,9 @@ def test_concurrent_approval_publishes_once(aws):
     store = SubmissionStore(aws.Table("submissions"))
     item = store.get(mine["submission_id"])  # 兩位審核者同時讀到待審核
     now = datetime.now(TAIPEI)
-    store.approve(item, "events", now, info_url=None, poster_key=None)
+    store.approve(item, "events", now, info_url=None, poster_key=None, reviewer="a")
     with pytest.raises(SubmissionError):
-        store.approve(item, "events", now, info_url=None, poster_key=None)
+        store.approve(item, "events", now, info_url=None, poster_key=None, reviewer="a")
     (event,) = aws.Table("events").scan()["Items"]
     assert event["info_url"] == FORM["registration_url"]
 
