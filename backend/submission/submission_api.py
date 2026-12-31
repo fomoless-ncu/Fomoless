@@ -30,7 +30,7 @@ from notify import notify_reviewers
 from poster import MAX_POSTER_BYTES, POSTER_TYPES, PosterError, to_jpeg
 from prefill import build_prefill
 from pydantic import ValidationError
-from store import EDITABLE_STATES, SubmissionError, SubmissionStore
+from store import EDITABLE_STATES, SubmissionError, SubmissionStore, expand
 
 from llm.factory import create_host_extractor
 from shared.models import (
@@ -40,6 +40,7 @@ from shared.models import (
     RegistrationStatus,
     Source,
     Status,
+    make_event_id,
     now_taipei,
 )
 from shared.privacy import redact_pii
@@ -49,6 +50,7 @@ logger.setLevel(logging.INFO)
 
 MAX_COPY_CHARS = 3000  # 文案原文會存成活動說明，和 Event.description 的上限一致
 MAX_TAGS = 10
+MAX_SESSIONS = 20  # 含第一場；核准時全部放在同一個交易，上限 100 筆
 UPLOAD_SECONDS = 300
 POSTER_VIEW_SECONDS = 600  # 投稿頁顯示已存海報的網址
 DAILY_LIMITS = {"upload": 200, "prefill": 200, "create": 200, "poster": 200}  # 全站每日上限，控制 AI 與儲存費用
@@ -222,7 +224,41 @@ def _field_errors(exc: ValidationError) -> list[dict]:
     return errors
 
 
-def _parse_draft(body: dict, event_id: str, now: datetime) -> tuple[Event, str]:
+def _parse_sessions(body: dict, first: Event, known: set[str]) -> tuple[list[Event], list[dict]]:
+    """其他場次：只有時間和地點不同，沒填地點就跟第一場一樣。回傳（場次, 錯誤）。"""
+    rows = body.get("sessions") or []
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise _bad_request("場次資料格式錯誤")
+    if len(rows) >= MAX_SESSIONS:
+        return [], [{"field": "sessions", "message": f"加上第一場最多 {MAX_SESSIONS} 場"}]
+    events, errors = [], []
+    for number, row in enumerate(rows, 2):
+        # 只認這份投稿自己的場次編號，改時間後網址才不變；其他的當作新場次
+        event_id = row.get("event_id")
+        if not isinstance(event_id, str) or event_id not in known:
+            event_id = make_event_id(Source.HOST_SUBMISSION, secrets.token_hex(16))
+        known = known - {event_id}
+        try:
+            events.append(
+                Event.model_validate(
+                    first.model_dump()
+                    | {
+                        "event_id": event_id,
+                        "start_at": row.get("start_at"),
+                        "end_at": row.get("end_at") or None,
+                        "location": row.get("location") or first.location,
+                    }
+                )
+            )
+        except ValidationError as exc:
+            problem = _field_errors(exc)[0]
+            name = {"start_at": "開始時間", "end_at": "結束時間", "location": "地點"}.get(problem["field"], "")
+            errors.append({"field": "sessions", "message": f"第 {number} 場{name}{problem['message']}"})
+    return events, errors
+
+
+def _parse_draft(body: dict, event_id: str, now: datetime, item: dict | None = None) -> tuple[list[Event], str]:
+    """回傳（所有場次, 聯絡 email）；item 是修改前的投稿。"""
     data, email = body.get("event"), body.get("submitter_email")
     if not isinstance(data, dict) or set(data) - set(EDITABLE):
         raise _bad_request("活動資料格式錯誤")
@@ -238,6 +274,7 @@ def _parse_draft(body: dict, event_id: str, now: datetime) -> tuple[Event, str]:
             values
             | {
                 "event_id": event_id,
+                "activity_id": event_id,  # 同一份投稿的場次共用
                 "source": Source.HOST_SUBMISSION,
                 "status": Status.DRAFT,
                 "registration_method": RegistrationMethod.EXTERNAL
@@ -251,39 +288,61 @@ def _parse_draft(body: dict, event_id: str, now: datetime) -> tuple[Event, str]:
         )
     except ValidationError as exc:
         errors += _field_errors(exc)
+    events = []
     if event:
+        published = {e["event_id"] for e in (item or {}).get("published") or []}
+        saved = {e["event_id"] for e in (item or {}).get("sessions") or []}
+        sessions, problems = _parse_sessions(body, event, (published | saved) - {event_id})
+        events = [event, *sessions]
+        errors += problems
         if len(event.tags) > MAX_TAGS:  # 學習護照類別會自動加進標籤，Event 只檢查加入前的數量
             errors.append({"field": "tags", "message": f"加上學習護照類別後最多 {MAX_TAGS} 個"})
         if any(h.category not in LEARNING_PASSPORT_CATEGORIES or h.hours <= 0 for h in event.learning_passport_hours):
             errors.append({"field": "learning_passport_hours", "message": "類別或時數不正確"})
-        # 進行中的活動可以投稿：有結束時間就看結束時間
-        if (event.end_at or event.start_at) <= now:
-            errors.append({"field": "end_at" if event.end_at else "start_at", "message": "已經過了"})
+        # 進行中的活動可以投稿：有結束時間就看結束時間。已發布的場次辦完了，還是可以改其他場
+        past = [(e.end_at or e.start_at) <= now for e in events]
+        for number, (e, is_past) in enumerate(zip(events, past, strict=True), 1):
+            if is_past and (all(past) or e.event_id not in published):
+                if number == 1:
+                    errors.append({"field": "end_at" if e.end_at else "start_at", "message": "已經過了"})
+                else:
+                    errors.append({"field": "sessions", "message": f"第 {number} 場已經過了"})
     if errors or event is None:
         raise _bad_request("有欄位需要修改", errors)
-    return event, email.strip()  # type: ignore[union-attr]
+    return events, email.strip()  # type: ignore[union-attr]
 
 
 def create_draft(body: dict, client: str, now: datetime) -> dict:
     store = _store()
     submission_id, event_id = store.new_id()
-    event, email = _parse_draft(body, event_id, now)
+    events, email = _parse_draft(body, event_id, now)
     key = _poster_key(body)
     _use_client_quota("create", client, now)
     store.use_quota("create", DAILY_LIMITS["create"], now)
     poster_key = _keep_poster(key, client, now)
-    token = store.create(submission_id, event, email, poster_key, now)
-    return {"submission_id": submission_id, "edit_token": token, "state": "draft", "poster_key": poster_key}
+    token = store.create(submission_id, events, email, poster_key, now)
+    return {
+        "submission_id": submission_id,
+        "edit_token": token,
+        "state": "draft",
+        "poster_key": poster_key,
+        "sessions": _public_sessions(events),
+    }
 
 
 def update_draft(item: dict, body: dict, client: str, now: datetime) -> dict:
     if item["state"] not in EDITABLE_STATES:
         raise SubmissionError(409, "invalid_state", "審核中或已取消的投稿不能修改")
-    event, email = _parse_draft(body, item["event"]["event_id"], now)
+    events, email = _parse_draft(body, item["event"]["event_id"], now, item)
     current = item.get("poster_key")
     poster_key = _keep_poster(_poster_key(body, current), client, now, current)
-    _store().update(item, event, email, poster_key, now)
-    return {"submission_id": item["submission_id"], "state": "draft", "poster_key": poster_key}
+    _store().update(item, events, email, poster_key, now)
+    return {
+        "submission_id": item["submission_id"],
+        "state": "draft",
+        "poster_key": poster_key,
+        "sessions": _public_sessions(events),
+    }
 
 
 def _poster_view_url(key: str) -> str:
@@ -294,12 +353,20 @@ def _poster_view_url(key: str) -> str:
     )
 
 
+def _public_sessions(events: list[Event]) -> list[dict]:
+    """第一場以外的場次。地點跟第一場一樣就不回傳，之後改第一場的地點才會一起改。"""
+    sessions = [e.model_dump(mode="json", include={"event_id", "start_at", "end_at", "location"}) for e in events[1:]]
+    return [s | {"location": None if s["location"] == events[0].location else s["location"]} for s in sessions]
+
+
 def _public_draft(item: dict) -> dict:
-    event = Event.from_dynamo_item(item["event"]).model_dump(mode="json", include=set(EDITABLE))
+    events = expand(item["event"], item.get("sessions") or [])
+    event = events[0].model_dump(mode="json", include=set(EDITABLE))
     return {
         "submission_id": item["submission_id"],
         "state": item["state"],
         "event": event,
+        "sessions": _public_sessions(events),
         "submitter_email": item["submitter_email"],
         "poster_key": item.get("poster_key"),
         "poster_url": _poster_view_url(item["poster_key"]) if item.get("poster_key") else None,

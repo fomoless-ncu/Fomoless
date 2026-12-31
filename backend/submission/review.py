@@ -24,6 +24,7 @@ HIDDEN = {
     "info_url",
     "poster_key",
     "content_hash",
+    "activity_id",
 }
 
 
@@ -36,9 +37,10 @@ class Places(NamedTuple):
     frontend_url: str
 
 
-def event_fields(event: dict) -> dict[str, Any]:
-    """審核者要看的活動欄位，沒填的不列。"""
+def event_fields(event: dict, sessions: list[dict]) -> dict[str, Any]:
+    """審核者要看的活動欄位，沒填的不列。其他場次放在 sessions。"""
     values = Event.from_dynamo_item(event).model_dump(mode="json", exclude=HIDDEN, exclude_none=True)
+    values["sessions"] = [{k: s[k] for k in ("start_at", "end_at", "location") if k in s} for s in sessions]
     return {key: value for key, value in values.items() if value not in ([], {})}
 
 
@@ -84,7 +86,7 @@ def approve(store: SubmissionStore, s3, item: dict, places: Places, reviewer: st
         item,
         places.events_table,
         now,
-        info_url=f"{places.frontend_url}/events/#event/{item['event']['event_id']}",
+        frontend_url=places.frontend_url,
         # 取消時不看草稿的海報：可能是改到一半、沒審過的
         poster_key=None if item.get("cancel") else _copy_poster(s3, item, places),
         reviewer=reviewer,

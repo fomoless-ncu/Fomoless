@@ -54,7 +54,7 @@ def show(item: dict, s3, outputs: dict[str, str]) -> None:
     print(f"版本　　{item.get('version', '還沒送審')}")
     if item.get("review_note"):
         print(f"上次退回原因　{printable(item['review_note'])}")
-    for key, value in event_fields(item["event"]).items():
+    for key, value in event_fields(item["event"], item.get("sessions") or []).items():
         print(f"{key}：{printable(value)}")
     if url := poster_link(s3, item, outputs["SubmissionBucketName"]):
         print(f"海報（10 分鐘內有效）：{url}")

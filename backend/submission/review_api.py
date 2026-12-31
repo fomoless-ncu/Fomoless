@@ -98,9 +98,9 @@ def _pending(item: dict) -> dict:
         "submitter_email": item["submitter_email"],
         "review_note": item.get("review_note"),  # 上次退回的原因
         # 申請取消時看線上的版本；草稿可能是改到一半的
-        "event": event_fields(live[0] if cancel else item["event"]),
+        "event": event_fields(live[0], live[1:]) if cancel else event_fields(item["event"], item.get("sessions") or []),
         # 已發布過的才有，給審核者對照改了哪些欄位
-        "published": event_fields(live[0]) if live else None,
+        "published": event_fields(live[0], live[1:]) if live else None,
         "cancel": cancel,
         "poster_url": None if cancel else poster_link(_s3(), item, os.environ["SUBMISSION_BUCKET"]),
     }

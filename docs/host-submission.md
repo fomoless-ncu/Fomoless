@@ -39,7 +39,7 @@ AI 讀取失敗時（`ai_failed` 是 `true`），主辦方可以再試一次或�
 | --- | --- | --- |
 | `POST /submissions/poster-url` | `{ content_type }` | `poster_key`、`url`、`fields`：用 `multipart/form-data` 直接傳到 S3，5 分鐘內有效，上限 10 MB |
 | `POST /submissions/prefill` | `{ copy }`，最多 3000 字 | `fields`、`warnings`、`ai_failed` |
-| `POST /submissions` | `{ event, submitter_email, poster_key? }` | `submission_id`、`edit_token`、`poster_key` |
+| `POST /submissions` | `{ event, sessions?, submitter_email, poster_key? }` | `submission_id`、`edit_token`、`poster_key`、`sessions` |
 | `GET /submissions/{submission_id}` | 標頭 `X-Edit-Token` | 草稿與審核狀態；`poster_url` 是已存海報的網址，10 分鐘內有效；發布過的多一個 `event_id`，可以連到活動頁；`cancel` 是 `true` 代表正在申請取消 |
 | `PUT /submissions/{submission_id}` | 同建立草稿，加上標頭；草稿、被退回和已發布的投稿可以改，改完回到草稿 | 更新後的狀態 |
 | `POST /submissions/{submission_id}/submit` | 標頭 `X-Edit-Token` | 送審；重複呼叫沒關係 |
@@ -63,6 +63,14 @@ Uabcdef1234567890abcdef1234567890 Gabe
 - 改名單馬上生效，不用重新部署。沒有設定名單時，誰都不能審核。
 
 被退回的投稿，主辦方可以修改後重新送審，海報沿用，審核頁會顯示上次的退回原因。看完之後主辦方又重新送審，會請你重看一次，避免核准到沒看過的內容。
+
+### 多個場次
+
+一份投稿可以有好幾場，最多 20 場。`event` 是第一場，`sessions` 是其他場次，每一場只有 `event_id`、`start_at`、`end_at`、`location`，其他欄位都跟第一場一樣；沒填地點也跟第一場一樣。
+
+- 核准後各存一筆活動，共用 `activity_id`，LINE 和活動頁會合併顯示。
+- `event_id` 由後端產生，更新時要帶回來，改時間後網址才不會變。
+- 發布後拿掉的場次，核准後會標示已取消；已經辦完的場次不會。
 
 ### 修改和取消已發布的活動
 
