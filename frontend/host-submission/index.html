@@ -158,6 +158,18 @@
   .add{all:unset;cursor:pointer;font-size:13px;color:var(--text);text-decoration:underline;text-underline-offset:2px}
 
   .back{align-self:flex-start}
+
+  /* 投過的活動、專屬連結 */
+  .mine{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:0 14px}
+  .mine summary{cursor:pointer;padding:12px 0;font-size:14px;font-weight:500}
+  .mine ul{list-style:none;margin:0;padding:0}
+  .mine li{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);min-height:48px}
+  .mine .open{all:unset;cursor:pointer;flex:1;min-width:0;padding:10px 0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mine .open:disabled{cursor:default;color:var(--muted)}
+  .mine .open:focus-visible,.mine summary:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
+  .mine .st{flex:none;font-size:12px;color:var(--muted)}
+  .mine .st.rejected{color:var(--warn);font-weight:500}
+  .link .btn{width:auto;flex:none}
   .add:disabled{opacity:.4;cursor:default}
 
   .bar{position:fixed;left:0;right:0;bottom:0;z-index:3;display:flex;justify-content:center;
@@ -211,6 +223,10 @@
       <h1>投稿活動</h1>
       <p class="sub">貼上活動文案，AI 會先幫你填好表單。送出後會先存成草稿，團隊審核後才會出現在 FomoLess。</p>
     </div>
+    <details class="mine" id="mine" hidden>
+      <summary>我投過的活動 <span class="cnt" id="mineCnt"></span></summary>
+      <ul id="mineList"></ul>
+    </details>
     <div class="steps" id="steps"><span class="on">1 活動文案</span><span>2 檢查表單</span><span>3 存草稿</span><span>4 送出審核</span></div>
 
     <!-- 步驟 1：文案（必填）、海報（選填，只當活動圖片） -->
@@ -254,6 +270,11 @@
       <div id="notices"></div>
       <div id="form"></div>
       <div id="posterSlot"></div>
+      <div class="field link" id="linkBox" hidden>
+        <div class="lab">專屬連結</div>
+        <div class="row"><input type="text" id="link" readonly aria-label="專屬連結"><button class="btn ghost" id="copyLink" type="button">複製</button></div>
+        <p class="hint">換手機或換瀏覽器時，用這個連結回來修改、看審核結果。拿到連結的人都能修改這份投稿，請自己留著</p>
+      </div>
       <button class="add" id="restart" type="button">重新投稿另一個活動</button>
     </section>
   </main>
@@ -293,7 +314,9 @@
   const USE_API = Boolean(API_BASE);
   const WORK_KEY = "fomoless-host-work";     // 還沒存的內容，重新整理或 LINE 關掉頁面後接著填
   const WORK_DAYS = 7;                       // 裡面有 email，不在別人也會用的電腦上留太久
-  const DRAFT_KEY = "fomoless-host-draft";   // {id, token}：重新整理後可以接著改
+  const DRAFT_KEY = "fomoless-host-draft";   // {id, token}：目前這份，重新整理後可以接著改
+  const MINE_KEY = "fomoless-host-mine";     // [{id, token, title, state}]：這個瀏覽器投過的活動，新的在前
+  const MAX_MINE = 20;
 
   class ApiError extends Error {
     constructor(message, status, fields){ super(message); this.status = status; this.fields = fields || []; }
@@ -366,6 +389,59 @@
   function remember(value){
     saved = value;
     try { value ? localStorage.setItem(DRAFT_KEY, JSON.stringify(value)) : localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+  }
+
+  // ---- 投過的活動 ----
+  const STATE_LABELS = {draft: "草稿", submitted: "審核中", approved: "已發布", rejected: "退回，可以修改"};
+  const readMine = () => { try { return JSON.parse(localStorage.getItem(MINE_KEY)) || []; } catch (e) { return []; } };
+  function writeMine(list){
+    try { localStorage.setItem(MINE_KEY, JSON.stringify(list.slice(0, MAX_MINE))); } catch (e) {}
+    renderMine();
+  }
+  const forgetMine = id => writeMine(readMine().filter(m => m.id !== id));
+  // 已經在清單裡的留在原位，新的放最前面
+  function noteMine({id, token}, title, state){
+    const list = readMine(), entry = {id, token, title, state}, at = list.findIndex(m => m.id === id);
+    if (at < 0) list.unshift(entry); else list[at] = entry;
+    writeMine(list);
+  }
+  function renderMine(){
+    const list = readMine();
+    $("#mine").hidden = !USE_API || !list.length;
+    $("#mineCnt").textContent = `${list.length} 個`;
+    $("#mineList").innerHTML = list.map(m => {
+      const now = saved && saved.id === m.id;
+      return `<li><button type="button" class="open" data-open="${esc(m.id)}" ${now ? "disabled" : ""}>${esc(m.title)}${now ? "（目前這份）" : ""}</button>
+        <span class="st ${esc(m.state)}">${esc(STATE_LABELS[m.state])}</span>
+        ${now ? "" : `<button type="button" class="x" data-forget="${esc(m.id)}" aria-label="從清單移除${esc(m.title)}">×</button>`}</li>`;
+    }).join("");
+  }
+  // 審核結果會變，展開清單時才去問；過期被刪掉的投稿從清單拿掉
+  async function refreshMine(){
+    await Promise.all(readMine().map(async m => {
+      try {
+        const found = await api("GET", `/submissions/${m.id}`, null, m.token);
+        noteMine(m, found.event.title, found.state);
+      } catch (e) { if (e.status === 404) forgetMine(m.id); }
+    }));
+  }
+  // 換一份：記成目前這份再重新載入，由 resume() 讀回來
+  function openDraft({id, token}){
+    const work = readWork();
+    if (work && work.id !== id && !window.confirm("目前還沒存的內容會不見，要打開另一份投稿嗎？")) return;
+    remember({id, token});
+    location.reload();
+  }
+
+  // 權杖放在 # 後面：瀏覽器不會把這段送給伺服器，不會留在存取紀錄
+  const LINK_RE = /^#draft=([0-9a-f]{32})\.([\w-]+)$/;
+  const draftLink = ({id, token}) => `${location.origin}${location.pathname}#draft=${id}.${token}`;
+  function openLink(){
+    const found = LINK_RE.exec(location.hash);
+    if (!found) return false;
+    history.replaceState(null, "", location.pathname + location.search);   // 不留在網址列，截圖或分享頁面才不會外流
+    openDraft({id: found[1], token: found[2]});
+    return true;
   }
 
   // 欄位定義：required 照 Event 的必填；活動方式也要選，避免漏填被當成實體
@@ -582,6 +658,8 @@
     if (step === 1) return step1Bar();
     keepWork();
     $("#restart").disabled = busy;
+    $("#linkBox").hidden = !USE_API || !saved;
+    if (saved) $("#link").value = draftLink(saved);
     $("#back").disabled = busy; $("#back").hidden = !editable();
     if (!editable()){
       const [label, text] = DONE_TEXT[status];
@@ -758,6 +836,7 @@
       } else saved = saved || {id: "local", token: ""};
       savedDraft = snapshot(); posterChanged = false;
       status = "draft";
+      if (USE_API) noteMine(saved, state.title.value.trim(), status);
       setStep(3);
       toast(first ? "已存成草稿，確認沒問題就按「確定送出」" : "草稿已更新");
     });
@@ -795,16 +874,32 @@
   $("#submit").addEventListener("click", () => run($("#submit"), "送出中…", async () => {
     if (USE_API) await api("POST", `/submissions/${saved.id}/submit`, null, saved.token);
     status = "submitted";
+    if (USE_API) noteMine(saved, state.title.value.trim(), status);
     setStep(4);
     toast(USE_API ? "已送出，FomoLess 團隊審核後會發送通知給你" : "本機預覽：沒有真的送出");
   }));
 
   $("#restart").addEventListener("click", () => {
-    if (editable() && !window.confirm("要放棄目前的內容，重新投稿嗎？")) return;
+    const lost = savedDraft === null ? "要放棄目前的內容，重新投稿嗎？"
+      : posterChanged || snapshot() !== savedDraft ? "還沒更新到草稿的修改會不見，要投稿另一個活動嗎？" : "";
+    if (lost && !window.confirm(lost)) return;
     remember(null); forgetWork();
     canKeep = false;
     location.reload();
   });
+
+  $("#copyLink").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("#link").value); toast("已複製專屬連結"); }
+    catch (e) { $("#link").select(); toast("沒辦法自動複製，請長按連結複製"); }
+  });
+  $("#mine").addEventListener("toggle", () => { if ($("#mine").open) refreshMine(); });
+  $("#mineList").addEventListener("click", e => {
+    if (busy) return;
+    const {open, forget} = e.target.dataset;
+    if (open) openDraft(readMine().find(m => m.id === open));
+    if (forget && window.confirm("從清單移除後，要有專屬連結才能再打開。確定移除嗎？")) forgetMine(forget);
+  });
+  window.addEventListener("hashchange", openLink);   // 在已經打開的投稿頁貼上連結
 
   // 重新整理或之後再回來：接著改上次的草稿
   async function resume(){
@@ -818,8 +913,9 @@
       try { found = await api("GET", `/submissions/${mine.id}`, null, mine.token); }
       catch (e) {
         if (e.status !== 404) throw e;
-        remember(null);   // 草稿過期被刪掉了，還沒存的修改仍然帶回來
+        remember(null); forgetMine(mine.id);   // 草稿過期被刪掉了，還沒存的修改仍然帶回來
         canKeep = true;
+        toast("找不到這份投稿，可能已經過期");
         return work && restoreWork(work);
       }
       saved = mine; status = found.state; reviewNote = found.review_note || ""; eventId = found.event_id;
@@ -829,6 +925,7 @@
       loadFields({...fields, submitter_email: {value: found.submitter_email}}, [], false);
       savedDraft = snapshot();
       canKeep = true;
+      noteMine(mine, found.event.title, status);
       if (work && work.id === mine.id && editable()) restoreWork(work); else goStep(2);
     });
   }
@@ -914,7 +1011,8 @@
   const {stage} = window.FOMOLESS_CONFIG || {};
   $("#demo").hidden = Boolean(stage) && stage !== "dev";
   step1Bar();
-  resume();
+  renderMine();
+  if (!openLink()) resume();
 })();
 </script>
 </body>
