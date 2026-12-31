@@ -475,14 +475,25 @@
   let savedDraft = null;      // 上次存的內容
   let status = "draft";       // draft、submitted、approved、rejected
   let reviewNote = "";
+  let eventId = null;         // 核准後才有，用來連到活動頁
   let serverError = "";       // 後端退回的原因，改了表單就清掉
   const locked = () => busy || status !== "draft";
   const setStep = n => document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === n - 1));
   const lockForm = () => document.querySelectorAll("#form input, #form select, #form textarea, #form button").forEach(el => { el.disabled = true; });
 
+  // 列表只有進行中和接下來 30 天的活動，太早發布的要說明什麼時候才看得到
+  const LIST_DAYS = 30;
+  function approvedText(){
+    const {start_at, end_at} = state;
+    const listFrom = new Date(new Date(taipei(start_at.value)) - (LIST_DAYS - 1) * 864e5);
+    if (new Date(taipei(end_at.value || start_at.value)) <= new Date()) return "審核通過，活動已經結束";
+    return listFrom > new Date()
+      ? `審核通過。${listFrom.getMonth() + 1}/${listFrom.getDate()} 起會出現在找活動頁，現在可以先分享活動頁`
+      : "審核通過，學生在找活動頁看得到了";
+  }
   const DONE_TEXT = {
     submitted: ["已送出審核", () => "FomoLess 團隊審核後會發送通知給你，審核期間不能再修改"],
-    approved: ["已發布", () => "這個活動已經審核通過，學生查得到了"],
+    approved: ["已發布", approvedText],
     rejected: ["沒有通過審核", () => reviewNote ? `原因：${reviewNote}` : "可以重新投稿"],
   };
   function refreshBar(){
@@ -494,6 +505,7 @@
       next.hidden = true; submit.hidden = false; submit.disabled = true; submit.textContent = label;
       submit.classList.add("done");
       $("#left").textContent = text();
+      if (eventId) $("#left").insertAdjacentHTML("beforeend", ` <a class="add" href="../events/index.html#event/${encodeURIComponent(eventId)}">打開活動頁</a>`);
       $("#okAll").disabled = true;
       $("#todoCnt").textContent = "";
       return;
@@ -673,7 +685,7 @@
         if (e.status === 404) return remember(null);   // 草稿過期被刪掉了
         throw e;
       }
-      saved = mine; status = found.state; reviewNote = found.review_note || "";
+      saved = mine; status = found.state; reviewNote = found.review_note || ""; eventId = found.event_id;
       poster = {file: null, key: found.poster_key};
       const fields = Object.fromEntries(Object.entries(found.event).map(([k, value]) => [k, {value}]));
       showForm({...fields, submitter_email: {value: found.submitter_email}}, [], false);

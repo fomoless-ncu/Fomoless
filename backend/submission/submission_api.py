@@ -291,6 +291,7 @@ def _public_draft(item: dict) -> dict:
         "submitter_email": item["submitter_email"],
         "poster_key": item.get("poster_key"),
         "review_note": item.get("review_note"),
+        "event_id": item["event"]["event_id"] if item["state"] == "approved" else None,  # 發布後才有活動頁
     }
 
 

@@ -151,6 +151,7 @@ def test_whole_flow_from_copy_to_line_card(aws, monkeypatch, capsys):
     assert "host@example.com" in capsys.readouterr().out
 
     (found,) = search.find_events_this_week(now)
+    assert call("GET /submissions/{submission_id}", **mine)[1]["event_id"] == found["event_id"]
     assert found["title"] == "改過的標題"
     assert found["info_url"] == f"https://web.example/events/#event/{found['event_id']}"
     submission_api._s3().head_object(Bucket="ingest-bucket", Key=found["poster_key"])

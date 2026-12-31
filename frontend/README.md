@@ -77,7 +77,7 @@
 
 | 參數 | 值 | 預設 |
 | --- | --- | --- |
-| `period` | `this_week`（接下來 7 天）、`next_week`（下週一到週日）、`upcoming`（接下來 30 天） | `this_week` |
+| `period` | `this_week`（接下來 7 天）、`next_week`（下週一到週日）、`upcoming`（接下來 30 天）；都包含期間內還在進行的活動，排在最後 | `this_week` |
 | `tags` | 逗號分隔，值同 `tags.js`，例如 `餐點,職涯成長:講座`；不在 `TAG_CATALOG` 的會被略過。`職涯成長:講座` 這種連區塊的值目前只比對 `講座`（區塊規則見 #27） | 不限 |
 | `tag_match` | `any`（符合任一個）、`all`（全部符合） | `any` |
 | `open` | `1`：只要現在可以報名的 | 不限 |
