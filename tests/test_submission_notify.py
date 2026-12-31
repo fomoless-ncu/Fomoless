@@ -61,7 +61,13 @@ def test_host_gets_the_result_by_email(aws, sent):  # noqa: F811
     assert approved.destinations["ToAddresses"] == ["host@example.com"]
     assert approved.subject == "活動已發布：AI 時代的職涯選擇"
     assert "https://web.example/events/#event/" in approved.body
+    assert "職涯" not in rejected.subject + rejected.body  # 標題是外人寫的，不能借退回信寄給沒驗證過的地址
     assert "地點不完整" in rejected.body and "https://web.example/host-submission/" in rejected.body
+
+
+def test_spam_is_rejected_without_email(aws, sent):  # noqa: F811
+    mine, result = decide(aws, "reject", reason="廣告", spam=True)
+    assert (stored(aws, mine)["state"], result["email"], sent) == ("rejected", "skipped", [])
 
 
 @pytest.mark.parametrize("action,state", [("approve", "approved"), ("reject", "rejected")])

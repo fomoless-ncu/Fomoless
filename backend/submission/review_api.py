@@ -2,9 +2,10 @@
 
   GET  /review/submissions                 待審核的投稿，含所有欄位和海報
   POST /review/submissions/{id}/approve    核准並發布 {version}
-  POST /review/submissions/{id}/reject     退回 {version, reason}
+  POST /review/submissions/{id}/reject     退回 {version, reason, spam?}
 
-後兩個的回傳都有 email：通知信 sent（寄出）、failed（失敗）、off（沒設定寄件者）。
+後兩個的回傳都有 email：通知信 sent（寄出）、failed（失敗）、off（沒設定寄件者）、
+skipped（垃圾投稿，不寄）。
 名單放在 Parameter Store 的 {SSM_PREFIX}/reviewers，一行一個人：「LINE userId 空格 名字」。
 每次請求都重讀，把人移出名單後馬上失效。log 不記投稿內容、LINE userId 或錯誤訊息全文。
 """
@@ -126,7 +127,9 @@ def _route(event: dict) -> dict:
         item = load_for_review(_store(), submission_id, body["version"])
         _store().reject(item, reason.strip(), now_taipei(), reviewer=reviewer)
         logger.info("Submission rejected")
-        email = email_rejected(item["submitter_email"], item["event"]["title"], reason.strip())
+        # 垃圾投稿填的 email 可能是別人的，不寄信打擾
+        spam = body.get("spam") is True
+        email = "skipped" if spam else email_rejected(item["submitter_email"], item["submitted_at"], reason.strip())
         return {"state": "rejected", "email": email}
     raise SubmissionError(404, "not_found", "沒有這個路徑")
 

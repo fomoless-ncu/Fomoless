@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime
 from typing import Literal
 
 import boto3
@@ -55,12 +56,13 @@ def email_approved(to: str, title: str, info_url: str) -> EmailStatus:
     )
 
 
-def email_rejected(to: str, title: str, reason: str) -> EmailStatus:
-    title = " ".join(title.split())
+def email_rejected(to: str, submitted_at: str, reason: str) -> EmailStatus:
+    """不放標題：收件地址沒驗證過，不能讓人把廣告寫進標題、再借退回信寄給別人。"""
+    when = datetime.fromisoformat(submitted_at).strftime("%Y/%m/%d %H:%M")
     return _send(
         to,
-        f"活動投稿需要修改：{title}",
-        f"你投稿的「{title}」還不能發布，原因：\n\n{reason}\n\n"
+        "活動投稿需要修改",
+        f"你在 {when} 送審的活動投稿還不能發布，原因：\n\n{reason}\n\n"
         "請用當初投稿的瀏覽器打開投稿頁，修改後重新送審：\n"
         f"{os.environ['FRONTEND_URL']}/host-submission/\n\nFomoLess 團隊",
     )
