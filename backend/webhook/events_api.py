@@ -4,7 +4,8 @@
   GET /events/{event_id}      單一場次詳情
 
 活動資料本來就公開，第一階段不驗證身分。查詢沿用 LINE Bot 的 search.py，
-網頁和「本週活動」關鍵字回覆的結果才會一致；只讀已發布（published）的場次。
+網頁和「本週活動」關鍵字回覆的結果才會一致；列表只有已發布（published）的場次，
+詳情多了已取消的，學生從舊連結或日曆點進來才知道取消了。
 """
 
 import json
@@ -96,12 +97,14 @@ def _error(status: int, code: str, message: str) -> dict:
 def registration_state(event: dict, now: datetime) -> str:
     """後端算好的報名狀態，前端直接顯示，不用自己判斷。
 
-    open 可報名／waitlist 額滿可候補／full 已額滿／not_started 尚未開放／closed 已截止／unknown 資料不足。
+    open 可報名／waitlist 額滿可候補／full 已額滿／not_started 尚未開放／closed 已截止／unknown 資料不足／cancelled 活動已取消。
     規則和 LINE 卡片、「開放報名中」查詢一致：
     - 名額已滿以人數為準，不採信可能過時的 registration_status（同 activity_flex._registration）
     - open 直接沿用 search.is_registration_open()；免報名（registration_method=none）沒被排除時也算 open，
       前端看 registration_method 顯示「免報名」
     """
+    if event.get("status") == "cancelled":
+        return "cancelled"
     status = event.get("registration_status")
     closes = _as_datetime(event.get("registration_end"))
     if status == "closed" or (closes is not None and closes <= now):
@@ -200,7 +203,7 @@ def get_event(event_id: str, now: datetime | None = None) -> dict:
     if not EVENTS_TABLE:
         return _error(404, "not_found", "找不到這個活動")
     item = boto3.resource("dynamodb").Table(EVENTS_TABLE).get_item(Key={"event_id": event_id}).get("Item")
-    if not item or item.get("status") != "published":  # 草稿不給學生看，也不透露是否存在
+    if not item or item.get("status") not in ("published", "cancelled"):  # 草稿不給學生看，也不透露是否存在
         return _error(404, "not_found", "找不到這個活動")
     return _response(200, {"event": to_public(item, now or datetime.now(UTC))}, cache=True)
 

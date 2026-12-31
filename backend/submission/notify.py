@@ -56,13 +56,25 @@ def email_approved(to: str, title: str, info_url: str) -> EmailStatus:
     )
 
 
-def email_rejected(to: str, submitted_at: str, reason: str) -> EmailStatus:
-    """不放標題：收件地址沒驗證過，不能讓人把廣告寫進標題、再借退回信寄給別人。"""
-    when = datetime.fromisoformat(submitted_at).strftime("%Y/%m/%d %H:%M")
+def email_cancelled(to: str, title: str, info_url: str) -> EmailStatus:
+    title = " ".join(title.split())
     return _send(
         to,
+        f"活動已取消：{title}",
+        f"「{title}」已經從活動列表拿掉，學生打開活動頁會看到「已取消」。\n\n活動頁：{info_url}\n\nFomoLess 團隊",
+    )
+
+
+def email_rejected(item: dict, reason: str) -> EmailStatus:
+    """不放標題：收件地址沒驗證過，不能讓人把廣告寫進標題、再借退回信寄給別人。"""
+    when = datetime.fromisoformat(item["submitted_at"]).strftime("%Y/%m/%d %H:%M")
+    what = "活動投稿還不能發布"
+    if item.get("published"):  # 改到一半或申請取消被退回，線上的活動沒有變
+        what = ("取消申請" if item.get("cancel") else "修改") + "沒有通過，線上的活動維持原樣"
+    return _send(
+        item["submitter_email"],
         "活動投稿需要修改",
-        f"你在 {when} 送審的活動投稿還不能發布，原因：\n\n{reason}\n\n"
-        "請用當初投稿的瀏覽器打開投稿頁，修改後重新送審：\n"
+        f"你在 {when} 送審的{what}，原因：\n\n{reason}\n\n"
+        "請用專屬連結，或當初投稿的瀏覽器打開投稿頁，修改後重新送審：\n"
         f"{os.environ['FRONTEND_URL']}/host-submission/\n\nFomoLess 團隊",
     )

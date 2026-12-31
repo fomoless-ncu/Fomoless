@@ -306,6 +306,7 @@
         <div class="row"><input type="text" id="link" readonly aria-label="專屬連結"><button class="btn ghost" id="copyLink" type="button">複製</button></div>
         <p class="hint">換手機或換瀏覽器時，用這個連結回來修改、看審核結果。拿到連結的人都能修改這份投稿，請自己留著</p>
       </div>
+      <button class="add" id="cancelEvent" type="button" hidden>申請取消這個活動</button>
       <button class="add" id="restart" type="button">重新投稿另一個活動</button>
     </section>
   </main>
@@ -441,7 +442,7 @@
   }
 
   // ---- 投過的活動 ----
-  const STATE_LABELS = {draft: "草稿", submitted: "審核中", approved: "已發布", rejected: "退回，可以修改"};
+  const STATE_LABELS = {draft: "草稿", submitted: "審核中", approved: "已發布", rejected: "退回，可以修改", cancelled: "已取消"};
   const readMine = () => {
     try { return (JSON.parse(localStorage.getItem(MINE_KEY)) || []).filter(isFresh); }
     catch (e) { return []; }
@@ -641,7 +642,7 @@
         .map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join("");
     }
     $("#form").innerHTML = FIELDS.map(fieldHTML).join("");
-    const rejection = editable() && reviewNote ? [`${status === "rejected" ? "沒有通過審核，原因" : "上次退回的原因"}：${reviewNote}`] : [];
+    const rejection = editable() && reviewNote ? [`${status === "rejected" ? `沒有通過審核${eventId ? "（線上的活動沒有變）" : ""}，原因` : "上次退回的原因"}：${reviewNote}`] : [];
     $("#notices").innerHTML = [...rejection, ...(editable() ? notices : [])].map(n => `<p class="hint warn">${esc(n)}</p>`).join("")
       + (aiFailed && editable() ? `<button type="button" class="add" id="retry">再試一次</button>` : "");
     document.querySelectorAll("#form textarea").forEach(grow);
@@ -657,11 +658,15 @@
   let busy = false;           // 等 API 時鎖住按鈕，避免重複送出
   let saved = null;           // {id, token}；null＝還沒存過
   let savedDraft = null;      // 上次存的內容
-  let status = "draft";       // draft、submitted、approved、rejected
+  let status = "draft";       // draft、submitted、approved、rejected、cancelled
+  let editing = false;        // 已發布的活動按了「修改內容」
+  let cancelling = false;     // 送審的是取消申請
   let reviewNote = "";
-  let eventId = null;         // 核准後才有，用來連到活動頁
+  let eventId = null;         // 發布過才有，用來連到活動頁
   let serverError = "";       // 後端退回的原因，改了表單就清掉
-  const editable = () => status === "draft" || status === "rejected";   // 被退回可以修改後重新送審
+  const editable = () => status === "draft" || status === "rejected" || editing;   // 被退回可以修改後重新送審
+  const ended = () => new Date(taipei(state.end_at.value || state.start_at.value)) <= new Date();
+  const LIVE_NOTE = "審核通過前，學生看到的還是原本的內容";
   const locked = () => busy || !editable();
   const setStep = n => document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === n - 1));
   const lockForm = () => document.querySelectorAll("#form input, #form select, #form textarea, #form button").forEach(el => { el.disabled = true; });
@@ -669,16 +674,18 @@
   // 列表只有進行中和接下來 30 天的活動，太早發布的要說明什麼時候才看得到
   const LIST_DAYS = 30;
   function approvedText(){
-    const {start_at, end_at} = state;
+    const {start_at} = state;
     const listFrom = new Date(new Date(taipei(start_at.value)) - (LIST_DAYS - 1) * 864e5);
-    if (new Date(taipei(end_at.value || start_at.value)) <= new Date()) return "審核通過，活動已經結束";
+    if (ended()) return "審核通過，活動已經結束";
     return listFrom > new Date()
       ? `審核通過。${listFrom.getMonth() + 1}/${listFrom.getDate()} 起會出現在找活動頁，現在可以先分享活動頁`
       : "審核通過，學生在找活動頁看得到了";
   }
   const DONE_TEXT = {
-    submitted: ["已送出審核", () => "FomoLess 團隊審核後會發送通知給你，審核期間不能再修改"],
+    submitted: ["已送出審核", () => cancelling ? "已申請取消，審核通過後，學生打開活動頁會看到「已取消」"
+      : `FomoLess 團隊審核後會發送通知給你，審核期間不能再修改${eventId ? `。${LIVE_NOTE}` : ""}`],
     approved: ["已發布", approvedText],
+    cancelled: ["已取消", () => "活動已取消，學生打開活動頁會看到「已取消」"],
   };
   // ---- 還沒存的內容暫存在瀏覽器；海報檔案太大不存，要重新選 ----
   let canKeep = false;        // 讀完上次的內容才開始存，免得一打開就用空白蓋掉
@@ -720,9 +727,13 @@
     $("#linkBox").hidden = !USE_API || !saved;
     if (saved) $("#link").value = draftLink(saved);
     $("#back").disabled = busy; $("#back").hidden = !editable();
+    // 發布後到活動結束前都能申請取消；審核中的要等結果
+    $("#cancelEvent").hidden = !eventId || ["submitted", "cancelled"].includes(status) || ended();
+    $("#cancelEvent").disabled = busy;
     if (!editable()){
       const [label, text] = DONE_TEXT[status];
-      next.hidden = true; submit.hidden = false; submit.disabled = true; submit.textContent = label;
+      next.hidden = status !== "approved" || !eventId || ended(); next.disabled = busy; next.textContent = "修改內容";
+      next.classList.remove("done"); next.classList.replace("primary", "ghost"); submit.hidden = false; submit.disabled = true; submit.textContent = label;
       submit.classList.add("done");
       $("#left").textContent = text();
       if (eventId) $("#left").insertAdjacentHTML("beforeend", ` <a class="add" href="../events/index.html#event/${encodeURIComponent(eventId)}">打開活動頁</a>`);
@@ -757,7 +768,8 @@
     submit.hidden = false;
     submit.disabled = busy || dirty || status !== "draft" || t.length > 0;
     $("#left").textContent = problem
-      || (status === "rejected" && !dirty ? "照退回原因修改後按「更新草稿」，就能重新送審"
+      || (status === "approved" && !dirty ? `改好後按「更新草稿」再送審。${LIVE_NOTE}`
+      : status === "rejected" && !dirty ? "照退回原因修改後按「更新草稿」，就能重新送審"
       : dirty ? "草稿有修改，先按「更新草稿」再送出" : "草稿已儲存，可以之後再改，確認沒問題就按「確定送出」");
   }
   function confirm(key){
@@ -883,6 +895,7 @@
 
   $("#next").addEventListener("click", () => {
     if (step === 1) return prefillForm($("#next"));
+    if (!editable()){ editing = true; return goStep(2); }
     run($("#next"), "儲存中…", async () => {
       const first = saved === null;
       if (USE_API){
@@ -894,7 +907,7 @@
         } else poster.key = (await api("PUT", `/submissions/${saved.id}`, draft(), saved.token)).poster_key;
       } else saved = saved || {id: "local", token: ""};
       savedDraft = snapshot(); posterChanged = false;
-      status = "draft";
+      status = "draft"; editing = false;
       if (USE_API) noteMine(saved, state.title.value.trim(), status);
       setStep(3);
       toast(first ? "已存成草稿，確認沒問題就按「確定送出」" : "草稿已更新");
@@ -937,6 +950,17 @@
     setStep(4);
     toast(USE_API ? "已送出，FomoLess 團隊審核後會發送通知給你" : "本機預覽：沒有真的送出");
   }));
+
+  $("#cancelEvent").addEventListener("click", () => {
+    if (!window.confirm("要申請取消這個活動嗎？審核通過後，學生會看到「已取消」，不能復原。還沒送審的修改也不會發布。")) return;
+    run($("#cancelEvent"), "送出中…", async () => {
+      await api("POST", `/submissions/${saved.id}/cancel`, null, saved.token);
+      status = "submitted"; cancelling = true; editing = false;
+      noteMine(saved, state.title.value.trim(), status);
+      setStep(4);
+      toast("已申請取消，審核後會發送通知給你");
+    }).then(() => { $("#cancelEvent").textContent = "申請取消這個活動"; });
+  });
 
   $("#restart").addEventListener("click", () => {
     const lost = savedDraft === null ? "要放棄目前的內容，重新投稿嗎？"
@@ -1052,7 +1076,8 @@
         toast("找不到這份投稿，可能已經過期");
         return work && restoreWork(work);
       }
-      remember({id: mine.id, token: mine.token}); status = found.state; reviewNote = found.review_note || ""; eventId = found.event_id;
+      remember({id: mine.id, token: mine.token}); status = found.state; reviewNote = found.review_note || ""; eventId = found.event_id; cancelling = found.cancel;
+      editing = Boolean(status === "approved" && work && work.id === mine.id);   // 改到一半，接著改
       poster = {file: null, key: found.poster_key};
       showPoster(found.poster_url, "目前的海報");
       const fields = Object.fromEntries(Object.entries(found.event).map(([k, value]) => [k, {value}]));

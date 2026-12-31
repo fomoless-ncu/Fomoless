@@ -259,7 +259,7 @@ def test_submission_routes_match_handler(resources):
     fn = resources["SubmissionApiFunction"]["Properties"]
     routes = {f"{e['Properties']['Method']} {e['Properties']['Path']}" for e in fn["Events"].values()}
     source = (TEMPLATE.parent / fn["CodeUri"] / "submission_api.py").read_text(encoding="utf-8")
-    assert len(routes) == 6
+    assert len(routes) == 7
     for route in routes:
         assert f'route == "{route}"' in source, route
 

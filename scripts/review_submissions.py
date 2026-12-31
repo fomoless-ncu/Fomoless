@@ -41,12 +41,20 @@ def printable(value) -> str:
     return "\n    ".join(clean)
 
 
+def kind(item: dict) -> str:
+    if item.get("cancel"):
+        return "（申請取消）"
+    return "（修改已發布的活動）" if item.get("published") else "（重新送審）" if item.get("review_note") else ""
+
+
 def show(item: dict, s3, outputs: dict[str, str]) -> None:
-    print(f"編號　　{item['submission_id']}\n狀態　　{item['state']}\n投稿者　{printable(item['submitter_email'])}")
+    print(
+        f"編號　　{item['submission_id']}\n狀態　　{item['state']}{kind(item)}\n投稿者　{printable(item['submitter_email'])}"
+    )
     print(f"版本　　{item.get('version', '還沒送審')}")
     if item.get("review_note"):
         print(f"上次退回原因　{printable(item['review_note'])}")
-    for key, value in event_fields(item).items():
+    for key, value in event_fields(item["event"]).items():
         print(f"{key}：{printable(value)}")
     if url := poster_link(s3, item, outputs["SubmissionBucketName"]):
         print(f"海報（10 分鐘內有效）：{url}")
@@ -56,7 +64,7 @@ def run(args: argparse.Namespace, store: SubmissionStore, s3, outputs: dict[str,
     if args.command == "list":
         items = store.list_submitted()
         for item in items:
-            again = "（重新送審）" if item.get("review_note") else ""
+            again = kind(item)
             title = printable(item["event"]["title"])
             print(f"{item['submission_id']}  {item['event']['start_at'][:16]}  {title}{again}")
         print(f"共 {len(items)} 份待審核")
@@ -75,7 +83,9 @@ def run(args: argparse.Namespace, store: SubmissionStore, s3, outputs: dict[str,
         event = approve(store, s3, item, places, args.reviewer, now_taipei())
         if item.get("poster_key") and not event.poster_key:
             print("海報已過期，這次發布不含海報")
-        print(f"已發布：{event.info_url}\n請寄信通知：{printable(item['submitter_email'])}")
+        print(
+            f"{'已取消' if item.get('cancel') else '已發布'}：{event.info_url}\n請寄信通知：{printable(item['submitter_email'])}"
+        )
     else:
         store.reject(item, args.reason, now_taipei(), reviewer=args.reviewer)
         print(f"已退回。請寄信通知：{printable(item['submitter_email'])}")

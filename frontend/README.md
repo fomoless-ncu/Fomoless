@@ -104,6 +104,7 @@ const { count, events } = await res.json();   // 錯誤時是 { error: { code, m
 | `not_started` | 還沒開放報名 | 尚未開放 |
 | `closed` | 報名已截止 | 已截止 |
 | `unknown` | 資料不足 | 不顯示標記 |
+| `cancelled` | 活動已取消，只有 `GET /events/{event_id}` 會出現，列表不會列 | 已取消，不顯示報名和日曆按鈕 |
 
 海報用 `poster_key`（例如 `posters/0123456789abcdef.webp`），圖片網址是網頁自己的網域加上 `/poster_key`，由同一個 CloudFront 提供；沒有海報時沒有這個欄位。`image_urls` 是 Portal 的網址，要登入 iNCU 才看得到，不要拿來顯示。本機開發沒有 `/posters/`，所以看不到海報。
 

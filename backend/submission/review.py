@@ -21,6 +21,9 @@ HIDDEN = {
     "categories",
     "is_full",
     "registration_status",
+    "info_url",
+    "poster_key",
+    "content_hash",
 }
 
 
@@ -33,9 +36,9 @@ class Places(NamedTuple):
     frontend_url: str
 
 
-def event_fields(item: dict) -> dict[str, Any]:
+def event_fields(event: dict) -> dict[str, Any]:
     """審核者要看的活動欄位，沒填的不列。"""
-    values = Event.from_dynamo_item(item["event"]).model_dump(mode="json", exclude=HIDDEN, exclude_none=True)
+    values = Event.from_dynamo_item(event).model_dump(mode="json", exclude=HIDDEN, exclude_none=True)
     return {key: value for key, value in values.items() if value not in ([], {})}
 
 
@@ -56,7 +59,7 @@ def load_for_review(store: SubmissionStore, submission_id: str, version: str) ->
 
 
 def _copy_poster(s3, item: dict, places: Places) -> str | None:
-    """海報搬到永久保存的 posters/；投稿 bucket 的檔案會自動刪除。過期了就回傳 None。"""
+    """海報搬到永久保存的 posters/；投稿 bucket 的檔案會自動刪除。過期了就回傳 None，已發布過同一張的沿用。"""
     source = item.get("poster_key")
     if not source:
         return None
@@ -71,17 +74,18 @@ def _copy_poster(s3, item: dict, places: Places) -> str | None:
         # 函式沒有列出 bucket 的權限，物件不存在時 S3 會回 403 而不是 404
         if exc.response["Error"]["Code"] not in ("NoSuchKey", "404", "AccessDenied", "403"):
             raise
-        return None
+        return target if target in {e.get("poster_key") for e in item.get("published") or []} else None
     return target
 
 
 def approve(store: SubmissionStore, s3, item: dict, places: Places, reviewer: str, now: datetime) -> Event:
-    """發布活動。回傳的 poster_key 是 None 但投稿有海報時，代表海報已過期。"""
+    """發布、更新或取消活動。回傳的 poster_key 是 None 但投稿有海報時，代表海報已過期。"""
     return store.approve(
         item,
         places.events_table,
         now,
         info_url=f"{places.frontend_url}/events/#event/{item['event']['event_id']}",
-        poster_key=_copy_poster(s3, item, places),
+        # 取消時不看草稿的海報：可能是改到一半、沒審過的
+        poster_key=None if item.get("cancel") else _copy_poster(s3, item, places),
         reviewer=reviewer,
     )
