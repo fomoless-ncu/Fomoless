@@ -36,7 +36,8 @@ def test_webhook_timeout_covers_every_wait(resources):
 
 def test_webhook_can_only_call_itself_and_remember_deliveries(resources):
     webhook = resources["LineWebhookFunction"]["Properties"]
-    remember, run_self = webhook["Policies"][-1]["Statement"]
+    remember, subscriptions, run_self = webhook["Policies"][-1]["Statement"]
+    assert subscriptions["Resource"] == {"Fn::GetAtt": ["UsersTable", "Arn"]}
     assert (remember["Action"], remember["Resource"]) == (
         "dynamodb:PutItem",
         {"Fn::GetAtt": ["WebhookDeliveriesTable", "Arn"]},

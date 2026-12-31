@@ -47,24 +47,28 @@ from linebot.v3.webhooks import (
     MessageEvent,
     PostbackEvent,
     TextMessageContent,
+    UnfollowEvent,
     UserMentionee,
     UserSource,
 )
 
 from activity_flex import (
+    MAX_ACTIVITY_CARDS,
     PARTIAL_MATCH_NOTICE,
     WEEKDAYS,
     ActivityReply,
     build_activity_reply,
-    build_website_reply,
+    build_link_reply,
     match_label,
 )
 from delivery import first_delivery, run_in_background
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_intent_classifier, create_query_parser
 from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message, rule_intent
+from push_candidates import select_push_candidates
 from search import count_matched_tags, find_events_this_week, is_ongoing, search_events
 from shared.privacy import redact_contacts
+from shared.users import UserStore
 from week import TAIPEI
 
 # ---------- 全域設定 ----------
@@ -101,6 +105,7 @@ FIXED_ACTIVITY_QUERIES = {
 }
 
 ALL_ACTIVITIES_TEXT = "所有活動"  # 回一張連到活動網頁的卡片
+MY_SUBSCRIPTIONS_TEXT = "我的訂閱"  # 接下來 7 天符合訂閱標籤的活動
 TRY_ASKING_TEXT = "試試這樣問"  # rich menu 的按鈕（scripts/setup_rich_menu.py）
 
 # 每則回覆下方的快速回覆，點了就送出同樣的文字；都由固定問句處理，不經過 AI。
@@ -112,6 +117,7 @@ QUICK_REPLY_TEXTS = (
     "有供餐的活動",
     "還能報名的活動",
     "最近新上架的活動",
+    MY_SUBSCRIPTIONS_TEXT,
 )
 PICK_DATE = "pick-date"  # 「選日期」選完後，LINE 送回來的 postback 內容
 
@@ -140,6 +146,7 @@ HELP_TEXT = (
 JOIN_TEXT = "我是 FomoLess，可以幫大家找校內活動！\n在群組裡 @我 再加上問題就好，例如：\n・@FomoLess 本週活動"
 NOT_TEXT_TEXT = "我目前只看得懂文字訊息。\n點下方的按鈕，或輸入「本週活動」看看接下來 7 天有哪些校內活動。"
 UNRELATED_TEXT = "我只能幫你找校內活動喔！🙌\n可以問我「本週活動」或「下週有講座嗎？」"
+PRIVATE_ONLY_TEXT = "「我的訂閱」只有你自己看得到，請到跟我的一對一聊天裡問。"
 NO_WEBSITE_TEXT = "活動網頁暫時無法開啟，先輸入「本週活動」看看吧！"  # 沒有設定 FRONTEND_URL 時
 # Jev 輸入路由判斷不是活動查詢時的固定回覆
 INTENT_REPLIES = {
@@ -190,6 +197,11 @@ def get_line_config() -> Configuration:
 def get_query_parser() -> ActivityQueryParser:
     """依供應商設定建立並快取活動查詢解析器。"""
     return create_query_parser(get_secret)
+
+
+@cache
+def get_user_store() -> UserStore:
+    return UserStore(boto3.resource("dynamodb").Table(os.environ["USERS_TABLE"]))
 
 
 @lru_cache(maxsize=1)
@@ -293,7 +305,9 @@ def fixed_activity_query(text: str) -> ActivityQuery | None:
 def needs_ai(text: str) -> bool:
     """這則訊息是不是要等外部模型；固定問句和規則就能判斷的打招呼、問用法不用等。"""
     text = text.strip()
-    if text.rstrip("?？").rstrip() in ("", TRY_ASKING_TEXT, ALL_ACTIVITIES_TEXT) or fixed_activity_query(text):
+    if text.rstrip("?？").rstrip() in ("", TRY_ASKING_TEXT, ALL_ACTIVITIES_TEXT, MY_SUBSCRIPTIONS_TEXT):
+        return False
+    if fixed_activity_query(text):
         return False
     return rule_intent(text) not in INTENT_REPLIES
 
@@ -328,7 +342,12 @@ def respond_to_text(text: str, user_id: str | None = None) -> str | ActivityRepl
     if question == TRY_ASKING_TEXT:
         return HELP_TEXT
     if question == ALL_ACTIVITIES_TEXT:
-        return build_website_reply(f"{FRONTEND_URL}/events/") if FRONTEND_URL else NO_WEBSITE_TEXT
+        if not FRONTEND_URL:
+            return NO_WEBSITE_TEXT
+        body = "到活動網頁瀏覽接下來 30 天的活動，可以搜尋、篩選，也可以看行事曆。"
+        return build_link_reply(ALL_ACTIVITIES_TEXT, body, "打開活動網頁", f"{FRONTEND_URL}/events/")
+    if question == MY_SUBSCRIPTIONS_TEXT:
+        return respond_to_subscriptions(user_id) if user_id else PRIVATE_ONLY_TEXT
 
     query = fixed_activity_query(text)
     if query is None:
@@ -381,6 +400,36 @@ def respond_to_text(text: str, user_id: str | None = None) -> str | ActivityRepl
     except Exception as error:
         logger.warning("Activity query failed: %s", type(error).__name__)
         return "暫時無法查詢活動，請稍後再試。"
+
+
+def respond_to_subscriptions(user_id: str) -> str | ActivityReply:
+    """「我的訂閱」：接下來 7 天符合訂閱標籤的活動，挑選規則和推播一樣。"""
+    now = datetime.now(TAIPEI)
+    try:
+        tags = get_user_store().settings(user_id, now).subscriptions
+        # 推播排除已額滿、截止報名的活動；這裡也一樣，才不會兩邊看到的不同
+        events = select_push_candidates(find_events_this_week(now), tags, now=now, limit=MAX_ACTIVITY_CARDS)
+    except Exception as error:
+        logger.warning("Subscription query failed: %s", type(error).__name__)
+        return "暫時無法查詢你的訂閱，請稍後再試。"
+    logger.info("Subscriptions answered: tags=%d events=%d", len(tags), len(events))
+    if not tags:
+        if not FRONTEND_URL:
+            return NO_WEBSITE_TEXT
+        body = "你還沒有訂閱標籤。選好有興趣的標籤後，在這裡就能看到相符的活動。"
+        return build_link_reply(MY_SUBSCRIPTIONS_TEXT, body, "選擇標籤", f"{FRONTEND_URL}/subscription/")
+    label = "接下來 7 天符合訂閱"
+    if not events:
+        return f"{label}的活動目前沒有。\n可以多選幾個標籤，或輸入「本週活動」看全部。"
+    return ActivityReply(build_activity_reply(events, label, (), FRONTEND_URL), format_events(events, label))
+
+
+def update_retention(user_id: str, blocked: bool) -> None:
+    """封鎖後 30 天刪除訂閱資料；這段期間解除封鎖就恢復。失敗只記 log，不影響歡迎訊息。"""
+    try:
+        get_user_store().set_blocked(user_id, blocked, datetime.now(TAIPEI))
+    except Exception as error:
+        logger.warning("Subscription retention update failed: %s", type(error).__name__)
 
 
 def respond_to_date(value: str) -> str | ActivityReply:
@@ -446,7 +495,11 @@ def handle_event(event) -> None:
     in_group = not isinstance(event.source, UserSource)
     question = question_in(event)
     content: str | ActivityReply
+    if isinstance(event, UnfollowEvent):
+        update_retention(event.source.user_id, blocked=True)
+        return  # 已經封鎖，沒有辦法回覆
     if isinstance(event, FollowEvent):
+        update_retention(event.source.user_id, blocked=False)
         content = WELCOME_TEXT  # 學生加好友（或解除封鎖）
     elif isinstance(event, JoinEvent):
         content = JOIN_TEXT
