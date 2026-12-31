@@ -123,14 +123,18 @@
         const line = el("p", "已發布，", "muted"), link = el("a", "看活動頁");
         link.href = result.info_url;
         line.append(link);
-        return [line, el("p", `請寄信通知 ${item.submitter_email}`, "muted"),
+        return [line, mailed(item, result.email),
           ...(result.poster_missing ? [el("p", "海報已過期，這次發布沒有海報", "warn")] : [])];
       });
     };
     confirmReject.onclick = () => decide("reject", { reason: reason.value.trim() },
-      () => [el("p", `已退回，請寄信通知 ${item.submitter_email}`, "muted")]);
+      result => [el("p", "已退回", "muted"), mailed(item, result.email)]);
     return box;
   }
+
+  // 通知信沒寄出時，要讓審核者知道得自己寄
+  const mailed = (item, status) => status === "sent" ? el("p", `已寄信通知 ${item.submitter_email}`, "muted")
+    : el("p", `${status === "failed" ? "通知信寄送失敗" : "還沒設定自動寄信"}，請自己寄信通知 ${item.submitter_email}`, "warn");
 
   let pending = 0, reviewer = "";
   function count(change) {

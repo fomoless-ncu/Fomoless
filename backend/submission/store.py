@@ -114,10 +114,10 @@ class SubmissionStore:
             "已經送出審核，不能再修改",
         )
 
-    def submit(self, item: dict, now: datetime) -> None:
-        """重複送出視為成功（使用者連點或網路重試）。"""
+    def submit(self, item: dict, now: datetime) -> bool:
+        """重複送出視為成功（使用者連點或網路重試）；這次才送出的回傳 True。"""
         if item["state"] == "submitted":
-            return
+            return False
         self._transition(
             item["submission_id"],
             "draft",
@@ -130,6 +130,7 @@ class SubmissionStore:
             "這份投稿已經處理過了",
             remove="expires_at",
         )
+        return True
 
     # ---- 審核者（review.py）----
     def list_submitted(self) -> list[dict]:

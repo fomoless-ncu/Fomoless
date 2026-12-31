@@ -63,7 +63,11 @@ Uabcdef1234567890abcdef1234567890 Gabe
 
 被退回的投稿，主辦方可以修改後重新送審，海報沿用，審核頁會顯示上次的退回原因。看完之後主辦方又重新送審，會請你重看一次，避免核准到沒看過的內容。
 
-目前沒有新投稿提醒，審核結果也要自己寄信。
+### 通知
+
+- **新投稿**：會通知 SNS 主題（部署輸出 `ReviewTopicArn`）的訂閱者。每個審核者在 AWS Console → SNS → 這個主題 → Create subscription → Email 加一次，再點確認信。
+- **審核結果**：從審核網頁核准或退回後，自動寄信給主辦方，附活動頁連結或退回原因。寄信失敗不影響審核結果，審核頁會請你自己寄。用指令審核的不會自動寄。
+- **開啟寄信**：先在 SES（`ap-east-2`）驗證寄件的 email 或網域，並申請離開 sandbox（不然只能寄給驗證過的信箱），再把 `SubmissionEmailSender=<寄件者>` 加進 `samconfig.toml` 的 `parameter_overrides`。沒設定就不寄。
 
 網頁打不開時，可以用自己的 AWS 帳號執行（預設 dev，正式環境加 `--stage prod`）：
 
@@ -92,5 +96,4 @@ python scripts/review_submissions.py reject <submission_id> --version <版本> -
 
 ## 還沒定案
 
-- 新投稿提醒、自動寄審核結果
 - 用真實文案評估預填準確率
