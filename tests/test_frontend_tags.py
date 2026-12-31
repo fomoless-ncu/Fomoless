@@ -67,6 +67,18 @@ def test_tags_match_catalog():
 
 
 @pytest.mark.skipif(not catalog_v1_merged(), reason="等 PR #30（標籤清單 v1）合併進 develop")
+def test_subscription_keys_match_backend():
+    """頁面會存的每一個值，後端都要接受；反過來也一樣。"""
+    count = [t for s in load_sections() for g in s["groups"] if g.get("format") for t in g["tags"]]
+    keys = {
+        f"{s['name']}:{t}" if g.get("format") and count.count(t) > 1 else t
+        for s in load_sections()
+        for g in s["groups"]
+        for t in g["tags"]
+    }
+    assert keys == models.VALID_SUBSCRIPTION_KEYS
+
+
 def test_learning_passport_groups_match():
     sections = load_sections()
     credit = next(s for s in sections if s["key"] == "credit_hours")
