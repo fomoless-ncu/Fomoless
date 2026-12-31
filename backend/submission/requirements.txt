@@ -3,6 +3,5 @@
 pydantic==2.14.4
 openai==3.76.1
 google-genai==3.12.0
-# 海報：檢查與縮圖、解 QR code（兩個都有 arm64 套件，不需要系統函式庫）
+# 海報：檢查與縮圖
 pillow==13.0.0
-zxing-cpp==3.2.2

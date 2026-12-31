@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -26,14 +25,6 @@ class TokenUsage:
     total_tokens: int = 0
 
 
-@dataclass(frozen=True)
-class ImageInput:
-    """附在輸入裡的圖片（目前只有投稿海報用到）。"""
-
-    data: bytes
-    mime_type: str
-
-
 class LLMClient(ABC):
     """結構化輸出的模型用戶端（Azure／Gemini 各一個實作）。
 
@@ -43,7 +34,5 @@ class LLMClient(ABC):
     last_usage: TokenUsage | None = None
 
     @abstractmethod
-    def structured(
-        self, *, instructions: str, input: str, schema: type[SchemaT], images: Sequence[ImageInput] = ()
-    ) -> SchemaT:
-        """以 instructions 為系統指令處理 input（可附圖片），回傳通過 schema 驗證的結果。"""
+    def structured(self, *, instructions: str, input: str, schema: type[SchemaT]) -> SchemaT:
+        """以 instructions 為系統指令處理 input，回傳通過 schema 驗證的結果。"""

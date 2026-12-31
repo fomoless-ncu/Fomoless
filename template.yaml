@@ -748,7 +748,7 @@ Resources:
         }
 
   # -------------------------------------------------------------------
-  # 12. 主辦方投稿（#49）：文案／海報 → AI 預填 → 存草稿 → 送審（程式在 backend/submission/）
+  # 12. 主辦方投稿（#49）：文案 → AI 預填 → 存草稿 → 送審（程式在 backend/submission/）
   #     API 不用登入，所以和活動表完全隔開：這個函式沒有 EventsTable 的權限，
   #     審核通過才由組員執行 scripts/review_submissions.py 寫進活動表。
   # -------------------------------------------------------------------
@@ -829,7 +829,7 @@ Resources:
       Handler: submission_api.handler
       Description: Host submission API (AI prefill, drafts, submit for review)
       Timeout: 29                      # HTTP API 最長等 30 秒；模型逾時設 20 秒（llm/factory.py）
-      MemorySize: 1024                 # 解開大張海報與讀 QR code 需要
+      MemorySize: 1024                 # 解開大張海報需要
       Layers:
         - !Ref SharedPythonLayer       # Event、個資遮蔽
         - !Ref ActivityTaggingLayer    # llm.*（含 host_submission）

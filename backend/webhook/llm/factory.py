@@ -23,7 +23,7 @@ QUERY_TIMEOUT_SECONDS = 8.0  # 查詢在學生等待回覆時執行，要短
 # 只對 Azure 推理模型有效，Gemini 忽略；換成不支援推理參數的模型時要改成 None。
 QUERY_REASONING_EFFORT = "low"
 TAGGING_TIMEOUT_SECONDS = 30.0  # 補標籤在匯入時執行，可以等久一點
-# 投稿預填：主辦方在網頁上等，HTTP API 最長約 30 秒，要留時間給讀圖、解 QR code 和冷啟動
+# 投稿預填：主辦方在網頁上等，HTTP API 最長約 30 秒，要留時間給冷啟動
 SUBMISSION_TIMEOUT_SECONDS = 20.0
 SUBMISSION_MAX_OUTPUT_TOKENS = 4096
 TAGGING_MAX_OUTPUT_TOKENS = 4096  # Azure 推理模型的推理 token 也算在輸出上限內，要留足夠空間
@@ -139,7 +139,7 @@ def create_activity_tagger(
 
 
 def create_host_extractor(get_secret: Callable[[str], str]) -> HostExtractor:
-    """建立投稿文案／海報的擷取器（投稿 API 使用）。"""
+    """建立投稿文案的擷取器（投稿 API 使用）。"""
     from .host_submission import HostExtractor
 
     return HostExtractor(

@@ -1,7 +1,7 @@
-"""主辦方投稿 API（#49）：文案／海報 → AI 預填 → 存草稿 → 送審。不用登入，送出後由團隊審核。
+"""主辦方投稿 API（#49）：文案 → AI 預填 → 存草稿 → 送審。不用登入，送出後由團隊審核。
 
   POST /submissions/poster-url    取得海報上傳網址（瀏覽器直接傳到 S3）
-  POST /submissions/prefill       從文案和／或海報預填表單，不儲存任何資料
+  POST /submissions/prefill       從文案預填表單，不儲存任何資料
   POST /submissions               存草稿，回傳 submission_id 與 edit_token
   GET／PUT /submissions/{id}      讀取／更新草稿（標頭 X-Edit-Token）
   POST /submissions/{id}/submit   送出審核
@@ -18,7 +18,6 @@ import logging
 import os
 import re
 import secrets
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from functools import lru_cache
 from typing import Any
@@ -26,12 +25,11 @@ from typing import Any
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
-from poster import MAX_POSTER_BYTES, POSTER_TYPES, Poster, PosterError, read_poster
+from poster import MAX_POSTER_BYTES, POSTER_TYPES, PosterError, to_jpeg
 from prefill import build_prefill
 from pydantic import ValidationError
 from store import SubmissionError, SubmissionStore
 
-from llm.client import ImageInput
 from llm.factory import create_host_extractor
 from shared.models import (
     LEARNING_PASSPORT_CATEGORIES,
@@ -146,7 +144,7 @@ def _poster_key(body: dict, current: str | None = None) -> str | None:
     return key
 
 
-def _load_poster(key: str) -> Poster:
+def _load_poster(key: str) -> bytes:
     try:
         body = _s3().get_object(Bucket=os.environ["SUBMISSION_BUCKET"], Key=key)["Body"]
     except ClientError as exc:
@@ -155,7 +153,7 @@ def _load_poster(key: str) -> Poster:
             raise _bad_request("找不到上傳的海報，請重新上傳") from None
         raise
     try:
-        return read_poster(body.read(MAX_POSTER_BYTES + 1))
+        return to_jpeg(body.read(MAX_POSTER_BYTES + 1))
     except PosterError as exc:
         raise _bad_request(str(exc)) from exc
 
@@ -172,54 +170,28 @@ def _keep_poster(key: str | None, client: str, now: datetime, current: str | Non
     _use_client_quota("poster", client, now)
     _store().use_quota("poster", DAILY_LIMITS["poster"], now)
     kept = f"posters/{secrets.token_hex(16)}.jpg"
-    _s3().put_object(
-        Bucket=os.environ["SUBMISSION_BUCKET"], Key=kept, Body=_load_poster(key).jpeg, ContentType="image/jpeg"
-    )
+    _s3().put_object(Bucket=os.environ["SUBMISSION_BUCKET"], Key=kept, Body=_load_poster(key), ContentType="image/jpeg")
     return kept
 
 
 def prefill(body: dict, client: str, now: datetime) -> dict:
-    copy, key = body.get("copy") or "", _poster_key(body)
-    if not isinstance(copy, str) or len(copy) > MAX_COPY_CHARS:
+    copy = body.get("copy")
+    if not isinstance(copy, str) or not copy.strip():
+        raise _bad_request("請先貼上活動文案")
+    if len(copy) > MAX_COPY_CHARS:
         raise _bad_request(f"文案最多 {MAX_COPY_CHARS} 字")
-    if not copy.strip() and key is None:
-        raise _bad_request("文案和海報至少要有一個")
     _use_client_quota("prefill", client, now)
-    poster = _load_poster(key) if key else None  # 圖片有問題就不扣全站次數
     _store().use_quota("prefill", DAILY_LIMITS["prefill"], now)
     redacted = redact_pii(copy) or ""
-
-    # 兩個來源同時擷取：HTTP API 約 30 秒就逾時，一個接一個會來不及。各用自己的 client，互不影響。
-    tasks = {}
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        if copy.strip():
-            tasks["文案"] = pool.submit(lambda: create_host_extractor(_get_secret).from_copy(redacted))
-        if poster:
-            image = ImageInput(poster.jpeg, "image/jpeg")
-            tasks["海報"] = pool.submit(lambda: create_host_extractor(_get_secret).from_poster(image))
-
-    results: dict[str, Any] = {}
-    failed = []
-    for source, task in tasks.items():
-        try:
-            results[source] = task.result()
-        except Exception as exc:
-            logger.warning("Prefill extraction failed: %s", type(exc).__name__)
-            failed.append(source)
-
-    result = build_prefill(
-        copy=copy,
-        redacted_copy=redacted,
-        from_copy=results.get("文案"),
-        from_poster=results.get("海報"),
-        qr_urls=poster.qr_urls if poster else [],
-        today=now.date(),
-    )
-    for source in failed:
-        result["warnings"].append({"field": None, "message": f"AI 這次讀不到{source}，請自己填或稍後重試"})
-    logger.info(
-        "Prefill done: fields=%d conflicts=%d failed=%d", len(result["fields"]), len(result["conflicts"]), len(failed)
-    )
+    extraction = None
+    try:
+        extraction = create_host_extractor(_get_secret).from_copy(redacted)
+    except Exception as exc:
+        logger.warning("Prefill extraction failed: %s", type(exc).__name__)
+    result = build_prefill(copy=copy, redacted_copy=redacted, extraction=extraction, today=now.date())
+    if extraction is None:
+        result["warnings"].append({"field": None, "message": "AI 這次讀不到文案，請自己填或稍後重試"})
+    logger.info("Prefill done: fields=%d ai=%s", len(result["fields"]), extraction is not None)
     return result
 
 
@@ -280,8 +252,9 @@ def _parse_draft(body: dict, event_id: str, now: datetime) -> tuple[Event, str]:
             errors.append({"field": "tags", "message": f"加上學習護照類別後最多 {MAX_TAGS} 個"})
         if any(h.category not in LEARNING_PASSPORT_CATEGORIES or h.hours <= 0 for h in event.learning_passport_hours):
             errors.append({"field": "learning_passport_hours", "message": "類別或時數不正確"})
-        if event.start_at <= now:
-            errors.append({"field": "start_at", "message": "已經過了"})
+        # 進行中的活動可以投稿：有結束時間就看結束時間
+        if (event.end_at or event.start_at) <= now:
+            errors.append({"field": "end_at" if event.end_at else "start_at", "message": "已經過了"})
     if errors or event is None:
         raise _bad_request("有欄位需要修改", errors)
     return event, email.strip()  # type: ignore[union-attr]

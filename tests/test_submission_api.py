@@ -45,22 +45,16 @@ OUTPUTS = {
 
 class FakeExtractor:
     seen: list = []
-    fail: set = set()
+    fail = False
 
-    def _result(self, source, value):
-        self.seen.append((source, value))
-        if source in self.fail:
+    def from_copy(self, copy):
+        self.seen.append(copy)
+        if self.fail:
             raise TimeoutError("機密內容")
         blank = dict.fromkeys(HostExtraction.model_fields)
         return HostExtraction.model_validate(
             blank | {"tags": [], "learning_passport_hours": [], "title": "AI 時代的職涯選擇"}
         )
-
-    def from_copy(self, copy):
-        return self._result("copy", copy)
-
-    def from_poster(self, image):
-        return self._result("poster", image)
 
 
 @pytest.fixture
@@ -76,7 +70,7 @@ def aws(monkeypatch):
     }.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(FakeExtractor, "seen", [])
-    monkeypatch.setattr(FakeExtractor, "fail", set())
+    monkeypatch.setattr(FakeExtractor, "fail", False)
     monkeypatch.setattr(submission_api, "create_host_extractor", lambda get_secret: FakeExtractor())
     with mock_aws():
         submission_api._store.cache_clear()
@@ -136,16 +130,16 @@ def upload_poster(data=None) -> str:
     return body["poster_key"]
 
 
-def test_whole_flow_from_poster_to_line_card(aws, monkeypatch, capsys):
+def test_whole_flow_from_copy_to_line_card(aws, monkeypatch, capsys):
     monkeypatch.setattr(search, "EVENTS_TABLE", "events")
     monkeypatch.setattr(events_api, "EVENTS_TABLE", "events")
     now = datetime.now(TAIPEI)
 
-    key = upload_poster()
-    status, body = call("POST /submissions/prefill", {"copy": "【AI 時代的職涯選擇】", "poster_key": key})
+    status, body = call("POST /submissions/prefill", {"copy": "【AI 時代的職涯選擇】"})
     assert status == 200
-    assert body["fields"]["title"]["src"] == "文案、海報"
+    assert body["fields"]["title"]["value"] == "AI 時代的職涯選擇"
 
+    key = upload_poster()
     mine = create(poster_key=key)
     assert call("PUT /submissions/{submission_id}", draft(key, title="改過的標題"), **mine)[0] == 200
     assert call("POST /submissions/{submission_id}/submit", {}, **mine)[0] == 200
@@ -159,11 +153,12 @@ def test_whole_flow_from_poster_to_line_card(aws, monkeypatch, capsys):
     (found,) = search.find_events_this_week(now)
     assert found["title"] == "改過的標題"
     assert found["info_url"] == f"https://web.example/events/#event/{found['event_id']}"
-    assert found["poster_key"].startswith("posters/host_submission/")
     submission_api._s3().head_object(Bucket="ingest-bucket", Key=found["poster_key"])
     assert Event.from_dynamo_item(found).content_hash == Event.from_dynamo_item(found).compute_content_hash()
 
-    card = json.dumps(activity_flex.build_activity_reply([found], "本週活動")[0].to_dict(), ensure_ascii=False)
+    message = activity_flex.build_activity_reply([found], "本週活動", frontend_url="https://web.example")[-1]
+    card = json.dumps(message.to_dict(), ensure_ascii=False)
+    assert f"https://web.example/{found['poster_key']}" in card  # LINE 卡片也要看得到投稿的海報
     assert "改過的標題" in card and found["info_url"] in card
     public = events_api.get_event(found["event_id"])
     assert public["statusCode"] == 200
@@ -186,12 +181,12 @@ def test_poster_url_limits_type_and_size(aws):
 
 def test_prefill_redacts_contacts_before_llm(aws):
     call("POST /submissions/prefill", {"copy": "洽 03-4227151 a@b.tw"})
-    ((_, sent),) = FakeExtractor.seen
+    (sent,) = FakeExtractor.seen
     assert "4227151" not in sent and "a@b.tw" not in sent
 
 
-def test_prefill_survives_llm_failure_without_leaking_to_log(aws, caplog):
-    FakeExtractor.fail = {"copy"}
+def test_prefill_survives_llm_failure_without_leaking_to_log(aws, monkeypatch, caplog):
+    monkeypatch.setattr(FakeExtractor, "fail", True)
     status, body = call("POST /submissions/prefill", {"copy": "祕密活動文案"})
     assert status == 200
     assert body["fields"]["description"]["value"] == "祕密活動文案"
@@ -207,8 +202,6 @@ def test_prefill_survives_llm_failure_without_leaking_to_log(aws, caplog):
         {"copy": "  "},
         {"copy": "字" * 3001},
         {"copy": 1},
-        {"poster_key": "../secret"},
-        {"poster_key": "uploads/" + "0" * 32 + ".png"},  # 沒有上傳過
     ],
 )
 def test_prefill_rejects_bad_input(aws, body):
@@ -218,8 +211,10 @@ def test_prefill_rejects_bad_input(aws, body):
     assert FakeExtractor.seen == []
 
 
-def test_prefill_rejects_fake_image(aws):
-    status, body = call("POST /submissions/prefill", {"poster_key": upload_poster(b"<html>")})
+@pytest.mark.parametrize("key", ["../secret", "uploads/" + "0" * 32 + ".png", "fake image"])
+def test_draft_rejects_bad_poster(aws, key):
+    """格式錯誤、沒有上傳過、內容不是圖片。"""
+    status, body = call("POST /submissions", draft(upload_poster(b"<html>") if key == "fake image" else key))
     assert (status, body["error"]["code"]) == (400, "invalid_input")
 
 
@@ -257,6 +252,15 @@ def test_tags_including_passport_category_cannot_exceed_ten(aws):
     assert status == 400
     assert body["error"]["fields"][0]["field"] == "tags"
     create(tags=SELECTABLE_TAGS[:9])
+
+
+def test_ongoing_event_can_be_submitted_until_it_ends(aws):
+    now = datetime.now(TAIPEI)
+    started = (now - timedelta(days=50)).isoformat()
+    create(start_at=started, end_at=(now + timedelta(days=30)).isoformat())
+    status, body = call("POST /submissions", draft(start_at=started, end_at=(now - timedelta(days=1)).isoformat()))
+    assert status == 400
+    assert body["error"]["fields"] == [{"field": "end_at", "message": "已經過了"}]
 
 
 def test_host_cannot_set_internal_fields(aws):
