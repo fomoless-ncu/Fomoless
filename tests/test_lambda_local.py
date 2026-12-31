@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from flex_helpers import texts_in
 
 import app
 import search
@@ -250,9 +251,9 @@ def test_this_week_tag_query_replies_with_matching_flex_card(local_services):
     assert response["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     notice, message = (m.to_dict() for m in request.messages)
-    assert notice["text"] == "依符合的標籤數排序，符合越多排越前面。"
+    assert notice["text"] == "接下來 7 天的活動，共 2 個\n依符合的標籤數排序，符合越多排越前面。"
     assert message["type"] == "flex"
-    cards = [[part.get("text") for part in c["body"]["contents"]] for c in message["contents"]["contents"]]
+    cards = [texts_in(card["body"]) for card in message["contents"]["contents"]]
     assert [card[0] for card in cards] == ["職涯分享", "國際交流"]
     assert "符合 2/2" in cards[0]
     assert "符合 1/2" in cards[1]
@@ -269,6 +270,11 @@ def tag_query_reply(local_services, items, *, period="this_week", tags=("講座"
     return [m.to_dict() for m in request.messages]
 
 
+def card_day(day):
+    """卡片上的日期，例如「11/12（四）」。"""
+    return f"{day.month}/{day.day}（{'一二三四五六日'[day.weekday()]}）"
+
+
 def tagged_session(start, title, tags, **fields):
     return {"title": title, "tags": tags, "start_at": start.isoformat(), "status": "published", **fields}
 
@@ -279,7 +285,7 @@ def test_full_matches_have_no_partial_match_labels(local_services):
         local_services, [tagged_session(tomorrow + timedelta(hours=9), "職涯分享", ["講座", "抽獎"])]
     )
 
-    assert [m["type"] for m in messages] == ["flex"]
+    assert [m["type"] for m in messages] == ["text", "flex"]
     assert "符合" not in json.dumps(messages, ensure_ascii=False)
 
 
@@ -320,9 +326,9 @@ def test_card_lists_only_best_matching_sessions(local_services):
         ],
     )
 
-    texts = [part.get("text") for part in message["contents"]["body"]["contents"]]
+    texts = texts_in(message["contents"]["body"])
     assert "符合 2/2" in texts
-    assert f"時間　{tomorrow:%m/%d} 14:00" in texts
+    assert f"{card_day(tomorrow)}14:00" in texts
     assert "09:00" not in json.dumps(texts, ensure_ascii=False)
 
 
@@ -340,18 +346,20 @@ def test_fixed_this_week_query_renders_portal_activity_as_flex(local_services, t
 
     assert app.handler(signed_event(text), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
-    message = request.messages[0].to_dict()
+    message = request.messages[1].to_dict()
     assert message["type"] == "flex"
     card = message["contents"]
-    assert card["header"]["backgroundColor"] == "#800020"
-    assert card["body"]["backgroundColor"] == "#FFFFFF"
-    lines = [part["text"] for part in card["body"]["contents"] if part["type"] == "text"]
-    assert lines == [
+    assert texts_in(card["body"]) == [
         "當人文學遇見AI：研究方法、知識生產與教學實踐工作坊",
-        f"時間　{tomorrow:%m/%d} 13:00–17:00",
-        "地點　文學一館A-107文學院學士班巢映電影空間",
-        "報名　已截止（0/80 人）",
-        "學習護照　人文藝術 3 小時",
+        "AI／科技",
+        "時間",
+        f"{card_day(tomorrow)}13:00–17:00",
+        "地點",
+        "文學一館A-107文學院學士班巢映電影空間",
+        "時數",
+        "人文藝術 3 小時",
+        "報名",
+        "已截止（0/80 人）",
     ]
     action = card["footer"]["contents"][0]["action"]
     assert action["label"] == "查看活動"
@@ -420,7 +428,7 @@ def test_demo_filtered_query_returns_only_matching_flex_without_ai(local_service
 
     assert app.handler(signed_event(text), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
-    message = request.messages[0].to_dict()
+    message = request.messages[1].to_dict()
     assert message["type"] == "flex"
     assert message["contents"]["type"] == "bubble"
     assert message["contents"]["body"]["contents"][0]["text"] == expected_title
@@ -464,12 +472,11 @@ def test_this_week_groups_matching_sessions_in_one_card(local_services):
 
     assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
-    cards = request.messages[0].to_dict()["contents"]["contents"]
+    cards = request.messages[1].to_dict()["contents"]["contents"]
     assert [card["body"]["contents"][0]["text"] for card in cards] == ["CPR 急救訓練", "職涯分享"]
-    assert "本次查到 2 場" in cards[0]["header"]["contents"][0]["text"]
-    texts = [part.get("text") for part in cards[0]["body"]["contents"]]
-    assert f"{tomorrow:%m/%d} 09:00｜第一教室" in texts
-    assert f"{tomorrow:%m/%d} 14:00｜第二教室" in texts
+    texts = texts_in(cards[0]["body"])
+    assert f"{card_day(tomorrow)}09:00｜第一教室" in texts
+    assert f"{card_day(tomorrow)}14:00｜第二教室" in texts
     assert "以下資訊以最近一場為準" in texts
     # 沒有活動網址：不放「查看活動」按鈕（行事曆按鈕不受影響）
     assert "查看活動" not in [b["action"]["label"] for b in cards[1].get("footer", {}).get("contents", [])]
@@ -496,10 +503,10 @@ def test_this_week_counts_hidden_activities_after_grouping(local_services):
 
     assert app.handler(signed_event("本週活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
-    cards = request.messages[0].to_dict()["contents"]["contents"]
+    cards = request.messages[1].to_dict()["contents"]["contents"]
     assert len(cards) == 8
     assert cards[-1]["body"]["contents"][0]["text"] == "活動 7"
-    assert request.messages[1].text == "還有 1 個活動未顯示。"
+    assert request.messages[2].text == "還有 1 個活動未顯示。"
 
 
 def test_this_week_paraphrase_also_gets_flex(local_services):
@@ -519,7 +526,7 @@ def test_this_week_paraphrase_also_gets_flex(local_services):
 
     assert app.handler(signed_event("我想找這週能線上參加的活動"), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
-    message = request.messages[0].to_dict()
+    message = request.messages[1].to_dict()
     assert message["type"] == "flex"
     assert message["contents"]["body"]["contents"][0]["text"] == "線上職涯分享"
     local_services["gemini_client"].models.generate_content.assert_called_once()
@@ -623,10 +630,11 @@ def test_menu_and_quick_reply_texts_answer_without_ai(local_services, monkeypatc
     local_services["azure"].assert_not_called()
 
 
-def test_all_activities_replies_with_website_card(local_services, monkeypatch):
+@pytest.mark.parametrize("text", ["所有活動", "所有活動？", "所有活動 ?"])
+def test_all_activities_replies_with_website_card(local_services, monkeypatch, text):
     monkeypatch.setattr(app, "FRONTEND_URL", "https://example.cloudfront.net")
 
-    assert app.handler(signed_event("所有活動"), None)["statusCode"] == 200
+    assert app.handler(signed_event(text), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
     message = request.messages[0].to_dict()
     assert message["type"] == "flex"
@@ -768,7 +776,7 @@ def session(title, days, **fields):
 
 def reply_text(local_services) -> str:
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
-    return json.dumps(request.messages[0].to_dict(), ensure_ascii=False)
+    return json.dumps([m.to_dict() for m in request.messages], ensure_ascii=False)
 
 
 @pytest.mark.parametrize("text", ["有開放報名的活動嗎？", "還能報名的活動", "開放報名中的活動"])

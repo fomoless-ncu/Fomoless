@@ -231,3 +231,20 @@ def test_content_hash_excludes_volatile_fields():
 
     e3 = Event(**base(title="改過標題"))
     assert e1.compute_content_hash() != e3.compute_content_hash()
+
+
+def test_content_hash_changes_when_tag_category_changes(monkeypatch):
+    # test if 2 events w/ same tags but different categories would have different hashes
+    monkeypatch.setitem(TAG_CATALOG, "測試", Category.FORMAT)
+    e1 = Event(**base(tags=["測試"]))
+    categories_1 = e1.categories
+    hash_1 = e1.compute_content_hash()
+
+    monkeypatch.setitem(TAG_CATALOG, "測試", Category.CAREER)
+    e2 = Event(**base(tags=["測試"]))
+    categories_2 = e2.categories
+    hash_2 = e2.compute_content_hash()
+
+    assert e1.tags == e2.tags
+    assert categories_1 != categories_2
+    assert hash_1 != hash_2

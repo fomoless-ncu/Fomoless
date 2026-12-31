@@ -52,7 +52,7 @@ logger.setLevel(logging.INFO)
 
 # 這兩個值由 template.yaml 的 Environment.Variables 傳進來，dev 和 prod 會不同
 SSM_PREFIX = os.environ.get("SSM_PREFIX", "/fomoless/dev")  # 金鑰在 Parameter Store 的路徑前綴
-FRONTEND_URL = os.environ.get("FRONTEND_URL", "").rstrip("/")  # 活動網頁的網址，「所有活動」卡片用
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "").rstrip("/")  # 活動網頁的網址，「所有活動」卡片與海報用
 
 # LLM 無法解析時，用既有關鍵字提供接下來 7 天的活動清單。
 LINE_TEXT_LIMIT = 5000  # LINE 文字訊息字數上限
@@ -268,9 +268,10 @@ def respond_to_text(text: str) -> str | ActivityReply:
 
     if not text:
         return HELP_TEXT
-    if text == TRY_ASKING_TEXT:
+    question = text.rstrip("?？").rstrip()  # 跟固定問句一樣，結尾有沒有問號都算
+    if question == TRY_ASKING_TEXT:
         return HELP_TEXT
-    if text == ALL_ACTIVITIES_TEXT:
+    if question == ALL_ACTIVITIES_TEXT:
         return build_website_reply(f"{FRONTEND_URL}/events/") if FRONTEND_URL else NO_WEBSITE_TEXT
 
     query = fixed_activity_query(text)
@@ -316,7 +317,7 @@ def respond_to_text(text: str) -> str | ActivityReply:
         text_reply = format_events(matched, label=label, tags=tags)
         # 本週與接下來 30 天以卡片呈現，下週沿用文字清單。
         if query.period in ("this_week", "upcoming"):
-            return ActivityReply(build_activity_reply(matched, label, tags), text_reply)
+            return ActivityReply(build_activity_reply(matched, label, tags, FRONTEND_URL), text_reply)
         return text_reply
 
     except Exception as error:

@@ -1,0 +1,50 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>rich menu 原稿</title>
+<!-- rich menu 三張圖的原稿：網址加 #find、#host、#help 看各分頁。匯出方法見 docs/rich-menu.md -->
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{width:2500px;height:1686px;overflow:hidden}
+body{background:#EBE0CC;color:#1B2438;font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;font-weight:500}
+.tabs{height:286px;display:grid;grid-template-columns:repeat(3,1fr);background:#FFFDF9;border-bottom:4px solid #DCCEB5}
+.tabs div{display:grid;place-items:center;font-size:92px;font-weight:500;color:#696A70;position:relative}
+.tabs .on{color:#1B2D4F;font-weight:700}
+.tabs .on::after{content:"";position:absolute;left:232px;right:232px;bottom:-4px;height:18px;border-radius:9px 9px 0 0;background:#1B2D4F}
+.row{display:grid;position:absolute;left:0;width:2500px}
+/* 每格的點擊區＝格線；色塊往內縮，所以按鈕邊緣也按得到 */
+.cell{padding:22px}
+.tile{height:100%;border-radius:56px;background:#FFFDF9;border:4px solid #DCCEB5;padding:64px;display:flex;flex-direction:column;justify-content:space-between}
+.tile svg{width:190px;height:190px;color:#1B2D4F;margin-left:-14px}
+.tile b{display:block;font-weight:500;font-size:112px;line-height:1.2;white-space:nowrap}
+.tile small{display:block;font-size:74px;line-height:1.3;font-weight:400;color:#696A70;margin-top:14px;white-space:nowrap}
+.three .tile{padding:60px 48px} .three .tile b{font-size:98px;letter-spacing:-.01em}
+.p{background:#1B2D4F;border-color:#1B2D4F;color:#FFFDF9}.p svg{color:#FFFDF9}.p small{color:#EBE0CC}
+.week{display:flex;gap:22px}
+.week i{width:124px;height:178px;border-radius:30px;background:#2E4166;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;font:500 66px "Noto Sans TC"}
+.week i::after{content:"";width:24px;height:24px;border-radius:50%;background:#D9CDB6}
+.solo .tile{justify-content:center;align-items:center;text-align:center;gap:90px}
+.solo .tile svg{width:400px;height:400px;margin:0;padding:88px;border-radius:120px;background:#EBE0CC}
+.solo .p svg{background:#2E4166}
+.solo .tile b{font-size:112px}.solo.three .tile b{font-size:98px}
+</style><body><script>
+const S=p=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`
+const I={
+ list:S('<rect x="3.5" y="4" width="7" height="7" rx="1.6"/><rect x="13.5" y="4" width="7" height="7" rx="1.6"/><rect x="3.5" y="14" width="7" height="6.5" rx="1.6"/><rect x="13.5" y="14" width="7" height="6.5" rx="1.6"/>'),
+ cal:S('<rect x="3.5" y="5" width="17" height="15.5" rx="2.2"/><path d="M3.5 10h17M8.5 3v4M15.5 3v4M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01"/>'),
+ ask:S('<path d="M20.5 11.5c0 4-3.8 7-8.5 7-1.2 0-2.3-.2-3.3-.5L4.5 20l.9-3.600c-1.2-1.3-1.9-3-1.9-4.9 0-4 3.8-7 8.5-7s8.5 3 8.5 7z"/><path d="M8.5 11.500h.01M12 11.500h.01M15.5 11.500h.01"/>'),
+ map:S('<path d="M12 21s6.5-5.7 6.5-11a6.5 6.5 0 0 0-13 0c0 5.3 6.5 11 6.5 11z"/><circle cx="12" cy="10" r="2.4"/>'),
+ post:S('<path d="M13 4H6.500A2 2 0 0 0 4.5 6v12a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6.5"/><path d="M18.5 3.500v5M16 6h5M8.5 12h5M8.5 15.500h7"/>'),
+ book:S('<path d="M12 6.500C10.5 5 8 4.5 4 4.500v13.500c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2V4.500c-4 0-6.5.5-8 2zM12 6.500V20"/>'),
+ q:S('<circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.700a2.4 2.4 0 1 1 3.5 2.100c-.8.4-1.2.9-1.2 1.700M12 16.500h.01"/>'),
+ fb:S('<path d="M5 20l1-4L16.5 5.500a2 2 0 0 1 3 3L9 19z M14.5 7.500l3 3M13 20h7"/>'),
+ go:S('<circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.500l-2 5-5 2 2-5z"/>')}
+const week='<div class="week">'+[...'一二三四五六日'].map((d,i)=>`<i style="font-style:normal">${d}</i>`).join('')+'</div>'
+// 按鈕文字與順序要跟 setup_rich_menu.py 的 TABS 一致：[按鈕, 說明, 圖示]
+const M={
+ find:[[['本週活動','接下來 7 天，直接回覆給你','week'],['瀏覽全部活動','搜尋、篩選、看海報','list']],
+       [['活動行事曆','看整個月','cal'],['試試這樣問','不知道問什麼','ask'],['企業博覽會地圖','找攤位','map']]],
+ host:[[['刊登活動','讓更多同學看到','post'],['刊登教學','第一次刊登看這裡','book']]],
+ help:[[['常見問題','先看看這裡','q'],['回報問題／建議','告訴我們','fb'],['新手教學','認識基本用法','go']]]}
+const k=location.hash.slice(1)||'find',rows=M[k],H=1400/rows.length
+document.body.innerHTML='<div class="tabs">'+[['find','找活動'],['host','辦活動'],['help','幫助與回饋']].map(([a,b])=>`<div class="${a==k?'on':''}">${b}</div>`).join('')+'</div>'+
+ rows.map((r,i)=>`<div class="row ${rows.length<2?"solo":""} ${r.length>2?'three':''}" style="top:${286+i*H}px;height:${H}px;grid-template-columns:repeat(${r.length},1fr)">`+
+ r.map(([t,s,ic],j)=>`<div class="cell"><div class="tile ${i+j==0?'p':''}">${ic=='week'?week:I[ic]}<div><b>${t}</b><small>${s}</small></div></div></div>`).join('')+'</div>').join('')
+</script></body></html>
