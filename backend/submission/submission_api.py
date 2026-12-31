@@ -28,7 +28,7 @@ from botocore.exceptions import ClientError
 from poster import MAX_POSTER_BYTES, POSTER_TYPES, PosterError, to_jpeg
 from prefill import build_prefill
 from pydantic import ValidationError
-from store import SubmissionError, SubmissionStore
+from store import EDITABLE_STATES, SubmissionError, SubmissionStore
 
 from llm.factory import create_host_extractor
 from shared.models import (
@@ -273,7 +273,7 @@ def create_draft(body: dict, client: str, now: datetime) -> dict:
 
 
 def update_draft(item: dict, body: dict, client: str, now: datetime) -> dict:
-    if item["state"] != "draft":
+    if item["state"] not in EDITABLE_STATES:
         raise SubmissionError(409, "invalid_state", "已經送出審核，不能再修改")
     event, email = _parse_draft(body, item["event"]["event_id"], now)
     current = item.get("poster_key")

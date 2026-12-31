@@ -325,6 +325,35 @@ def test_only_submitted_can_be_reviewed(aws):
     assert call("GET /submissions/{submission_id}", **mine)[1]["review_note"] == "時間不完整"
 
 
+def test_rejected_submission_can_be_fixed_and_resubmitted(aws, capsys):
+    key = upload_poster()
+    mine = create(poster_key=key)
+    call("POST /submissions/{submission_id}/submit", {}, **mine)
+    review("reject", mine["submission_id"], reason="地點不完整")
+    rejected = call("GET /submissions/{submission_id}", **mine)[1]
+    assert (rejected["state"], rejected["review_note"]) == ("rejected", "地點不完整")
+    # 沒有修改就不能直接重送
+    assert call("POST /submissions/{submission_id}/submit", {}, **mine)[0] == 409
+
+    status, body = call(
+        "PUT /submissions/{submission_id}", draft(rejected["poster_key"], location="工程五館 E1-102"), **mine
+    )
+    assert (status, body["state"], body["poster_key"]) == (200, "draft", rejected["poster_key"])
+    assert call("POST /submissions/{submission_id}/submit", {}, **mine)[0] == 200
+
+    capsys.readouterr()
+    review("list")
+    assert "重新送審" in capsys.readouterr().out
+    review("show", mine["submission_id"])
+    shown = capsys.readouterr().out
+    assert "地點不完整" in shown and "工程五館 E1-102" in shown
+    review("approve", mine["submission_id"])
+    (event,) = aws.Table("events").scan()["Items"]
+    assert event["location"] == "工程五館 E1-102" and event["poster_key"]
+    # 核准後就不能再改
+    assert call("PUT /submissions/{submission_id}", draft(), **mine)[0] == 409
+
+
 def test_concurrent_approval_publishes_once(aws):
     mine = create()
     call("POST /submissions/{submission_id}/submit", **mine)

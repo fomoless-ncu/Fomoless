@@ -460,7 +460,8 @@
         .map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join("");
     }
     $("#form").innerHTML = FIELDS.map(fieldHTML).join("");
-    $("#notices").innerHTML = notices.map(n => `<p class="hint warn">${esc(n)}</p>`).join("");
+    const rejection = editable() && reviewNote ? [`${status === "rejected" ? "沒有通過審核，原因" : "上次退回的原因"}：${reviewNote}`] : [];
+    $("#notices").innerHTML = [...rejection, ...notices].map(n => `<p class="hint warn">${esc(n)}</p>`).join("");
     if (locked()) lockForm();
     const next = selector && $("#form").querySelector(selector);
     if (next) next.focus({preventScroll: true});
@@ -477,7 +478,8 @@
   let reviewNote = "";
   let eventId = null;         // 核准後才有，用來連到活動頁
   let serverError = "";       // 後端退回的原因，改了表單就清掉
-  const locked = () => busy || status !== "draft";
+  const editable = () => status === "draft" || status === "rejected";   // 被退回可以修改後重新送審
+  const locked = () => busy || !editable();
   const setStep = n => document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === n - 1));
   const lockForm = () => document.querySelectorAll("#form input, #form select, #form textarea, #form button").forEach(el => { el.disabled = true; });
 
@@ -494,13 +496,12 @@
   const DONE_TEXT = {
     submitted: ["已送出審核", () => "FomoLess 團隊審核後會發送通知給你，審核期間不能再修改"],
     approved: ["已發布", approvedText],
-    rejected: ["沒有通過審核", () => reviewNote ? `原因：${reviewNote}` : "可以重新投稿"],
   };
   function refreshBar(){
     const next = $("#next"), submit = $("#submit");
     if (step === 1) return step1Bar();
     $("#restart").disabled = busy;
-    if (status !== "draft"){
+    if (!editable()){
       const [label, text] = DONE_TEXT[status];
       next.hidden = true; submit.hidden = false; submit.disabled = true; submit.textContent = label;
       submit.classList.add("done");
@@ -532,9 +533,10 @@
     next.classList.toggle("done", !dirty);
     next.classList.replace("primary", "ghost");
     submit.hidden = false;
-    submit.disabled = busy || dirty || t.length > 0;
+    submit.disabled = busy || dirty || status !== "draft" || t.length > 0;
     $("#left").textContent = problem
-      || (dirty ? "草稿有修改，先按「更新草稿」再送出" : "草稿已儲存，可以之後再改，確認沒問題就按「確定送出」");
+      || (status === "rejected" && !dirty ? "照退回原因修改後按「更新草稿」，就能重新送審"
+      : dirty ? "草稿有修改，先按「更新草稿」再送出" : "草稿已儲存，可以之後再改，確認沒問題就按「確定送出」");
   }
   function confirm(key){
     state[key].confirmed = true;
@@ -644,6 +646,7 @@
         } else poster.key = (await api("PUT", `/submissions/${saved.id}`, draft(), saved.token)).poster_key;
       } else saved = saved || {id: "local", token: ""};
       savedDraft = snapshot();
+      status = "draft";
       setStep(3);
       toast(first ? "已存成草稿，確認沒問題就按「確定送出」" : "草稿已更新");
     });
@@ -669,7 +672,7 @@
   }));
 
   $("#restart").addEventListener("click", () => {
-    if (status === "draft" && !window.confirm("要放棄目前的內容，重新投稿嗎？")) return;
+    if (editable() && !window.confirm("要放棄目前的內容，重新投稿嗎？")) return;
     remember(null);
     location.reload();
   });
@@ -690,7 +693,7 @@
       const fields = Object.fromEntries(Object.entries(found.event).map(([k, value]) => [k, {value}]));
       showForm({...fields, submitter_email: {value: found.submitter_email}}, [], false);
       savedDraft = snapshot();
-      setStep(status === "draft" ? 3 : 4);
+      setStep(editable() ? 3 : 4);
     });
   }
 

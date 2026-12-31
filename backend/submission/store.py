@@ -2,10 +2,11 @@
 
 草稿不放進活動表：投稿 API 不用登入，讓它完全沒有活動表的權限，審核通過才由審核工具寫入。
 
-    draft（可修改）→ submitted（等審核）→ approved（已寫入活動表）／rejected
+    draft（可修改）→ submitted（等審核）→ approved（已寫入活動表）
+          ↑ 修改　　　　　　　　　　└→ rejected（可以修改後重新送審）
 
 一筆投稿：submission_id、state、event（Event 草稿）、submitter_email（只用來通知，不進 Event）、
-edit_token_hash、poster_key、created_at、updated_at、expires_at（DynamoDB TTL）。
+edit_token_hash、poster_key、review_note（上次退回原因）、created_at、updated_at、expires_at（DynamoDB TTL）。
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from shared.models import Event, Source, Status, make_event_id
 # 投稿含 email，不永久保存；等審核的投稿不會過期
 DRAFT_DAYS = 30
 REVIEWED_DAYS = 90
+EDITABLE_STATES = ("draft", "rejected")
 QUOTA_PREFIX = "quota#"
 
 
@@ -97,11 +99,12 @@ class SubmissionStore:
         return item
 
     def update(self, item: dict, event: Event, email: str, poster_key: str | None, now: datetime) -> None:
-        """整份取代草稿；item 要先由 get_owned() 取得。"""
+        """整份取代草稿；被退回的投稿修改後回到草稿。item 要先由 get_owned() 取得。"""
         self._transition(
             item["submission_id"],
-            "draft",
+            item["state"] if item["state"] in EDITABLE_STATES else "draft",
             {
+                "state": "draft",
                 "event": event.to_dynamo_item(),
                 "submitter_email": email,
                 "poster_key": poster_key,
