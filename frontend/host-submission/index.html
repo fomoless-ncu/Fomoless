@@ -248,6 +248,7 @@
   const MAX_TAGS = 10;  // Event.tags 最多 10 個，自動帶入的學習護照類別也算
   const MAX_COPY = 3000;
   const MAX_POSTER_BYTES = 10 * 1024 * 1024;
+  const MAX_POSTER_PIXELS = 40_000_000;
 
   // ---- 資料：部署後呼叫投稿 API；本機沒有 /config.js，用假資料走完流程 ----
   const API_BASE = ((window.FOMOLESS_CONFIG || {}).apiBase || "").replace(/\/$/, "");
@@ -568,10 +569,15 @@
     $("#posterName").textContent = file ? file.name : "";
   }
   // 點選和拖放共用；不能用的檔案不會換掉原本選好的
-  function pickPoster(file){
+  async function pickPoster(file){
     if (!file || busy) return;
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) return toast("海報只接受 JPG、PNG");
     if (file.size > MAX_POSTER_BYTES) return toast("海報檔案太大，上限 10 MB");
+    // 後端存草稿時才檢查內容，那時已經不能換海報，所以選檔時先確認打得開
+    let pixels = 0;
+    try { const image = await createImageBitmap(file); pixels = image.width * image.height; image.close(); } catch (e) {}
+    if (!pixels) return toast("讀不到這張圖片，請換一張");
+    if (pixels > MAX_POSTER_PIXELS) return toast("海報尺寸太大，請縮小後再上傳");
     changed(); setPoster(file); step1Bar();
   }
   function showForm(fields, warnings, ai){
