@@ -308,20 +308,28 @@ def test_submission_function_imports_from_its_layers(resources, tmp_path):
 # ---------------------------------------------------------------------
 # 使用者訂閱（#136）
 # ---------------------------------------------------------------------
-def test_users_api_only_touches_users_table(resources):
+def test_users_api_only_writes_users_table(resources):
     fn = resources["UsersApiFunction"]["Properties"]
     (policy,) = fn["Policies"]
-    assert [s["Resource"] for s in policy["Statement"]] == [{"Fn::GetAtt": ["UsersTable", "Arn"]}]
+    users, events = policy["Statement"]
+    assert users["Resource"] == {"Fn::GetAtt": ["UsersTable", "Arn"]}
+    assert (events["Action"], events["Resource"]) == ("dynamodb:GetItem", {"Fn::GetAtt": ["EventsTable", "Arn"]})
     routes = {f"{e['Properties']['Method']} {e['Properties']['Path']}" for e in fn["Events"].values()}
-    assert routes == {"GET /me/subscriptions", "PUT /me/subscriptions"}
+    assert routes == {
+        "GET /me/subscriptions",
+        "PUT /me/subscriptions",
+        "GET /me/favorites",
+        "PUT /me/favorites/{event_id}",
+    }
 
 
-def test_weekly_push_is_off_by_default(resources):
+def test_scheduled_pushes_are_off_by_default(resources):
     template = load(str(TEMPLATE))
     assert template["Parameters"]["PushEnabled"]["Default"] == "false"
-    schedule = resources["WeeklyPushFunction"]["Properties"]["Events"]["Monday"]["Properties"]
-    assert schedule["State"] == {"Fn::If": ["PushOn", "ENABLED", "DISABLED"]}
-    assert schedule["ScheduleExpressionTimezone"] == "Asia/Taipei"
+    for function, event in (("WeeklyPushFunction", "Monday"), ("EventRemindersFunction", "Evening")):
+        schedule = resources[function]["Properties"]["Events"][event]["Properties"]
+        assert schedule["State"] == {"Fn::If": ["PushOn", "ENABLED", "DISABLED"]}
+        assert schedule["ScheduleExpressionTimezone"] == "Asia/Taipei"
 
 
 def test_users_table_matches_local_copy_and_expires(resources):

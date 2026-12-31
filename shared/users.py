@@ -1,10 +1,11 @@
 """使用者與訂閱資料表的存取（docs/user-subscription-design.md）。
 
-一位使用者有三種項目：
+一位使用者有四種項目：
 
     PK=LINE#<line_id>   SK=LINK          LINE 帳號對應到哪個 user_id
     PK=USER#<user_id>   SK=PROFILE       推播開關與管道
     PK=USER#<user_id>   SK=SUB#<訂閱鍵>  一個訂閱一筆，GSI1 用訂閱鍵反查訂閱者
+    PK=USER#<user_id>   SK=FAV#<event_id>  一個收藏一筆，GSI1 用活動反查還沒提醒的人
 
 不存姓名、暱稱與大頭貼。
 """
@@ -22,6 +23,7 @@ from botocore.exceptions import ClientError
 from shared.models import VALID_SUBSCRIPTION_KEYS
 
 BLOCKED_DAYS = 30  # 封鎖官方帳號後，資料保留幾天
+FAVORITE_DAYS = 30  # 活動開始後，收藏再保留幾天
 
 
 @dataclass(frozen=True)
@@ -54,8 +56,18 @@ class UserStore:
         return item
 
     def _items(self, user_id: str) -> list[dict]:
-        # 一位使用者最多 1 筆主檔＋36 筆訂閱，遠小於單次查詢的 1 MB，不用分頁
-        return self.table.query(KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"), ConsistentRead=True)["Items"]
+        # 主檔和訂閱，不含收藏（FAV# 排在 PROFILE 前面）。最多 37 筆，遠小於單次查詢的 1 MB，不用分頁
+        condition = Key("PK").eq(f"USER#{user_id}") & Key("SK").gte("PROFILE")
+        return self.table.query(KeyConditionExpression=condition, ConsistentRead=True)["Items"]
+
+    def _query_all(self, **request: Any) -> list[dict]:
+        items: list[dict] = []
+        while True:
+            page = self.table.query(**request)
+            items += page["Items"]
+            if "LastEvaluatedKey" not in page:
+                return items
+            request["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     def set_blocked(self, line_id: str, blocked: bool, now: datetime) -> None:
         """封鎖時讓全部項目 30 天後過期，解除封鎖時取消。推播開關不動，保留使用者自己的選擇。"""
@@ -94,7 +106,7 @@ class UserStore:
         return Settings(
             subscriptions=[i["subscription_key"] for i in items if i["SK"].startswith("SUB#")],
             notifications_enabled=profile["notifications_enabled"],
-            registered=True,
+            registered="updated_at" in profile,  # 只收藏過活動的人也有主檔，但還沒存過訂閱
         )
 
     # ---- 推播 ----
@@ -102,18 +114,13 @@ class UserStore:
         """每個有訂閱的人，以及他訂閱了哪些標籤。"""
         found: dict[str, set[str]] = {}
         for key in sorted(VALID_SUBSCRIPTION_KEYS):
-            request: dict[str, Any] = {
-                "IndexName": "TagSubscriptionIndex",
-                "KeyConditionExpression": Key("GSI1PK").eq(f"TAG#{key}"),
-            }
-            while True:
-                page = self.table.query(**request)
-                for item in page["Items"]:
-                    found.setdefault(item["PK"].removeprefix("USER#"), set()).add(key)
-                if "LastEvaluatedKey" not in page:
-                    break
-                request["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+            for user_id in self._users_in_index(f"TAG#{key}"):
+                found.setdefault(user_id, set()).add(key)
         return found
+
+    def _users_in_index(self, value: str) -> list[str]:
+        items = self._query_all(IndexName="TagSubscriptionIndex", KeyConditionExpression=Key("GSI1PK").eq(value))
+        return [item["PK"].removeprefix("USER#") for item in items]
 
     def reachable_profile(self, user_id: str) -> dict | None:
         """可以推播的人的主檔；關掉推播或封鎖官方帳號時回傳 None。"""
@@ -128,6 +135,62 @@ class UserStore:
             UpdateExpression="SET last_weekly_push = :week",
             ConditionExpression="attribute_exists(PK)",
             ExpressionAttributeValues={":week": week},
+        )
+
+    # ---- 收藏（#139） ----
+    def favorites(self, line_id: str, now: datetime) -> list[str]:
+        link = self._link(line_id, now)
+        if link is None:
+            return []
+        condition = Key("PK").eq(f"USER#{link['user_id']}") & Key("SK").begins_with("FAV#")
+        items = self._query_all(KeyConditionExpression=condition, ConsistentRead=True)
+        return [item["SK"].removeprefix("FAV#") for item in items]
+
+    def add_favorite(self, line_id: str, event_id: str, start_at: str, now: datetime) -> None:
+        link = self._link(line_id, now) or self._create_link(line_id, now)
+        pk = f"USER#{link['user_id']}"
+        # 沒存過訂閱的人也要有主檔，提醒才知道要送給誰；已經有主檔就不動裡面的設定
+        profile = {
+            "entity_type": "PROFILE",
+            "user_id": link["user_id"],
+            "line_id": line_id,
+            "notifications_enabled": True,
+            "created_at": now.isoformat(),
+        }
+        if "expires_at" in link:
+            profile["expires_at"] = link["expires_at"]
+        self.table.update_item(
+            Key={"PK": pk, "SK": "PROFILE"},
+            UpdateExpression="SET " + ", ".join(f"{key} = if_not_exists({key}, :{key})" for key in profile),
+            ExpressionAttributeValues={f":{key}": value for key, value in profile.items()},
+        )
+        expires = max(datetime.fromisoformat(start_at), now) + timedelta(days=FAVORITE_DAYS)
+        self.table.put_item(
+            Item={
+                "PK": pk,
+                "SK": f"FAV#{event_id}",
+                "GSI1PK": f"EVENT#{event_id}",
+                "GSI1SK": pk,
+                "entity_type": "FAVORITE",
+                "expires_at": int(expires.timestamp()),
+            }
+        )
+
+    def remove_favorite(self, line_id: str, event_id: str, now: datetime) -> None:
+        link = self._link(line_id, now)
+        if link is not None:
+            self.table.delete_item(Key={"PK": f"USER#{link['user_id']}", "SK": f"FAV#{event_id}"})
+
+    def users_to_remind(self, event_id: str) -> list[str]:
+        """收藏了這場活動、還沒提醒過的人。"""
+        return self._users_in_index(f"EVENT#{event_id}")
+
+    def mark_reminded(self, user_id: str, event_id: str) -> None:
+        """從索引拿掉，之後就查不到，同一場不會再提醒；收藏本身還在。"""
+        self.table.update_item(
+            Key={"PK": f"USER#{user_id}", "SK": f"FAV#{event_id}"},
+            UpdateExpression="REMOVE GSI1PK, GSI1SK",
+            ConditionExpression="attribute_exists(PK)",  # 不要把剛取消的收藏寫回來
         )
 
     def save(self, line_id: str, subscriptions: set[str], notifications_enabled: bool, now: datetime) -> None:

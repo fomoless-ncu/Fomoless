@@ -21,6 +21,7 @@
 #  12. 主辦方投稿：SubmissionApiFunction＋SubmissionsTable＋SubmissionBucket，說明見 docs/host-submission.md
 #  13. 使用者訂閱：UsersApiFunction＋UsersTable（LINE 登入後讀寫自己的設定），說明見 docs/user-subscription-design.md
 #  14. WeeklyPushFunction：每週一中午推播符合訂閱的活動（PushEnabled=true 才會執行）
+#  15. EventRemindersFunction：每天晚上提醒明天有收藏的活動（同一個開關）
 #
 # AI 查詢設定：
 #   透過部署參數選擇 Azure／Gemini 與模型；預設使用 Gemini 解析活動查詢。
@@ -982,6 +983,7 @@ Resources:
         Variables:
           USERS_TABLE: !Ref UsersTable
           LINE_LOGIN_CHANNEL_ID: !Ref LineLoginChannelId
+          PUSH_ENABLED: !Ref PushEnabled     # 網頁用來決定要不要說「前一天會提醒你」
       Policies:
         - Version: '2012-10-17'
           Statement:
@@ -989,6 +991,10 @@ Resources:
               Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
               Resource: !GetAtt UsersTable.Arn
+            - Sid: CheckFavoritedEvent       # 只能收藏真的存在的活動
+              Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt EventsTable.Arn
       Events:
         GetSubscriptions:
           Type: HttpApi
@@ -996,6 +1002,12 @@ Resources:
         PutSubscriptions:
           Type: HttpApi
           Properties: {Path: /me/subscriptions, Method: PUT}
+        GetFavorites:
+          Type: HttpApi
+          Properties: {Path: /me/favorites, Method: GET}
+        PutFavorite:
+          Type: HttpApi
+          Properties: {Path: '/me/favorites/{event_id}', Method: PUT}
 
   UsersApiLogGroup:
     Type: AWS::Logs::LogGroup
@@ -1048,6 +1060,50 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-weekly-push
+      RetentionInDays: 14
+
+  # -------------------------------------------------------------------
+  # 15. 活動提醒：程式在 backend/webhook/event_reminders.py，活動前一天晚上提醒收藏的人
+  # -------------------------------------------------------------------
+  EventRemindersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fomoless-${Stage}-event-reminders
+      CodeUri: backend/webhook/
+      Handler: event_reminders.handler
+      Description: Reminds students the evening before a favorited activity
+      Timeout: 900
+      Layers:
+        - !Ref SharedPythonLayer
+      Environment:
+        Variables:
+          USERS_TABLE: !Ref UsersTable
+          FRONTEND_URL: !Sub https://${FrontendDistribution.DomainName}
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref EventsTable
+        - SSMParameterReadPolicy:
+            ParameterName: !Sub fomoless/${Stage}/*
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: FindFavorites             # UpdateItem 是記下這場提醒過了
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:UpdateItem]
+              Resource:
+                - !GetAtt UsersTable.Arn
+                - !Sub ${UsersTable.Arn}/index/*
+      Events:
+        Evening:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 18 * * ? *)
+            ScheduleExpressionTimezone: Asia/Taipei
+            State: !If [PushOn, ENABLED, DISABLED]
+
+  EventRemindersLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-event-reminders
       RetentionInDays: 14
 
 # ---------------------------------------------------------------------

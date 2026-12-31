@@ -201,8 +201,48 @@
   /* ---------- 狀態 ---------- */
   let events = null;          // 列表資料；null＝還沒載入
   let loadError = false;
-  const ui = { query: "", sec: "all", sort: "date", onlyOpen: false, onlyMine: false, layout: "cards", calY: TODAY.y, calM: TODAY.m, calDay: dayKey(TODAY) };
+  const ui = { query: "", sec: "all", sort: "date", onlyOpen: false, onlyMine: false, onlyFav: false, layout: "cards", calY: TODAY.y, calM: TODAY.m, calDay: dayKey(TODAY) };
   try { ui.layout = localStorage.getItem("fomoless-layout") || "cards"; } catch (e) {}
+
+  /* ---------- 收藏：要用 LINE 登入，存在伺服器；沒設定 LIFF 時不顯示 ---------- */
+  const fav = { status: "off", ids: new Set(), reminders: false };
+  function setFavorites(data) { fav.ids = new Set(data.event_ids); fav.reminders = data.reminders; }
+
+  async function loadFavorites() {
+    let { status } = await FOMO_LINE.start({ autoLogin: false });
+    if (status === "in") {
+      try { setFavorites(await FOMO_LINE.request("GET", "/me/favorites")); }
+      catch (err) { status = err.status === 401 ? "guest" : "error"; }
+    }
+    fav.status = status;
+    paintFavorite();
+    if (events && $("#results")) render();   // 補上「只看收藏」
+  }
+
+  // 詳細頁先畫好按鈕，知道有沒有登入後才顯示
+  function paintFavorite() {
+    const b = $("#fav");
+    if (!b) return;
+    const on = fav.ids.has(b.dataset.id);
+    b.hidden = !["guest", "in"].includes(fav.status);
+    b.setAttribute("aria-pressed", String(on));
+    b.innerHTML = `<svg viewBox="0 0 24 24" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></svg>${on ? "已收藏" : "收藏"}`;
+  }
+
+  async function toggleFavorite(b) {
+    if (fav.status === "guest") return FOMO_LINE.login();
+    const favorite = !fav.ids.has(b.dataset.id), say = text => { if (b.isConnected) $("#favHint").textContent = text; };
+    b.disabled = true;
+    try {
+      setFavorites(await FOMO_LINE.request("PUT", "/me/favorites/" + encodeURIComponent(b.dataset.id), { favorite }));
+      say(!favorite ? "已取消收藏" : fav.reminders ? "已收藏，活動前一天晚上會用 LINE 提醒你" : "已收藏");
+    } catch (err) {
+      if (err.status === 401) fav.status = "guest";
+      say(err.status === 401 ? "登入已過期，請再按一次重新登入" : err.status ? err.message : "網路連線失敗，請再試一次");
+    }
+    b.disabled = false;
+    paintFavorite();
+  }
 
   /* ---------- 找活動、搜尋 ---------- */
   function filtered() {
@@ -210,6 +250,7 @@
     const list = events.filter(e => {
       if (ui.sec !== "all" && !inSection(e, ui.sec)) return false;
       if (ui.onlyOpen && !canRegister(e)) return false;
+      if (ui.onlyFav && !fav.ids.has(e.event_id)) return false;
       if (!words.length) return true;
       const hay = [e.title, e.activity_title, e.host, e.speaker, e.location, ...(e.tags || []),
         ...(e.learning_passport_hours || []).map(x => x.category)].join(" ").toLowerCase();
@@ -275,6 +316,7 @@
           </select>
         </div>
         <label class="toggle small"><input type="checkbox" id="open" ${ui.onlyOpen ? "checked" : ""}><span></span>只看還能報名的（含候補）</label>
+        ${fav.status === "in" ? `<label class="toggle small"><input type="checkbox" id="onlyFav" ${ui.onlyFav ? "checked" : ""}><span></span>只看我收藏的</label>` : ""}
       </div>
       <div id="results">${resultsHTML()}</div>
     </div>`;
@@ -387,10 +429,12 @@
       ${(e.sdgs_tags || []).length ? `<div class="note">SDGs：${e.sdgs_tags.map(esc).join("、")}</div>` : ""}
       ${pageUrl ? `<a class="link" href="${esc(pageUrl)}" target="_blank" rel="noopener">開啟原始活動頁面${e.source === "crawler_portal" ? "（需登入 Portal）" : ""}</a>` : ""}
       <div class="cta">
+      <button class="textbtn" id="fav" type="button" data-id="${esc(e.event_id)}" hidden></button>
       ${cal ? `<a class="textbtn" href="${esc(cal)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>加入 Google 日曆</a>` : ""}
       ${btn}
       </div>
       ${hint ? `<div class="hint">${hint}</div>` : ""}
+      <div class="hint" id="favHint" role="status"></div>
       </div>
     </div>`;
   }
@@ -459,6 +503,7 @@
   }
   function bindEvent() {
     bindRetry();
+    paintFavorite();
     const more = $("#more"), desc = $("#desc");
     if (more && desc.scrollHeight <= desc.clientHeight + 1) more.remove();   // 內文不長就不用「展開全文」
     else if (more) more.onclick = () => { const d = $("#desc"); d.classList.toggle("clip"); more.textContent = d.classList.contains("clip") ? "展開全文" : "收合"; };
@@ -476,6 +521,8 @@
       return;
     }
     if (link) { cameFromList = true; return; }
+    const f = ev.target.closest("#fav");
+    if (f) return toggleFavorite(f);
     const lay = ev.target.closest("[data-layout]");
     if (lay) { ui.layout = lay.dataset.layout; try { localStorage.setItem("fomoless-layout", ui.layout); } catch (e) {} return refresh(); }
     const sec = ev.target.closest("[data-sec]");
@@ -495,6 +542,7 @@
   document.addEventListener("change", ev => {
     if (ev.target.id === "sort") { ui.sort = ev.target.value; refresh(); }
     if (ev.target.id === "open") { ui.onlyOpen = ev.target.checked; refresh(); }
+    if (ev.target.id === "onlyFav") { ui.onlyFav = ev.target.checked; refresh(); }
     if (ev.target.id === "mine") { ui.onlyMine = ev.target.checked; render(); }
   });
   window.addEventListener("hashchange", () => { render(); $("#scroll").scrollTop = 0; window.scrollTo(0, 0); });
@@ -535,4 +583,5 @@
   });
 
   render();
+  loadFavorites();
 })();
