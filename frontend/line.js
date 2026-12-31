@@ -2,6 +2,7 @@
 //
 //   const s = await FOMO_LINE.start();
 //   s.status："off"（本機預覽或沒設定 LIFF）、"guest"（還沒登入）、"in"（已登入，有 name、picture）、"error"
+//   FOMO_LINE.start({ autoLogin: false })  沒登入也不自動跳去登入（不登入也能用的頁面）
 //   FOMO_LINE.init()                       只初始化 LIFF，不要求登入（網站首頁轉址用）
 //   FOMO_LINE.login()                      去 LINE 登入，回來後停在同一頁
 //   FOMO_LINE.request(method, path, body)  帶著登入身分呼叫 API；失敗丟出 Error（有 status）
@@ -30,13 +31,13 @@ window.FOMO_LINE = (() => {
     await liff.init({ liffId });
   }
 
-  async function start() {
+  async function start({ autoLogin = true } = {}) {
     if (!apiBase || !liffId) return { status: "off" };
     try {
       await init();
       if (!liff.isLoggedIn()) {
         // 在 LINE 裡打開就直接登入；一般瀏覽器等使用者按按鈕
-        if (/\bLine\//.test(navigator.userAgent) && !sessionStorage.getItem(TRIED)) {
+        if (autoLogin && /\bLine\//.test(navigator.userAgent) && !sessionStorage.getItem(TRIED)) {
           sessionStorage.setItem(TRIED, "1");
           login();
         }

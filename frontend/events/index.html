@@ -95,6 +95,9 @@
   .btn[disabled]{opacity:.4;cursor:default}
   .textbtn{font-size:13.5px;color:var(--fg);display:flex;align-items:center;gap:6px;padding:8px 4px}
   .textbtn svg{width:18px;height:18px}
+  button.textbtn{background:none;border:0;font-family:inherit;cursor:pointer;white-space:nowrap}
+  button.textbtn[hidden]{display:none}
+  button.textbtn:disabled{opacity:.5}
   .hint{font-size:11.5px;color:var(--faint);text-align:center;margin:0}
   .sep{height:1px;background:var(--line);border:0;margin:0}
 
@@ -257,6 +260,8 @@
   .devtool form div{display:flex;gap:8px}
   .devtool button{flex:1;height:38px;padding:0 12px;border:1px solid var(--line);border-radius:8px;white-space:nowrap}
   .devtool button[type="submit"]{background:var(--primary);color:var(--on-primary)}
+  /* 捲到底時報名按鈕下面還有說明文字，會把按鈕往上推，所以要再高一點 */
+  body:has(#fav:not([hidden])) .devtool{bottom:calc(180px + env(safe-area-inset-bottom,0px))}
 </style>
 </head>
 <body>
@@ -279,6 +284,7 @@
 <script src="/config.js"></script>
 <script src="../subscription/tags.js"></script>
 <script src="sample-events.js"></script>
+<script src="../line.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
