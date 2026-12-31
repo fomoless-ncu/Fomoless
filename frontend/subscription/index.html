@@ -65,7 +65,11 @@
   section>h2 .cnt{font-size:12px;color:var(--muted);font-weight:400}
   .group{display:flex;flex-direction:column;gap:8px}
   .glabel{font-size:12px;font-weight:500;color:var(--muted);display:flex;gap:8px;align-items:center}
-  .glabel button{all:unset;cursor:pointer;font-size:12px;color:var(--text);text-decoration:underline;text-underline-offset:2px}
+  /* 全選：三狀態勾選框（都沒選 ☐／選了一部分 ⊟／全選 ☑），黑白、跟投稿表單一致 */
+  .glabel button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text)}
+  .glabel button::before{content:"";width:14px;height:14px;box-sizing:border-box;border:1.5px solid var(--muted);border-radius:3px;display:grid;place-items:center;font-size:10px;line-height:1;color:var(--card)}
+  .glabel button[aria-checked="mixed"]::before{content:"–";background:var(--text);border-color:var(--text);font-weight:700}
+  .glabel button[aria-checked="true"]::before{content:"✓";background:var(--text);border-color:var(--text)}
   .glabel button:focus-visible{outline:2px solid var(--muted);outline-offset:2px;border-radius:2px}
   .chips{display:flex;flex-wrap:wrap;gap:10px}
   .chip{appearance:none;border:1px solid var(--chip-line);background:var(--chip-bg);color:var(--text);
@@ -181,9 +185,10 @@
         <h2>${esc(sec.name)}<span class="cnt">${n} / ${all.length}</span></h2>
         <div class="groups">${sec.groups.map((g, gi) => {
           const vals = g.tags.map(t => valueOf(sec, g, t));
-          const allOn = vals.every(v => picked.has(v));
+          const on = vals.filter(v => picked.has(v)).length;
+          const checked = on === 0 ? "false" : on === vals.length ? "true" : "mixed";
           const label = g.name ? `<div class="glabel">${esc(g.name)}${g.selectAll
-              ? `<button type="button" data-all="${si}.${gi}">${allOn ? "全不選" : "全選"}</button>` : ""}</div>` : "";
+              ? `<button type="button" role="checkbox" aria-checked="${checked}" data-all="${si}.${gi}">全選</button>` : ""}</div>` : "";
           return `<div class="group">${label}<div class="chips">${g.tags.map((t, ti) =>
             `<button type="button" class="chip" data-v="${esc(vals[ti])}" aria-pressed="${picked.has(vals[ti])}"><i></i>${esc(t)}</button>`
           ).join("")}</div></div>`;

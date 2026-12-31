@@ -5,16 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>投稿活動｜FomoLess</title>
 <!--
-  #49（LB-7）主辦方投稿表單：純 HTML/CSS/JS，不需要建置工具。流程與規則見 docs/host-submission.md。
-  貼文案／傳海報 → AI 預填（每欄標來源）→ 主辦方檢查修改 → 存草稿 → 送出審核 → 審核後發布。
-  資料：有 /config.js（CI 部署時產生）就呼叫投稿 API；本機直接打開沒有 config.js，用假資料走完流程。
+  #49（LB-7）主辦方投稿表單：純 HTML/CSS/JS，假資料，不連 API。
+  流程照 #49：貼文案 → AI 預填（每欄標來源）→ 主辦方檢查修改 → 存草稿（status=draft，可以再更新）
+  → 確定送出給 FomoLess 團隊審核 → 審核後發布。「送審中」後端要用什麼狀態還沒定（Event.status 目前沒有這個值）。
+  欄位照 shared/models.py 的 PosterExtraction；必填照 Event（title、host、start_at）。
+  12/29 士育決定：只用文案預填，不讀海報、不解 QR code；海報選填，只當活動圖片。
+  還沒定案（#49）：主辦方身分驗證、誰審核。
+  之後接後端：「AI 預填」改呼叫士育的投稿 API；海報改用 presigned URL 上傳。
 -->
 <style>
   :root{
     --bg:#F7F7F6; --card:#FFFFFF; --text:#1D1F22; --muted:#6B6F76; --line:#E3E4E2;
     --chip-bg:#FFFFFF; --chip-line:#DCDDD9; --dot:#B9BBB6;
-    --ai:#8A6420; --ai-bg:#FBF4E6;          /* AI 預填、還沒確認 */
-    --warn:#A3402E; --warn-bg:#FBEBE7;      /* 文案和海報不一致 */
+    --ai:#B42318; --ai-bg:#FDF1EF;          /* AI 預填、還沒確認：紅框 */
+    --warn:#A3402E;                         /* 必填星號 */
     --credit_hours:#3E6A36;        --credit_hours-bg:#E3ECDF;
     --free_perks:#8A6420;          --free_perks-bg:#F2E9D8;
     --career:#35558F;              --career-bg:#E2E8F3;
@@ -23,11 +27,10 @@
     --format:#4A4D52;              --format-bg:#E9EAE8;
   }
   :root[data-theme="dark"]{
-    color-scheme:dark;
     --bg:#141517; --card:#1C1D20; --text:#E8E9EB; --muted:#9A9EA6; --line:#2D2F33;
     --chip-bg:#1C1D20; --chip-line:#3A3C41; --dot:#5C6068;
-    --ai:#E9C47E; --ai-bg:#2E2717;
-    --warn:#F0A493; --warn-bg:#3A221D;
+    --ai:#F0A493; --ai-bg:#33201C;
+    --warn:#F0A493;
     --credit_hours:#A5D398;        --credit_hours-bg:#24331F;
     --free_perks:#E9C47E;          --free_perks-bg:#3A2F1A;
     --career:#9FBAF0;              --career-bg:#1F2A3D;
@@ -61,8 +64,8 @@
 
   /* 欄位 */
   .field{display:flex;flex-direction:column;gap:6px;border-radius:12px;padding:10px;margin:0 -10px;transition:background .2s}
-  .field.ai{background:var(--ai-bg)}
-  .field.conflict{background:var(--warn-bg)}
+  #form{display:flex;flex-direction:column;gap:8px}  /* 一欄一列，紅框之間留空隙 */
+  .field.ai{background:var(--ai-bg);box-shadow:inset 0 0 0 1.5px var(--ai)}
   .lab{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;flex-wrap:wrap}
   .lab .req{color:var(--warn)}
   .src{font-size:11px;font-weight:500;border-radius:999px;padding:2px 8px;border:1px solid var(--chip-line);color:var(--muted)}
@@ -74,10 +77,14 @@
   .ok:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
   .form-head{display:flex;align-items:center;gap:10px}
   .form-head .sub{flex:1;margin:0}
-  .ok-all{all:unset;cursor:pointer;flex:none;font-size:12px;font-weight:500;padding:6px 12px;border-radius:999px;border:1px solid var(--chip-line);color:var(--text)}
-  .ok-all:disabled{cursor:default;color:var(--muted);opacity:.6}
+  /* 全部確認：三狀態勾選框（都沒勾 ☐／勾了一部分 ⊟／全部勾 ☑） */
+  .ok-all{all:unset;cursor:pointer;flex:none;display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--text)}
+  .ok-all::before{content:"";width:15px;height:15px;box-sizing:border-box;border:1.5px solid var(--muted);border-radius:3px;display:grid;place-items:center;font-size:11px;line-height:1;color:var(--card)}
+  .ok-all[aria-checked="mixed"]::before{content:"–";background:var(--text);border-color:var(--text);font-weight:700}
+  .ok-all[aria-checked="true"]::before{content:"✓";background:var(--text);border-color:var(--text)}
+  .ok-all:disabled{cursor:default;opacity:.5}
+  .ok-all:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
   .hint{font-size:12px;color:var(--muted);margin:0}
-  .field.conflict .hint,.hint.warn{color:var(--warn)}
   input[type=text],input[type=url],input[type=email],input[type=number],input[type=datetime-local],select,textarea{
     width:100%;font:inherit;font-size:15px;color:var(--text);background:var(--card);
     border:1px solid var(--chip-line);border-radius:10px;padding:10px 12px;min-height:44px}
@@ -91,19 +98,27 @@
   .seg label:first-child{border-left:0}
   .seg input{position:absolute;opacity:0;pointer-events:none}
   .seg label:has(input:checked){background:var(--text);color:var(--card)}
-  .choice{display:flex;flex-direction:column;gap:8px}
-  .choice label{display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--chip-line);border-radius:10px;padding:10px 12px;font-size:14px;cursor:pointer}
-  .choice label:has(input:checked){border-color:var(--text)}
-  .choice small{color:var(--muted);margin-left:auto;font-size:12px}
 
   /* 上傳 */
-  .drop{display:flex;align-items:center;gap:12px;border:1px dashed var(--chip-line);border-radius:12px;padding:12px;cursor:pointer}
-  .drop{position:relative}
-  .drop input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}  /* 看不到但鍵盤選得到 */
-  .drop:focus-within{border-color:var(--text);border-style:solid}
-  .drop .ph{width:64px;height:84px;border-radius:8px;background:var(--bg);display:grid;place-items:center;color:var(--muted);font-size:12px;flex:none;overflow:hidden}
-  .drop img{width:100%;height:100%;object-fit:cover}
-  .drop div{font-size:13px;color:var(--muted);line-height:1.6}
+  /* 海報：大的虛線框，可以點、也可以把檔案拖進來；只能一張 */
+  .drop{border:1.5px dashed var(--chip-line);border-radius:14px;background:var(--bg);transition:border-color .15s}
+  .drop.over{border-color:var(--text)}
+  .drop .empty{display:flex;flex-direction:column;align-items:center;gap:12px;padding:32px 16px;text-align:center;cursor:pointer;color:var(--muted)}
+  .drop .empty svg{width:44px;height:44px}
+  .drop .empty p{margin:0;font-size:14px;line-height:1.6}
+  .pill{display:inline-block;border-radius:999px;padding:10px 26px;font-size:14px;font-weight:500;background:var(--text);color:var(--card)}
+  /* 上傳後直接顯示大圖預覽（整張看得到，不裁切） */
+  .drop .filled{display:flex;flex-direction:column;gap:12px;padding:14px}
+  .drop .filled img{display:block;width:100%;max-height:min(70vh,640px);object-fit:contain;border-radius:8px;background:var(--card)}
+  .drop .meta{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;font-size:13px;color:var(--muted)}
+  .drop .meta b{font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .drop .acts{display:flex;gap:8px;flex:none}
+  .drop .acts label,.drop .acts button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:500;padding:8px 14px;border-radius:999px;border:1px solid var(--chip-line);background:var(--card);color:var(--text)}
+  .drop .acts svg{width:15px;height:15px}
+  .drop .acts label:hover,.drop .acts button:hover{border-color:var(--text)}
+  .drop .acts button.del{color:var(--warn)}
+  .drop .acts button.del:hover{border-color:var(--warn)}
+  .drop .acts :focus-visible{outline:2px solid var(--text);outline-offset:2px}
 
   /* 標籤 */
   .tgroup{display:flex;flex-direction:column;gap:8px}
@@ -132,26 +147,21 @@
   .btn.primary{background:var(--text);color:#fff;border:1px solid var(--text)}
   .btn:disabled{opacity:.4;cursor:default}
   [hidden]{display:none !important}
+  details{font-size:12px;color:var(--muted)}
+  details pre{background:var(--bg);padding:10px;border-radius:8px;white-space:pre-wrap;word-break:break-all;color:var(--text)}
   .toast{position:fixed;left:50%;bottom:110px;transform:translate(-50%,20px);opacity:0;pointer-events:none;
     background:var(--text);color:#fff;border-radius:12px;padding:12px 16px;font-size:14px;width:calc(min(100vw, 480px) - 32px);text-align:center;
     transition:opacity .2s,transform .2s;box-shadow:0 6px 20px rgba(0,0,0,.15)}
   .toast.show{opacity:1;transform:translate(-50%,0)}
   @media (prefers-reduced-motion:reduce){.toast,.field{transition:none}}
-  /* 電腦（760px 以上）：寬版。步驟 1 文案在左、海報在右；步驟 2 表單兩欄，長欄位佔整排；按鈕靠右 */
+  /* 電腦（760px 以上）：寬版。步驟 1 文案、海報上下排；步驟 2 表單一欄一列；按鈕靠右 */
   @media (min-width:760px){
     body{background:var(--card)}
     .app{max-width:none}
     header.top{padding:12px max(32px,calc((100% - 960px)/2 + 32px));font-size:17px}
     main{width:100%;max-width:960px;margin:0 auto;padding:28px 32px 130px}
-    #step1:not([hidden]){display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px 32px;align-items:start}
-    #step1>:nth-child(1){grid-column:1;grid-row:1}
-    #step1>:nth-child(2){grid-column:1;grid-row:2/span 3;min-height:240px;height:100%}
-    #step1>:nth-child(3){grid-column:2;grid-row:1}
-    #step1>:nth-child(4){grid-column:2;grid-row:2}
-    #step1>:nth-child(5){grid-column:2;grid-row:3;align-self:end}
-    #step1>:nth-child(6){grid-column:2;grid-row:4}
-    #form{display:grid;grid-template-columns:1fr 1fr;gap:6px 40px;align-items:start}
-    #form>[data-key="title"],#form>[data-key="tags"],#form>[data-key="learning_passport_hours"],#form>[data-key="description"],#form>[data-key="contact_email"]{grid-column:1/-1}
+    #copy{min-height:200px}
+    #demo{width:auto;align-self:flex-start;padding-inline:24px}
     .bar>div{max-width:960px;flex-direction:row;align-items:center;justify-content:flex-end;padding-inline:32px;gap:16px}
     .bar .left{text-align:right;flex:1}
     .bar .btns .btn{width:auto;flex:0 0 200px}
@@ -167,34 +177,48 @@
   <main>
     <div>
       <h1>投稿活動</h1>
-      <p class="sub">貼上活動文案或上傳海報，AI 會先幫你填好表單。送出後會先存成草稿，團隊審核後才會出現在 FomoLess。</p>
+      <p class="sub">貼上活動文案，AI 會先幫你填好表單。送出後會先存成草稿，團隊審核後才會出現在 FomoLess。</p>
     </div>
-    <div class="steps" id="steps"><span class="on">1 文案／海報</span><span>2 檢查表單</span><span>3 存草稿</span><span>4 送出審核</span></div>
+    <div class="steps" id="steps"><span class="on">1 活動文案</span><span>2 檢查表單</span><span>3 存草稿</span><span>4 送出審核</span></div>
 
-    <!-- 步驟 1：文案、海報（至少一個） -->
+    <!-- 步驟 1：文案（必填）、海報（選填，只當活動圖片） -->
     <section id="step1">
       <h2>活動文案</h2>
       <textarea id="copy" placeholder="把活動貼文整段貼上，例如 FB、IG 或 Email 的公告"></textarea>
       <h2>活動海報 <span class="cnt">選填</span></h2>
-      <label class="drop">
-        <div class="ph" id="posterPh">海報</div>
-        <div>點這裡上傳海報（JPG、PNG、WebP，10 MB 以內）<br>海報上的 QR code 也會一起讀</div>
-        <input type="file" id="poster" accept="image/jpeg,image/png,image/webp">
-      </label>
+      <div class="drop" id="drop">
+        <label class="empty" id="dropEmpty" for="poster">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 8.5a4 4 0 0 1-1 9.5"/><path d="M12 20v-8m-3 3 3-3 3 3"/></svg>
+          <p>點這裡或把檔案拖進來上傳海報（JPG、PNG）<br>當作活動圖片，只能上傳一張</p>
+          <span class="pill">新增檔案</span>
+        </label>
+        <div class="filled" id="dropFilled" hidden>
+          <img id="posterImg" alt="海報預覽">
+          <div class="meta">
+            <b id="posterName"></b>
+            <div class="acts">
+              <label for="poster" tabindex="0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8m0-4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16m0 4v-4h-4"/></svg>換一張</label>
+              <button type="button" class="del" id="posterDel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>移除</button>
+            </div>
+          </div>
+        </div>
+        <input type="file" id="poster" accept="image/jpeg,image/png,image/webp" hidden>
+      </div>
       <button class="btn ghost" id="demo" type="button">填入範例文案（Demo 用）</button>
-      <button class="add" id="manual" type="button">不用 AI，直接自己填表單</button>
     </section>
 
     <!-- 步驟 2：表單 -->
     <section id="step2" hidden>
       <h2>檢查表單 <span class="cnt" id="todoCnt"></span></h2>
       <div class="form-head">
-        <p class="sub">底色是 AI 幫你填的，看過沒問題就勾「確認？」，改過也會自動確認。<b>*</b> 是必填。</p>
-        <button class="ok-all" id="okAll" type="button">全部確認</button>
+        <p class="sub">紅框部分是 AI 幫你填的，看過沒問題就勾「確認？」，改過也會自動確認。<b>*</b> 是必填。</p>
+        <button class="ok-all" id="okAll" type="button" role="checkbox" aria-checked="false">全部確認</button>
       </div>
-      <div id="notices"></div>
       <div id="form"></div>
-      <button class="add" id="restart" type="button">重新投稿另一個活動</button>
+      <details>
+        <summary>送出時會存成（給 #49 後端參考）</summary>
+        <pre id="preview"></pre>
+      </details>
     </section>
   </main>
   <div class="bar"><div>
@@ -206,7 +230,6 @@
   </div></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
-<script src="/config.js"></script>
 <script src="../subscription/tags.js"></script>
 <script>
 (() => {
@@ -223,447 +246,245 @@
     })),
     {name: "活動形式", key: "format", tags: formatTags},
   ];
-  const MAX_TAGS = 10;  // Event.tags 最多 10 個，自動帶入的學習護照類別也算
-  const MAX_COPY = 3000;
-  const MAX_POSTER_BYTES = 10 * 1024 * 1024;
+  const MAX_TAGS = 10;  // Event.tags 最多 10 個
 
-  // ---- 資料：部署後呼叫投稿 API；本機沒有 /config.js，用假資料走完流程 ----
-  const API_BASE = ((window.FOMOLESS_CONFIG || {}).apiBase || "").replace(/\/$/, "");
-  const USE_API = Boolean(API_BASE);
-  const DRAFT_KEY = "fomoless-host-draft";   // {id, token}：重新整理後可以接著改
+  // ---- 假的 AI 預填結果（之後改成呼叫投稿 API）----
+  // value：預填值；src：來源（只讀文案）
+  const DEMO_COPY = "【AI 時代的職涯選擇】工作坊\n講者：王小明（某科技公司資深工程師）\n時間：12/18（五）19:00–21:00\n地點：工程五館 E1-101\n現場提供餐盒，完成可認證學習護照「自我探索與生涯規劃」2 小時\n報名：https://forms.gle/example";
+  const fake = () => ({
+    title:   {value: "AI 時代的職涯選擇", src: "文案"},
+    host:    {value: "", src: null},  // 文案沒寫，要主辦方自己填
+    speaker: {value: "王小明（某科技公司資深工程師）", src: "文案"},
+    start_at:{value: "2026-12-18T19:00", src: "文案"},
+    end_at:  {value: "2026-12-18T21:00", src: "文案"},
+    location:{value: "工程五館 E1-101", src: "文案"},
+    mode:    {value: "onsite", src: "文案"},
+    tags:    {value: ["工作坊", "職涯", "AI／科技", "餐點"], src: "文案"},
+    learning_passport_hours: {value: [{category: "自我探索與生涯規劃", hours: 2}], src: "文案"},
+    perks:   {value: "現場提供餐盒", src: "文案"},
+    registration_url: {value: "https://forms.gle/example", src: "文案"},
+    description: {value: $("#copy").value, src: "文案原文"},
+  });
 
-  class ApiError extends Error {
-    constructor(message, status, fields){ super(message); this.status = status; this.fields = fields || []; }
-  }
-  async function request(url, options, seconds){
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), seconds * 1000);
-    try { return await fetch(url, {...options, signal: abort.signal}); }
-    catch (e) { throw new ApiError("連線失敗，請檢查網路後再試一次"); }
-    finally { clearTimeout(timer); }
-  }
-  async function api(method, path, body, token){
-    const headers = {};
-    if (body) headers["Content-Type"] = "application/json";
-    if (token) headers["X-Edit-Token"] = token;
-    const res = await request(API_BASE + path, {method, headers, body: body && JSON.stringify(body)}, 35);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok){
-      const err = data.error || {};
-      throw new ApiError(err.message || "伺服器忙碌中，請稍後再試", res.status, err.fields);
-    }
-    return data;
-  }
-
-  const pad = n => String(n).padStart(2, "0");
-  // 範例用未來的日期，不然存草稿會被擋
-  const demoDay = new Date(Date.now() + 14 * 864e5);
-  const demoDate = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const demoWhen = `${demoDay.getMonth() + 1}/${demoDay.getDate()}（${"日一二三四五六"[demoDay.getDay()]}）`;
-  const DEMO_COPY = `【AI 時代的職涯選擇】工作坊\n講者：王小明（某科技公司資深工程師）\n時間：${demoWhen}19:00–21:00\n地點：工程五館 E1-101\n現場提供餐盒，完成可認證學習護照「自我探索與生涯規劃」2 小時\n報名：https://forms.gle/example`;
-  // 只給本機預覽：格式和 POST /submissions/prefill 一樣
-  function fakePrefill(copy){
-    const day = demoDate(demoDay), before = demoDate(new Date(demoDay - 864e5));
-    return {
-      fields: {
-        title: {value: "AI 時代的職涯選擇", src: "文案"},
-        speaker: {value: "王小明（某科技公司資深工程師）", src: "文案"},
-        start_at: {conflict: [
-          {value: `${day}T19:00:00+08:00`, src: "文案"},
-          {value: `${before}T19:00:00+08:00`, src: "海報"},
-        ]},
-        end_at: {value: `${day}T21:00:00+08:00`, src: "文案", evidence: "21:00"},
-        location: {value: "工程五館 E1-101", src: "文案"},
-        mode: {value: "onsite", src: "文案", evidence: "工程五館 E1-101"},
-        tags: {value: ["工作坊", "職涯", "AI／科技", "餐點"], src: "文案"},
-        learning_passport_hours: {value: [{category: "自我探索與生涯規劃", hours: 2}], src: "文案"},
-        perks: {value: "現場提供餐盒", src: "文案"},
-        registration_url: {value: "https://forms.gle/example", src: "QR code"},
-        ...(copy.trim() ? {description: {value: copy.trim(), src: "文案原文"}} : {}),
-      },
-      warnings: [{field: null, message: "這是本機預覽的假資料，不會真的讀文案或送出"}],
-    };
-  }
-
-  // 同一個檔案只上傳一次；預填和存草稿共用
-  let poster = {file: null, key: null};
-  async function uploadPoster(){
-    if (!poster.file || poster.key) return poster.key;
-    const file = poster.file;
-    const slot = await api("POST", "/submissions/poster-url", {content_type: file.type});
-    const data = new FormData();
-    Object.entries(slot.fields).forEach(([k, v]) => data.append(k, v));
-    data.append("file", file);   // S3 規定檔案要放在最後一欄
-    const res = await request(slot.url, {method: "POST", body: data}, 60);
-    if (!res.ok) throw new ApiError("海報上傳失敗，請再試一次");
-    if (poster.file === file) poster.key = slot.poster_key;
-    return slot.poster_key;
-  }
-
-  const readSaved = () => { try { return JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch (e) { return null; } };
-  function remember(value){
-    saved = value;
-    try { value ? localStorage.setItem(DRAFT_KEY, JSON.stringify(value)) : localStorage.removeItem(DRAFT_KEY); } catch (e) {}
-  }
-
-  // 欄位定義：required 照 Event 的必填；活動方式也要選，避免漏填被當成實體
+  // 欄位定義：照 PosterExtraction；required 照 Event 的必填
   const FIELDS = [
-    {key: "title", label: "活動名稱", type: "text", required: true, max: 120},
-    {key: "host", label: "主辦單位", type: "text", required: true, max: 60, hint: "例如：資管系學會、課外活動組"},
-    {key: "speaker", label: "講者", type: "text", max: 100},
+    {key: "title", label: "活動名稱", type: "text", required: true},
+    {key: "host", label: "主辦單位", type: "text", required: true, hint: "例如：資管系學會、課外活動組"},
+    {key: "speaker", label: "講者", type: "text"},
     {key: "start_at", label: "開始時間", type: "datetime", required: true},
     {key: "end_at", label: "結束時間", type: "datetime"},
-    {key: "location", label: "地點", type: "text", max: 120},
-    {key: "mode", label: "活動方式", type: "mode", required: true},
-    {key: "tags", label: "標籤", type: "tags", hint: `最多 ${MAX_TAGS} 個；學習護照類別會依下面的時數自動帶入，也算在內`},
+    {key: "location", label: "地點", type: "text"},
+    {key: "mode", label: "活動方式", type: "mode"},
+    {key: "tags", label: "標籤", type: "tags", hint: `最多 ${MAX_TAGS} 個；學習護照類別會依下面的時數自動帶入`},
     {key: "learning_passport_hours", label: "學習護照時數", type: "hours"},
-    {key: "perks", label: "福利", type: "text", max: 200, hint: "例如：前 50 名送便當"},
-    {key: "registration_url", label: "報名連結", type: "url", max: 1000, hint: "沒填會顯示「免報名」"},
-    {key: "description", label: "活動說明", type: "textarea", max: MAX_COPY, hint: "預設放你貼的文案原文，會顯示在活動詳細頁"},
-    // 不是活動欄位：後端存在投稿資料裡，不會進活動表
-    {key: "submitter_email", label: "聯絡信箱", type: "email", required: true, max: 100, hint: "只用來通知審核結果，不會公開"},
+    {key: "perks", label: "福利", type: "text", hint: "例如：前 50 名送便當"},
+    {key: "registration_url", label: "報名連結", type: "url"},
+    {key: "description", label: "活動說明", type: "textarea", hint: "預設放你貼的文案原文，會顯示在活動詳細頁"},
+    // 不是活動欄位：審核結果通知主辦方用，不會顯示在活動頁
+    {key: "contact_email", label: "聯絡 email", type: "email", required: true, hint: "留下你的 email，我們審核完會發送通知給你"},
   ];
-  const LABELS = Object.fromEntries(FIELDS.map(f => [f.key, f.label]));
-  const MODES = [["onsite", "實體"], ["online", "線上"], ["hybrid", "混合"]];
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  const isList = f => f.type === "tags" || f.type === "hours";
 
-  let state = {};   // key → {value, src, evidence, confirmed, conflict, pick, warn}
-  let notices = []; // 不屬於單一欄位的提醒
+  let state = {};   // key → {value, src, confirmed}
 
-  // API 的時間是 +08:00 的 ISO 字串，datetime-local 只收前 16 個字
-  const toInput = (f, v) => f.type === "datetime" ? v.slice(0, 16) : isList(f) ? structuredClone(v) : v;
-  function loadFields(fields, warnings){
-    state = {};
-    for (const f of FIELDS){
-      const x = fields[f.key];
-      const warn = warnings.filter(w => w.field === f.key).map(w => w.message).join("；");
-      if (x && x.conflict){
-        const conflict = x.conflict.map(c => ({...c, value: toInput(f, c.value)}));
-        state[f.key] = {conflict, pick: 0, value: conflict[0].value, src: null, confirmed: false, warn};
-      } else if (x && x.value !== null && x.value !== undefined){
-        state[f.key] = {value: toInput(f, x.value), src: x.src || null, evidence: x.evidence, confirmed: !x.src, warn};
-      } else {
-        state[f.key] = {value: isList(f) ? [] : "", src: null, confirmed: true, warn};
-      }
-    }
-    notices = warnings.filter(w => !w.field).map(w => w.message);
+  function sourceBadge(f, s){
+    if (!s.src) return "";
+    return `<span class="src">AI 預填</span>`;
   }
-
-  const showValue = (f, v) => f.type === "datetime" ? fmtDT(v)
-    : f.type === "hours" ? v.map(h => `${h.category} ${h.hours} 小時`).join("、")
-    : f.type === "mode" ? (MODES.find(m => m[0] === v) || [])[1]
-    : v;
 
   function fieldHTML(f){
     const s = state[f.key];
-    const cls = (s.conflict || s.warn) && !s.confirmed ? "conflict" : (s.src && !s.confirmed ? "ai" : "");
+    const cls = s.src && !s.confirmed ? "ai" : "";
     const req = f.required ? '<span class="req">*</span>' : "";
     // AI 填的欄位都有勾選框：「確認？」→ 勾了變「已確認」，再按一次可以取消
-    const okBtn = s.src || s.conflict
+    const okBtn = s.src
       ? `<button class="ok" type="button" role="checkbox" aria-checked="${s.confirmed}" data-ok="${f.key}">${s.confirmed ? "已確認" : "確認？"}</button>` : "";
-    const warn = s.warn ? `<p class="hint warn">${esc(s.warn)}</p>` : "";
     let body = "";
-    if (s.conflict && !s.confirmed){
-      body = `<p class="hint">來源寫的不一樣，請選一個再按「確認？」</p><div class="choice">` +
-        s.conflict.map((c, i) => `<label><input type="radio" name="pick-${f.key}" value="${i}" ${s.pick === i ? "checked" : ""}><span>${esc(showValue(f, c.value))}</span><small>${esc(c.src)}</small></label>`).join("") +
-        `</div>`;
-      return `<div class="field ${cls}" data-key="${f.key}"><div class="lab">${esc(f.label)}${req}<span class="src">來源不一致</span>${okBtn}</div>${body}${warn}</div>`;
-    }
     const v = s.value;
-    const attrs = `data-in="${f.key}" aria-label="${esc(f.label)}"${f.max ? ` maxlength="${f.max}"` : ""}`;
     switch (f.type){
       case "text": case "url": case "email":
-        body = `<input type="${f.type}" ${attrs} value="${esc(v)}">`; break;
+        body = `<input type="${f.type}" data-in="${f.key}" value="${esc(v)}">`; break;
       case "datetime":
-        body = `<input type="datetime-local" ${attrs} value="${esc(v)}">`; break;
+        body = `<input type="datetime-local" data-in="${f.key}" value="${esc(v)}">`; break;
       case "textarea":
-        body = `<textarea ${attrs}>${esc(v)}</textarea>`; break;
+        body = `<textarea data-in="${f.key}">${esc(v)}</textarea>`; break;
       case "mode":
-        body = `<div class="seg">` + MODES.map(([k,n]) =>
+        body = `<div class="seg">` + [["onsite","實體"],["online","線上"],["hybrid","混合"]].map(([k,n]) =>
           `<label><input type="radio" name="mode" value="${k}" ${v === k ? "checked" : ""}>${n}</label>`).join("") + `</div>`; break;
-      case "tags": {
+      case "tags":
         body = TAG_GROUPS.map(g => `<div class="tgroup"><div class="glabel">${esc(g.name)}</div><div class="chips">` +
           g.tags.map(t => `<button type="button" class="chip" data-tag="${esc(t)}" aria-pressed="${v.includes(t)}" style="--c:var(--${g.key});--c-bg:var(--${g.key}-bg)"><i></i>${esc(t)}</button>`).join("") +
           `</div></div>`).join("");
-        const auto = passportTags();
+        const auto = [...new Set(state.learning_passport_hours.value.map(h => h.category))];
         if (auto.length) body += `<div class="tgroup"><div class="glabel">學習護照（自動帶入）</div><div class="chips">` +
           auto.map(t => `<span class="chip static" aria-pressed="true" style="--c:var(--credit_hours);--c-bg:var(--credit_hours-bg)"><i></i>${esc(t)}</span>`).join("") + `</div></div>`;
         break;
-      }
       case "hours":
         body = v.map((h, i) => `<div class="row">
             <select data-h="${i}" data-hf="category" aria-label="類別">${PASSPORT.map(c => `<option ${c === h.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
-            <input type="number" min="0.5" max="100" step="0.5" data-h="${i}" data-hf="hours" value="${esc(h.hours)}" style="width:90px" aria-label="時數">
+            <input type="number" min="0" max="100" step="0.5" data-h="${i}" data-hf="hours" value="${h.hours}" style="width:90px" aria-label="時數">
             <button type="button" class="x" data-hdel="${i}" aria-label="刪除">×</button></div>`).join("") +
           `<button type="button" class="add" data-hadd>＋ 新增時數</button>`; break;
     }
-    const badge = s.src ? `<span class="src">AI 預填・來源：${esc(s.src)}</span>` : "";
-    // 值不是照抄原文的欄位（時間、標籤…）附上依據，方便核對
-    const evidence = s.src && s.evidence && s.evidence !== v ? `<p class="hint">原文：${esc(s.evidence)}</p>` : "";
     const hint = f.hint ? `<p class="hint">${esc(f.hint)}</p>` : "";
-    return `<div class="field ${cls}" data-key="${f.key}"><div class="lab">${esc(f.label)}${req}${badge}${okBtn}</div>${body}${warn}${evidence}${hint}</div>`;
+    return `<div class="field ${cls}" data-key="${f.key}"><div class="lab">${esc(f.label)}${req}${sourceBadge(f, s)}${okBtn}</div>${body}${hint}</div>`;
   }
 
   function fmtDT(v){
     if (!v) return "";
     const d = new Date(v);
-    return `${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}（${"日一二三四五六"[d.getDay()]}）${v.slice(11,16)}`;
-  }
-  const passportTags = () => [...new Set(state.learning_passport_hours.value.map(h => h.category))];
-  const allTags = () => [...new Set([...state.tags.value, ...passportTags()])];
-  const taipei = v => v ? `${v.slice(0, 16)}:00+08:00` : null;
-  function isWebUrl(v){
-    try { return ["http:", "https:"].includes(new URL(v).protocol); } catch (e) { return false; }
+    return `${d.getMonth()+1}/${d.getDate()}（${"日一二三四五六"[d.getDay()]}）${v.slice(11,16)}`;
   }
 
-  // 和後端相同的檢查，先在頁面擋；後端仍會用 Event 再驗證一次
   function todo(){
     const items = [];
     for (const f of FIELDS){
-      const s = state[f.key], v = s.value;
-      if (s.conflict && !s.confirmed) items.push(`${f.label}要選一個`);
-      else if (f.required && !String(v ?? "").trim()) items.push(`${f.label}還沒填`);
-      else if (s.src && !s.confirmed && (f.required || s.warn)) items.push(`${f.label}還沒確認`);
-      else if (f.type === "email" && v && !EMAIL_RE.test(v.trim())) items.push(`${f.label}格式不對`);
-      else if (f.type === "url" && v && !isWebUrl(v.trim())) items.push(`${f.label}要是 http 或 https 網址`);
-      else if (f.max && v.length > f.max) items.push(`${f.label}最多 ${f.max} 字`);
-      else if (f.type === "hours" && v.some(h => !(h.hours > 0 && h.hours <= 100))) items.push(`${f.label}要大於 0、不超過 100`);
+      const s = state[f.key];
+      if (f.required && !String(s.value ?? "").trim()) items.push(`${f.label}還沒填`);
+      else if (f.required && s.src && !s.confirmed) items.push(`${f.label}還沒確認`);
+      else if (f.type === "email" && s.value && !EMAIL_RE.test(s.value.trim())) items.push(`${f.label}格式不對`);
     }
-    const start = state.start_at.value, end = state.end_at.value;
-    if (start && new Date(taipei(start)) <= new Date()) items.push("開始時間已經過了");
-    if (start && end && end < start) items.push("結束時間早於開始時間");
-    if (allTags().length > MAX_TAGS) items.push(`標籤加上學習護照類別最多 ${MAX_TAGS} 個`);
     return items;
   }
 
-  // 送給後端的內容；status、source、報名方式由後端決定
   function draft(){
-    const event = {};
-    for (const f of FIELDS){
-      if (f.key === "submitter_email") continue;
-      const v = state[f.key].value;
-      event[f.key] = f.type === "datetime" ? taipei(v) : isList(f) ? v : v.trim() || null;
-    }
-    return {event, submitter_email: state.submitter_email.value.trim(), poster_key: poster.key};
+    // 對應 Event：source=host_submission、status=draft；時間補上 +08:00
+    const tz = v => v ? `${v}:00+08:00` : null;
+    const v = k => state[k].value;
+    const tags = [...new Set([...v("tags"), ...v("learning_passport_hours").map(h => h.category)])];
+    return {
+      title: v("title"), host: v("host"), speaker: v("speaker") || null,
+      start_at: tz(v("start_at")), end_at: tz(v("end_at")),
+      location: v("location") || null, mode: v("mode"),
+      tags, learning_passport_hours: v("learning_passport_hours"),
+      perks: v("perks") || null, registration_url: v("registration_url") || null,
+      description: v("description") || null,
+      source: "host_submission", status: "draft",
+      contact_email: v("contact_email").trim(),   // 投稿用，不存進 Event
+    };
   }
-  // 比對有沒有改過；海報另外上傳，不算表單的修改
-  const snapshot = () => JSON.stringify({...draft(), poster_key: null});
 
-  // 重畫會換掉所有元素，把焦點還給原本的控制項，鍵盤操作才不會中斷
   function render(){
-    const el = document.activeElement;
-    let selector = null;
-    if (el && el.closest && el.closest("#form")){
-      selector = [...el.attributes].filter(a => a.name.startsWith("data-") || a.name === "name" || (el.type === "radio" && a.name === "value"))
-        .map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join("");
-    }
     $("#form").innerHTML = FIELDS.map(fieldHTML).join("");
-    $("#notices").innerHTML = notices.map(n => `<p class="hint warn">${esc(n)}</p>`).join("");
-    if (locked()) lockForm();
-    const next = selector && $("#form").querySelector(selector);
-    if (next) next.focus({preventScroll: true});
     refreshBar();
   }
-
   // 存草稿之後：沒改過＝「已儲存草稿」（不能按）；改過＝「更新草稿」。
   // 「確定送出」把草稿交給 FomoLess 團隊審核，草稿有沒存的修改時要先更新。
-  let step = 1;
-  let busy = false;           // 等 API 時鎖住按鈕，避免重複送出
-  let saved = null;           // {id, token}；null＝還沒存過
-  let savedDraft = null;      // 上次存的內容
-  let status = "draft";       // draft、submitted、approved、rejected
-  let reviewNote = "";
-  let serverError = "";       // 後端退回的原因，改了表單就清掉
-  const locked = () => busy || status !== "draft";
-  const setStep = n => document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === n - 1));
-  const lockForm = () => document.querySelectorAll("#form input, #form select, #form textarea, #form button").forEach(el => { el.disabled = true; });
-
-  const DONE_TEXT = {
-    submitted: ["已送出審核", () => "FomoLess 團隊審核後會用 email 通知你，審核期間不能再修改"],
-    approved: ["已發布", () => "這個活動已經審核通過，學生查得到了"],
-    rejected: ["沒有通過審核", () => reviewNote ? `原因：${reviewNote}` : "可以重新投稿"],
-  };
+  let savedDraft = null;      // 上次存的草稿（JSON 字串）；null＝還沒存過
+  let submitted = false;
   function refreshBar(){
+    const t = todo();
+    const unconfirmed = FIELDS.filter(f => state[f.key].src && !state[f.key].confirmed).length;
+    const now = JSON.stringify(draft(), null, 2);
+    const dirty = savedDraft !== null && now !== savedDraft;
+    $("#todoCnt").textContent = unconfirmed ? `還有 ${unconfirmed} 欄沒確認` : "全部確認完成";
+    const aiCount = FIELDS.filter(f => state[f.key].src).length;
+    $("#okAll").setAttribute("aria-checked", unconfirmed === 0 ? "true" : unconfirmed === aiCount ? "false" : "mixed");
+    $("#okAll").disabled = submitted || aiCount === 0;
+    $("#preview").textContent = now;
     const next = $("#next"), submit = $("#submit");
-    if (step === 1) return step1Bar();
-    $("#restart").disabled = busy;
-    if (status !== "draft"){
-      const [label, text] = DONE_TEXT[status];
-      next.hidden = true; submit.hidden = false; submit.disabled = true; submit.textContent = label;
+    if (submitted){
+      next.hidden = true; submit.hidden = false; submit.disabled = true; submit.textContent = "已送出審核";
       submit.classList.add("done");
-      $("#left").textContent = text();
-      $("#okAll").disabled = true;
-      $("#todoCnt").textContent = "";
+      $("#left").textContent = "FomoLess 團隊審核後會發送通知給你，審核期間不能再修改";
       return;
     }
-    const t = todo();
-    const pending = FIELDS.filter(f => (state[f.key].src || state[f.key].conflict) && !state[f.key].confirmed);
-    const dirty = savedDraft !== null && snapshot() !== savedDraft;
-    $("#todoCnt").textContent = pending.length ? `還有 ${pending.length} 欄沒確認` : "全部確認完成";
-    $("#okAll").disabled = busy || !pending.some(f => !state[f.key].conflict && !state[f.key].warn);
-    const problem = serverError || (t.length ? `還不能存：${t.join("、")}` : "");
-    submit.classList.remove("done"); submit.textContent = "確定送出";
-    next.hidden = false;
     if (savedDraft === null){
-      next.textContent = "存成草稿"; next.disabled = busy || t.length > 0;
-      next.classList.remove("done"); next.classList.replace("ghost", "primary");
+      next.textContent = "存成草稿"; next.disabled = t.length > 0; next.classList.remove("done");
       submit.hidden = true;
-      $("#left").textContent = problem;
+      $("#left").textContent = t.length ? `還不能存：${t.join("、")}` : "";
       return;
     }
     next.textContent = dirty ? "更新草稿" : "已儲存草稿";
-    next.disabled = busy || !dirty || t.length > 0;
+    next.disabled = !dirty || t.length > 0;
     next.classList.toggle("done", !dirty);
     next.classList.replace("primary", "ghost");
     submit.hidden = false;
-    submit.disabled = busy || dirty || t.length > 0;
-    $("#left").textContent = problem
-      || (dirty ? "草稿有修改，先按「更新草稿」再送出" : "草稿已儲存，可以之後再改，確認沒問題就按「確定送出」");
+    submit.disabled = dirty || t.length > 0;
+    $("#left").textContent = t.length ? `還不能存：${t.join("、")}`
+      : dirty ? "草稿有修改，先按「更新草稿」再送出" : "草稿已儲存，可以之後再改，確認沒問題就按「確定送出」";
   }
   function confirm(key){
-    const s = state[key];
-    if (s.conflict){   // 衝突欄用目前選的值
-      const picked = s.conflict[s.pick];
-      Object.assign(s, {value: picked.value, src: picked.src, evidence: picked.evidence, conflict: null});
-    }
-    s.confirmed = true;
-  }
-  function changed(){ serverError = ""; }
-
-  // 等 API 的共同處理：鎖畫面、顯示進度、失敗時說明原因
-  async function run(button, text, work){
-    if (busy) return;
-    busy = true; serverError = "";
-    if (step === 2) lockForm();
-    refreshBar();
-    button.textContent = text;
-    try { await work(); }
-    catch (e) {
-      if (!(e instanceof ApiError)) console.error(e);
-      const message = e instanceof ApiError ? e.message : "發生錯誤，請再試一次";
-      const details = (e.fields || []).map(x => `${LABELS[x.field] || x.field}${x.message}`).join("、");
-      serverError = details ? `${message}：${details}` : message;
-      toast(serverError);
-    } finally {
-      busy = false;
-      if (step === 2) render(); else refreshBar();
-    }
+    state[key].confirmed = true;
   }
 
   // ---- 步驟 1 ----
-  function canPrefill(){ return Boolean($("#copy").value.trim() || poster.file); }
-  function step1Bar(){
-    const ready = canPrefill() && !busy;
-    $("#next").textContent = "AI 預填表單"; $("#next").disabled = !ready; $("#next").hidden = false;
-    $("#next").classList.remove("done"); $("#next").classList.replace("ghost", "primary");
-    $("#submit").hidden = true;
-    ["#copy", "#poster", "#demo", "#manual"].forEach(s => { $(s).disabled = busy; });
-    $("#left").textContent = serverError || (busy ? "正在讀文案和海報，大約需要 10 到 20 秒" : canPrefill() ? "" : "文案和海報至少要有一個");
+  let step = 1;
+  function canPrefill(){ return Boolean($("#copy").value.trim()); }
+  function step1Bar(){ $("#next").disabled = !canPrefill(); $("#left").textContent = canPrefill() ? "" : "先貼上活動文案"; }
+  $("#copy").addEventListener("input", step1Bar);
+  let posterUrl = null;
+  function showPoster(f){
+    if (posterUrl) URL.revokeObjectURL(posterUrl);
+    posterUrl = f ? URL.createObjectURL(f) : null;
+    $("#dropEmpty").hidden = Boolean(f); $("#dropFilled").hidden = !f;
+    $("#posterImg").src = posterUrl || "";
+    $("#posterName").textContent = f ? f.name : "";
   }
-  let previewUrl = null;
-  function setPoster(file){
-    poster = {file, key: null};
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    previewUrl = file ? URL.createObjectURL(file) : null;
-    $("#posterPh").innerHTML = file ? `<img alt="海報預覽" src="${previewUrl}">` : "海報";
-  }
-  function showForm(fields, warnings){
-    loadFields(fields, warnings);
-    step = 2;
-    $("#step1").hidden = true; $("#step2").hidden = false;
-    setStep(2);
-    render();
-    window.scrollTo(0, 0);
-  }
-  $("#copy").maxLength = MAX_COPY;
-  $("#copy").addEventListener("input", () => { changed(); step1Bar(); });
-  $("#poster").addEventListener("change", e => {
-    const file = e.target.files[0] || null;
-    changed();
-    if (file && !["image/jpeg", "image/png", "image/webp"].includes(file.type)){ e.target.value = ""; setPoster(null); toast("海報只接受 JPG、PNG、WebP"); }
-    else if (file && file.size > MAX_POSTER_BYTES){ e.target.value = ""; setPoster(null); toast("海報檔案太大，上限 10 MB"); }
-    else setPoster(file);
-    step1Bar();
+  $("#poster").addEventListener("change", e => showPoster(e.target.files[0]));
+  document.querySelector('.acts label').addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); $("#poster").click(); } });
+  $("#posterDel").addEventListener("click", () => { $("#poster").value = ""; showPoster(null); });
+  // 滑鼠把檔案拖進海報框也能上傳（只取第一張）
+  const drop = $("#drop");
+  drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", e => {
+    e.preventDefault(); drop.classList.remove("over");
+    const f = e.dataTransfer.files[0];
+    if (!f) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(f.type)) return toast("海報只接受 JPG、PNG");
+    const one = new DataTransfer(); one.items.add(f);
+    $("#poster").files = one.files;
+    showPoster(f);
   });
-  $("#demo").addEventListener("click", () => { $("#copy").value = DEMO_COPY; changed(); step1Bar(); });
-  // AI 失敗或不想用 AI 時的退路
-  $("#manual").addEventListener("click", () => {
-    changed();
-    const copy = $("#copy").value.trim();
-    showForm(copy ? {description: {value: copy}} : {}, []);
-  });
+  $("#demo").addEventListener("click", () => { $("#copy").value = DEMO_COPY; step1Bar(); });
 
   $("#next").addEventListener("click", () => {
     if (step === 1){
-      return run($("#next"), "AI 預填中…", async () => {
-        const copy = $("#copy").value;
-        const result = USE_API
-          ? await api("POST", "/submissions/prefill", {copy, poster_key: await uploadPoster()})
-          : await new Promise(done => setTimeout(() => done(fakePrefill(copy)), 700));
-        showForm(result.fields, result.warnings);
-      });
+      $("#next").disabled = true; $("#next").textContent = "AI 預填中…";
+      setTimeout(() => {   // 假裝在等 API
+        const r = fake();
+        state = {};
+        for (const f of FIELDS){
+          const x = r[f.key] || {value: f.type === "tags" || f.type === "hours" ? [] : "", src: null};
+          state[f.key] = {value: x.value, src: x.src, confirmed: !x.src};
+        }
+        step = 2;
+        $("#step1").hidden = true; $("#step2").hidden = false;
+        document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === 1));
+        $("#next").textContent = "存成草稿";
+        render();
+        window.scrollTo(0, 0);
+      }, 700);
+      return;
     }
-    run($("#next"), "儲存中…", async () => {
-      const first = saved === null;
-      if (USE_API){
-        await uploadPoster();
-        if (first){
-          const made = await api("POST", "/submissions", draft());
-          remember({id: made.submission_id, token: made.edit_token});
-          poster.key = made.poster_key;   // 後端重新編碼後的編號，之後更新沿用
-        } else poster.key = (await api("PUT", `/submissions/${saved.id}`, draft(), saved.token)).poster_key;
-      } else saved = saved || {id: "local", token: ""};
-      savedDraft = snapshot();
-      setStep(3);
-      toast(first ? "已存成草稿，確認沒問題就按「確定送出」" : "草稿已更新");
-    });
+    // 步驟 3：存草稿／更新草稿（假的，之後改呼叫投稿 API，後端再用 Event 模型驗證）
+    const first = savedDraft === null;
+    savedDraft = JSON.stringify(draft(), null, 2);
+    document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === 2));
+    refreshBar();
+    toast(first ? "已存成草稿，確認沒問題就按「確定送出」" : "草稿已更新");
   });
 
-  // 「全部確認」只處理沒有疑慮的欄位；來源不一致或有提醒的要一欄一欄看
+  // 全部勾了 → 全部取消；其他狀態 → 全部勾
   $("#okAll").addEventListener("click", () => {
-    FIELDS.forEach(f => { if (!state[f.key].conflict && !state[f.key].warn) confirm(f.key); });
+    const all = $("#okAll").getAttribute("aria-checked") === "true";
+    FIELDS.forEach(f => { if (all){ if (state[f.key].src) state[f.key].confirmed = false; } else confirm(f.key); });
     render();
   });
 
-  // 步驟 4：確定送出，交給 FomoLess 團隊審核
-  $("#submit").addEventListener("click", () => run($("#submit"), "送出中…", async () => {
-    if (USE_API) await api("POST", `/submissions/${saved.id}/submit`, null, saved.token);
-    status = "submitted";
-    setStep(4);
-    toast(USE_API ? "已送出，FomoLess 團隊審核後會用 email 通知你" : "本機預覽：沒有真的送出");
-  }));
-
-  $("#restart").addEventListener("click", () => {
-    if (status === "draft" && !window.confirm("要放棄目前的內容，重新投稿嗎？")) return;
-    remember(null);
-    location.reload();
+  // 步驟 4：確定送出，交給 FomoLess 團隊審核（假的，之後改呼叫投稿 API）
+  $("#submit").addEventListener("click", () => {
+    submitted = true;
+    document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === 3));
+    document.querySelectorAll("#form input, #form select, #form textarea, #form button, #okAll").forEach(el => { el.disabled = true; });
+    refreshBar();
+    toast("已送出，FomoLess 團隊審核後會發送通知給你");
   });
-
-  // 重新整理或之後再回來：接著改上次的草稿
-  async function resume(){
-    const mine = USE_API && readSaved();
-    if (!mine || !mine.id || !mine.token) return;
-    await run($("#next"), "讀取草稿中…", async () => {
-      let found;
-      try { found = await api("GET", `/submissions/${mine.id}`, null, mine.token); }
-      catch (e) {
-        if (e.status === 404) return remember(null);   // 草稿過期被刪掉了
-        throw e;
-      }
-      saved = mine; status = found.state; reviewNote = found.review_note || "";
-      poster = {file: null, key: found.poster_key};
-      const fields = Object.fromEntries(Object.entries(found.event).map(([k, value]) => [k, {value}]));
-      showForm({...fields, submitter_email: {value: found.submitter_email}}, []);
-      savedDraft = snapshot();
-      setStep(status === "draft" ? 3 : 4);
-    });
-  }
 
   // ---- 步驟 2：表單互動 ----
   const form = $("#form");
   form.addEventListener("click", e => {
-    if (locked()) return;
     const ok = e.target.closest("[data-ok]");
     if (ok){
       const key = ok.dataset.ok;
@@ -674,43 +495,40 @@
     if (chip){
       const tags = state.tags.value, t = chip.dataset.tag;
       if (tags.includes(t)) tags.splice(tags.indexOf(t), 1);
-      else if (allTags().length >= MAX_TAGS) return toast(`標籤加上學習護照類別最多 ${MAX_TAGS} 個`);
+      else if (tags.length >= MAX_TAGS) return toast(`標籤最多 ${MAX_TAGS} 個`);
       else tags.push(t);
-      changed(); confirm("tags"); render(); return;
+      confirm("tags"); render(); return;
     }
     if (e.target.closest("[data-hadd]")){
       state.learning_passport_hours.value.push({category: PASSPORT[0], hours: 1});
-      changed(); confirm("learning_passport_hours"); render(); return;
+      confirm("learning_passport_hours"); render(); return;
     }
     const del = e.target.closest("[data-hdel]");
     if (del){
       state.learning_passport_hours.value.splice(+del.dataset.hdel, 1);
-      changed(); confirm("learning_passport_hours"); render();
+      confirm("learning_passport_hours"); render();
     }
   });
   form.addEventListener("input", e => {
     const t = e.target;
-    const key = t.dataset.in || (t.dataset.hf === "hours" ? "learning_passport_hours" : null);
-    if (!key) return;
-    if (t.dataset.in) state[key].value = t.value;
-    else state[key].value[+t.dataset.h].hours = Number(t.value);
-    changed(); confirm(key);
-    // 不重畫，避免輸入時游標跳掉
-    const field = t.closest(".field"), ok = field.querySelector(".ok");
-    field.classList.remove("ai", "conflict");
-    if (ok){ ok.setAttribute("aria-checked", "true"); ok.textContent = "已確認"; }
-    refreshBar();
+    if (t.dataset.in){
+      state[t.dataset.in].value = t.value;
+      const was = state[t.dataset.in].confirmed;
+      confirm(t.dataset.in);
+      if (!was) t.closest(".field").classList.remove("ai");  // 不重畫，避免輸入時游標跳掉
+      const ok = t.closest(".field").querySelector(".ok");
+      if (ok){ ok.setAttribute("aria-checked", "true"); ok.textContent = "已確認"; }
+      refreshBar(); return;
+    }
+    if (t.dataset.h !== undefined){
+      const h = state.learning_passport_hours.value[+t.dataset.h];
+      h[t.dataset.hf] = t.dataset.hf === "hours" ? Number(t.value) : t.value;
+      confirm("learning_passport_hours"); render(); return;
+    }
   });
   form.addEventListener("change", e => {
     const t = e.target;
-    if (t.name === "mode"){ state.mode.value = t.value; changed(); confirm("mode"); render(); }
-    if (t.name && t.name.startsWith("pick-")){
-      const s = state[t.name.slice(5)]; s.pick = +t.value; s.value = s.conflict[s.pick].value; changed(); refreshBar();
-    }
-    if (t.dataset.hf === "category"){   // 類別會影響自動帶入的標籤，要重畫
-      state.learning_passport_hours.value[+t.dataset.h].category = t.value;
-      changed(); confirm("learning_passport_hours"); render();
-    }
+    if (t.name === "mode"){ state.mode.value = t.value; confirm("mode"); render(); }
   });
 
   let timer;
@@ -740,7 +558,6 @@
   });
 
   step1Bar();
-  resume();
 })();
 </script>
 </body>
