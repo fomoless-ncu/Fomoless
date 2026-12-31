@@ -139,6 +139,9 @@
   .x{all:unset;cursor:pointer;color:var(--muted);font-size:20px;width:32px;text-align:center;flex:none}
   .add{all:unset;cursor:pointer;font-size:13px;color:var(--text);text-decoration:underline;text-underline-offset:2px}
 
+  .back{align-self:flex-start}
+  .add:disabled{opacity:.4;cursor:default}
+
   .bar{position:fixed;left:0;right:0;bottom:0;z-index:3;display:flex;justify-content:center;
     background:linear-gradient(to top,var(--card) 70%,rgba(255,255,255,0))}
   .bar>div{width:100%;max-width:480px;display:flex;flex-direction:column;gap:6px;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
@@ -214,6 +217,7 @@
 
     <!-- 步驟 2：表單 -->
     <section id="step2" hidden>
+      <button class="add back" id="back" type="button">回上一步改文案</button>
       <h2>檢查表單 <span class="cnt" id="todoCnt"></span></h2>
       <div class="form-head">
         <p class="sub">紅框部分是 AI 幫你填的，看過沒問題就勾「確認？」，改過也會自動確認。<b>*</b> 是必填。</p>
@@ -259,6 +263,8 @@
   // ---- 資料：部署後呼叫投稿 API；本機沒有 /config.js，用假資料走完流程 ----
   const API_BASE = ((window.FOMOLESS_CONFIG || {}).apiBase || "").replace(/\/$/, "");
   const USE_API = Boolean(API_BASE);
+  const WORK_KEY = "fomoless-host-work";     // 還沒存的內容，重新整理或 LINE 關掉頁面後接著填
+  const WORK_DAYS = 7;                       // 裡面有 email，不在別人也會用的電腦上留太久
   const DRAFT_KEY = "fomoless-host-draft";   // {id, token}：重新整理後可以接著改
 
   class ApiError extends Error {
@@ -307,6 +313,7 @@
         registration_url: {value: "https://forms.gle/example"},
         description: {value: copy.trim()},
       },
+      ai_failed: false,
       warnings: [{field: null, message: "這是本機預覽的假資料，不會真的讀文案或送出"}],
     };
   }
@@ -357,6 +364,7 @@
 
   let state = {};   // key → {value, ai, evidence, confirmed, warn}；ai：AI 預填的
   let notices = []; // 不屬於單一欄位的提醒
+  let aiFailed = false;       // 顯示「再試一次」
 
   // API 的時間是 +08:00 的 ISO 字串，datetime-local 只收前 16 個字
   const toInput = (f, v) => f.type === "datetime" ? v.slice(0, 16) : isList(f) ? structuredClone(v) : v;
@@ -468,7 +476,8 @@
     }
     $("#form").innerHTML = FIELDS.map(fieldHTML).join("");
     const rejection = editable() && reviewNote ? [`${status === "rejected" ? "沒有通過審核，原因" : "上次退回的原因"}：${reviewNote}`] : [];
-    $("#notices").innerHTML = [...rejection, ...notices].map(n => `<p class="hint warn">${esc(n)}</p>`).join("");
+    $("#notices").innerHTML = [...rejection, ...notices].map(n => `<p class="hint warn">${esc(n)}</p>`).join("")
+      + (aiFailed && editable() ? `<button type="button" class="add" id="retry">再試一次</button>` : "");
     if (locked()) lockForm();
     const next = selector && $("#form").querySelector(selector);
     if (next) next.focus({preventScroll: true});
@@ -504,6 +513,31 @@
     submitted: ["已送出審核", () => "FomoLess 團隊審核後會發送通知給你，審核期間不能再修改"],
     approved: ["已發布", approvedText],
   };
+  // ---- 還沒存的內容暫存在瀏覽器；海報檔案太大不存，要重新選 ----
+  let canKeep = false;        // 讀完上次的內容才開始存，免得一打開就用空白蓋掉
+  const readWork = () => {
+    try {
+      const work = JSON.parse(localStorage.getItem(WORK_KEY));
+      const fresh = work && Date.now() - work.at < WORK_DAYS * 864e5;
+      return fresh && (!work.state || FIELDS.every(f => work.state[f.key])) ? work : null;
+    } catch (e) { return null; }
+  };
+  const forgetWork = () => { try { localStorage.removeItem(WORK_KEY); } catch (e) {} };
+  function keepWork(){
+    if (!canKeep || busy) return;
+    const copy = $("#copy").value;
+    const unsaved = hasForm() ? savedDraft === null || snapshot() !== savedDraft || step === 1 : Boolean(copy.trim());
+    if (!editable() || !unsaved) return forgetWork();
+    const work = {at: Date.now(), id: saved && saved.id, step, copy, state: hasForm() ? state : null, notices, aiFailed, poster: Boolean(poster.file)};
+    try { localStorage.setItem(WORK_KEY, JSON.stringify(work)); } catch (e) {}
+  }
+  function restoreWork(work){
+    $("#copy").value = work.copy;
+    if (work.state){ state = work.state; notices = work.notices; aiFailed = work.aiFailed; }
+    goStep(work.state ? work.step : 1);
+    toast(work.poster ? "已帶回上次還沒存的內容，海報要重新選一次" : "已帶回上次還沒存的內容");
+  }
+
   function refreshPoster(){
     const has = Boolean(poster.file || poster.key), off = locked();
     $("#poster").disabled = off; $("#posterDel").disabled = off;
@@ -514,7 +548,9 @@
     const next = $("#next"), submit = $("#submit");
     refreshPoster();
     if (step === 1) return step1Bar();
+    keepWork();
     $("#restart").disabled = busy;
+    $("#back").disabled = busy; $("#back").hidden = !editable();
     if (!editable()){
       const [label, text] = DONE_TEXT[status];
       next.hidden = true; submit.hidden = false; submit.disabled = true; submit.textContent = label;
@@ -580,6 +616,8 @@
   // ---- 步驟 1 ----
   function canPrefill(){ return Boolean($("#copy").value.trim()); }
   function step1Bar(){
+    keepWork();
+    $("#manual").textContent = hasForm() ? "不重新預填，回到剛剛的表單" : "不用 AI，直接自己填表單";
     const ready = canPrefill() && !busy;
     $("#next").textContent = "AI 預填表單"; $("#next").disabled = !ready; $("#next").hidden = false;
     $("#next").classList.remove("done"); $("#next").classList.replace("ghost", "primary");
@@ -615,14 +653,36 @@
     if (pixels > MAX_POSTER_PIXELS) return toast("海報尺寸太大，請縮小後再上傳");
     setPoster(file);
   }
+  const hasForm = () => Boolean(state.title);
+  function goStep(n){
+    step = n;
+    $("#step1").hidden = n !== 1; $("#step2").hidden = n !== 2;
+    // 同一個海報框在兩步之間搬動，檢查表單時看得到也能換
+    if (n === 1) $("#demo").before($("#posterBox")); else $("#posterSlot").append($("#posterBox"));
+    setStep(n === 1 ? 1 : !editable() ? 4 : savedDraft === null ? 2 : 3);
+    if (n === 2) render(); else refreshBar();
+    window.scrollTo(0, 0);
+  }
+  let filled = null;          // 剛預填好的內容；和現在不同＝主辦方改過
+  const fieldsNow = () => JSON.stringify(draft().event);
   function showForm(fields, warnings, ai){
     loadFields(fields, warnings, ai);
-    step = 2;
-    $("#step1").hidden = true; $("#step2").hidden = false;
-    $("#posterSlot").append($("#posterBox"));   // 同一個海報框搬到表單下面，檢查時看得到也能換
-    setStep(2);
-    render();
-    window.scrollTo(0, 0);
+    filled = fieldsNow();
+    goStep(2);
+  }
+  async function prefillForm(button){
+    if (busy) return;
+    if (hasForm() && fieldsNow() !== filled
+        && !window.confirm("重新預填會蓋掉你改過的欄位（聯絡 email 和海報會保留），要繼續嗎？")) return;
+    await run(button, "AI 預填中…", async () => {
+      const copy = $("#copy").value;
+      const result = USE_API
+        ? await api("POST", "/submissions/prefill", {copy})
+        : await new Promise(done => setTimeout(() => done(fakePrefill(copy)), 700));
+      const email = hasForm() && state.submitter_email.value;
+      aiFailed = result.ai_failed;
+      showForm({...result.fields, ...(email && {submitter_email: {value: email}})}, result.warnings, true);
+    });
   }
   $("#copy").maxLength = MAX_COPY;
   $("#copy").addEventListener("input", () => { changed(); step1Bar(); });
@@ -643,20 +703,13 @@
   // AI 失敗或不想用 AI 時的退路
   $("#manual").addEventListener("click", () => {
     changed();
+    if (hasForm()) return goStep(2);
     const copy = $("#copy").value.trim();
     showForm(copy ? {description: {value: copy}} : {}, [], false);
   });
 
   $("#next").addEventListener("click", () => {
-    if (step === 1){
-      return run($("#next"), "AI 預填中…", async () => {
-        const copy = $("#copy").value;
-        const result = USE_API
-          ? await api("POST", "/submissions/prefill", {copy})
-          : await new Promise(done => setTimeout(() => done(fakePrefill(copy)), 700));
-        showForm(result.fields, result.warnings, true);
-      });
-    }
+    if (step === 1) return prefillForm($("#next"));
     run($("#next"), "儲存中…", async () => {
       const first = saved === null;
       if (USE_API){
@@ -673,6 +726,15 @@
       toast(first ? "已存成草稿，確認沒問題就按「確定送出」" : "草稿已更新");
     });
   });
+
+  $("#back").addEventListener("click", () => {
+    if (busy) return;
+    changed();
+    // 之後再回來改的草稿沒有另外存文案，用活動說明帶回來
+    if (!$("#copy").value.trim()) $("#copy").value = state.description.value;
+    goStep(1);
+  });
+  $("#notices").addEventListener("click", e => { if (e.target.id === "retry") prefillForm(e.target); });
 
   // 全部勾了 → 全部取消；其他狀態 → 全部勾。有提醒的欄位要主辦方一欄一欄看，不會跟著勾
   $("#okAll").addEventListener("click", () => {
@@ -695,28 +757,35 @@
 
   $("#restart").addEventListener("click", () => {
     if (editable() && !window.confirm("要放棄目前的內容，重新投稿嗎？")) return;
-    remember(null);
+    remember(null); forgetWork();
+    canKeep = false;
     location.reload();
   });
 
   // 重新整理或之後再回來：接著改上次的草稿
   async function resume(){
-    const mine = USE_API && readSaved();
-    if (!mine || !mine.id || !mine.token) return;
+    const mine = USE_API && readSaved(), work = readWork();
+    if (!mine || !mine.id || !mine.token){
+      canKeep = true;
+      return work && restoreWork(work);
+    }
     await run($("#next"), "讀取草稿中…", async () => {
       let found;
       try { found = await api("GET", `/submissions/${mine.id}`, null, mine.token); }
       catch (e) {
-        if (e.status === 404) return remember(null);   // 草稿過期被刪掉了
-        throw e;
+        if (e.status !== 404) throw e;
+        remember(null);   // 草稿過期被刪掉了，還沒存的修改仍然帶回來
+        canKeep = true;
+        return work && restoreWork(work);
       }
       saved = mine; status = found.state; reviewNote = found.review_note || ""; eventId = found.event_id;
       poster = {file: null, key: found.poster_key};
       showPoster(found.poster_url, "目前的海報");
       const fields = Object.fromEntries(Object.entries(found.event).map(([k, value]) => [k, {value}]));
-      showForm({...fields, submitter_email: {value: found.submitter_email}}, [], false);
+      loadFields({...fields, submitter_email: {value: found.submitter_email}}, [], false);
       savedDraft = snapshot();
-      setStep(editable() ? 3 : 4);
+      canKeep = true;
+      if (work && work.id === mine.id && editable()) restoreWork(work); else goStep(2);
     });
   }
 
