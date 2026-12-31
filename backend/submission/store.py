@@ -5,8 +5,12 @@
     draft（可修改）→ submitted（等審核）→ approved（已寫入活動表）
           ↑ 修改　　　　　　　　　　└→ rejected（可以修改後重新送審）
 
+已發布的也可以修改（approved → draft → 再審一次），核准前線上的活動不變；申請取消同樣要審核，
+核准後是 cancelled，不能再改。
+
 一筆投稿：submission_id、state、event（Event 草稿）、submitter_email（只用來通知，不進 Event）、
-edit_token_hash、poster_key、review_note（上次退回原因）、version（這次送審的版本）、reviewed_by（誰審的）、created_at、updated_at、expires_at（DynamoDB TTL）。
+edit_token_hash、poster_key、review_note（上次退回原因）、version（這次送審的版本）、reviewed_by（誰審的）、created_at、updated_at、expires_at（DynamoDB TTL）、
+published（線上的版本，一個場次一筆；沒發布過就沒有）、cancel（這次送審的是取消申請）。
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from shared.models import Event, Source, Status, make_event_id
 # 投稿含 email，不永久保存；等審核的投稿不會過期
 DRAFT_DAYS = 30
 REVIEWED_DAYS = 90
-EDITABLE_STATES = ("draft", "rejected")
+EDITABLE_STATES = ("draft", "rejected", "approved")
 QUOTA_PREFIX = "quota#"
 
 
@@ -41,8 +45,10 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _expires(now: datetime, days: int) -> int:
-    return int((now + timedelta(days=days)).timestamp())
+def _expires(now: datetime, days: int, published: list[dict] | None = None) -> int:
+    """已發布的從活動結束開始算，活動前才都能修改。"""
+    ends = [datetime.fromisoformat(e.get("end_at") or e["start_at"]) for e in published or []]
+    return int((max([now, *ends]) + timedelta(days=days)).timestamp())
 
 
 def _is_condition_failure(exc: ClientError) -> bool:
@@ -99,7 +105,7 @@ class SubmissionStore:
         return item
 
     def update(self, item: dict, event: Event, email: str, poster_key: str | None, now: datetime) -> None:
-        """整份取代草稿；被退回的投稿修改後回到草稿。item 要先由 get_owned() 取得。"""
+        """整份取代草稿；被退回或已發布的投稿修改後回到草稿。item 要先由 get_owned() 取得。"""
         self._transition(
             item["submission_id"],
             item["state"] if item["state"] in EDITABLE_STATES else "draft",
@@ -109,25 +115,28 @@ class SubmissionStore:
                 "submitter_email": email,
                 "poster_key": poster_key,
                 "updated_at": now.isoformat(),
-                "expires_at": _expires(now, DRAFT_DAYS),
+                "expires_at": _expires(now, DRAFT_DAYS, item.get("published")),
             },
-            "已經送出審核，不能再修改",
+            "審核中或已取消的投稿不能修改",
         )
 
-    def submit(self, item: dict, now: datetime) -> bool:
-        """重複送出視為成功（使用者連點或網路重試）；這次才送出的回傳 True。"""
-        if item["state"] == "submitted":
+    def submit(self, item: dict, now: datetime, *, cancel: bool = False) -> bool:
+        """送審，或申請取消已發布的活動。重複送出視為成功（使用者連點或網路重試）；這次才送出的回傳 True。"""
+        if item["state"] == "submitted" and item.get("cancel", False) == cancel:
             return False
+        if cancel and not item.get("published"):
+            raise SubmissionError(409, "invalid_state", "活動還沒發布，不用申請取消")
         self._transition(
             item["submission_id"],
-            "draft",
+            item["state"] if cancel and item["state"] in EDITABLE_STATES else "draft",
             {
                 "state": "submitted",
+                "cancel": cancel,
                 "submitted_at": now.isoformat(),
                 "updated_at": now.isoformat(),
                 "version": secrets.token_hex(4),  # 每次送審都不同，審核時核對看過的是不是這一版
             },
-            "這份投稿已經處理過了",
+            "正在審核或已經處理過了，請重新整理後再看一次",
             remove="expires_at",
         )
         return True
@@ -159,43 +168,51 @@ class SubmissionStore:
         poster_key: str | None,
         reviewer: str,
     ) -> Event:
-        """同一個交易內發布活動並更新投稿狀態，不會只做一半。"""
-        draft = Event.from_dynamo_item(item["event"])
-        # created_at 用核准時間：「新上架」看的是學生何時看得到
-        changes = {
-            "status": Status.PUBLISHED,
-            "created_at": now,
-            "updated_at": now,
-            "info_url": info_url or draft.registration_url,
-            "poster_key": poster_key,
-        }
-        event = Event.model_validate(draft.model_dump() | changes)
+        """同一個交易內發布（或更新、取消）活動並更新投稿狀態，不會只做一半。"""
+        live = [Event.from_dynamo_item(e) for e in item.get("published") or []]
+        cancel = item.get("cancel", False)
+        if cancel:
+            event = live[0].model_copy(update={"status": Status.CANCELLED, "updated_at": now})
+        else:
+            draft = Event.from_dynamo_item(item["event"])
+            changes = {
+                "status": Status.PUBLISHED,
+                # 「新上架」看的是學生何時第一次看得到，之後的修改不算
+                "created_at": live[0].created_at if live else now,
+                "updated_at": now,
+                "info_url": info_url or draft.registration_url,
+                "poster_key": poster_key,
+            }
+            event = Event.model_validate(draft.model_dump() | changes)
         event.content_hash = event.compute_content_hash()
+        published = [event.to_dynamo_item()]
         try:
             self.table.meta.client.transact_write_items(
                 TransactItems=[
                     {
                         "Put": {
                             "TableName": events_table,
-                            "Item": event.to_dynamo_item(),
-                            "ConditionExpression": "attribute_not_exists(event_id)",
+                            "Item": published[0],
+                            "ConditionExpression": f"{'attribute_exists' if live else 'attribute_not_exists'}(event_id)",
                         }
                     },
                     {
                         "Update": {
                             "TableName": self.table.name,
                             "Key": {"submission_id": item["submission_id"]},
-                            "UpdateExpression": "SET #s = :new, reviewed_at = :now, reviewed_by = :by, expires_at = :expires",
+                            "UpdateExpression": "SET #s = :new, published = :published, "
+                            "reviewed_at = :now, reviewed_by = :by, expires_at = :expires REMOVE review_note",
                             # 退回後可以重新送審，要確認發布的就是審核者看過的那一版
                             "ConditionExpression": "#s = :submitted AND version = :seen",
                             "ExpressionAttributeNames": {"#s": "state"},
                             "ExpressionAttributeValues": {
-                                ":new": "approved",
+                                ":new": "cancelled" if cancel else "approved",
+                                ":published": published,
                                 ":submitted": "submitted",
                                 ":seen": item["version"],
                                 ":now": now.isoformat(),
                                 ":by": reviewer,
-                                ":expires": _expires(now, REVIEWED_DAYS),
+                                ":expires": _expires(now, REVIEWED_DAYS, published),
                             },
                         }
                     },
@@ -204,7 +221,7 @@ class SubmissionStore:
         except ClientError as exc:
             if not _is_condition_failure(exc):
                 raise
-            raise SubmissionError(409, "invalid_state", "這份投稿不是待審核狀態，或活動已經發布") from None
+            raise SubmissionError(409, "invalid_state", "這份投稿已經處理過，請重新整理後再看一次") from None
         return event
 
     def reject(self, item: dict, reason: str, now: datetime, *, reviewer: str) -> None:
@@ -216,7 +233,7 @@ class SubmissionStore:
                 "review_note": reason,
                 "reviewed_at": now.isoformat(),
                 "reviewed_by": reviewer,
-                "expires_at": _expires(now, REVIEWED_DAYS),
+                "expires_at": _expires(now, REVIEWED_DAYS, item.get("published")),
             },
             "這份投稿不是待審核狀態，或主辦方重新送審過",
             version=item["version"],

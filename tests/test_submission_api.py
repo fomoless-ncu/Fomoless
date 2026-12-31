@@ -353,8 +353,6 @@ def test_rejected_submission_can_be_fixed_and_resubmitted(aws, capsys):
     review("approve", mine["submission_id"])
     (event,) = aws.Table("events").scan()["Items"]
     assert event["location"] == "工程五館 E1-102" and event["poster_key"]
-    # 核准後就不能再改
-    assert call("PUT /submissions/{submission_id}", draft(), **mine)[0] == 409
 
 
 def test_reviewer_cannot_approve_a_version_they_have_not_seen(aws):

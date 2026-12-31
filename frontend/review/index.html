@@ -56,7 +56,7 @@
   const el = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text ?? "", className: className || "" });
 
   const LABELS = {
-    host: "主辦單位", speaker: "講者", start_at: "開始", end_at: "結束", location: "地點", mode: "形式", tags: "標籤",
+    title: "活動名稱", host: "主辦單位", speaker: "講者", start_at: "開始", end_at: "結束", location: "地點", mode: "形式", tags: "標籤",
     learning_passport_hours: "學習護照", perks: "福利", registration_method: "報名方式", registration_url: "報名連結", description: "活動說明",
   };
   const NAMES = { onsite: "實體", online: "線上", hybrid: "實體＋線上", none: "免報名", external: "外部連結" };
@@ -69,25 +69,35 @@
   }
 
   function card(item) {
+    const live = item.published;
+    // 標題平常放在卡片最上面，改過才列進欄位對照
     const box = el("article", "", "card"), { title, ...rest } = item.event;
+    const changed = live && !item.cancel ? Object.keys({ ...live, ...item.event }).filter(k => JSON.stringify(live[k]) !== JSON.stringify(item.event[k])) : [];
+    changed.forEach(k => { rest[k] = item.event[k]; });
     box.append(el("h2", title), el("p", `${when(item.submitted_at)}送審，投稿者 ${item.submitter_email}`, "muted"));
+    if (item.cancel) box.append(el("p", "申請取消這個活動，下面是目前線上的內容", "warn"));
+    else if (live) box.append(el("p", changed.length ? `修改已發布的活動，改了${changed.map(k => LABELS[k] || k).join("、")}` : "修改已發布的活動，欄位沒有變，請看海報", "warn"));
     if (item.review_note) box.append(el("p", `重新送審，上次退回原因：${item.review_note}`, "warn"));
     if (item.poster_url) {
       const img = el("img");
       img.alt = "活動海報";
-      img.onerror = () => img.replaceWith(el("p", "海報已過期或讀不到，核准後不會有海報", "warn"));
+      img.onerror = () => img.replaceWith(el("p", live ? "海報讀不到，如果沒有換過，核准後會沿用線上的那張" : "海報已過期或讀不到，核准後不會有海報", "warn"));
       img.src = item.poster_url;
       box.append(img);
     }
     const dl = el("dl");
     // 沒有中文名稱的欄位也要列出來，審核者才看得到全部內容
     const order = Object.keys(LABELS), rank = key => (order.indexOf(key) + 1 || 99);
-    Object.keys(rest).sort((a, b) => rank(a) - rank(b)).forEach(key => dl.append(el("dt", LABELS[key] || key), el("dd", show(key, rest[key]))));
+    Object.keys(rest).sort((a, b) => rank(a) - rank(b)).forEach(key => {
+      const value = el("dd", rest[key] === undefined ? "（拿掉了）" : show(key, rest[key]));
+      if (changed.includes(key)) value.append(el("div", `原本：${live[key] === undefined ? "沒有填" : show(key, live[key])}`, "warn"));
+      dl.append(el("dt", LABELS[key] || key), value);
+    });
     box.append(dl);
 
     const message = el("p", "", "warn"), acts = el("div", "", "acts");
     message.setAttribute("role", "alert");
-    const approve = el("button", "核准並發布", "primary"), reject = el("button", "退回");
+    const approve = el("button", item.cancel ? "核准取消" : live ? "核准修改" : "核准並發布", "primary"), reject = el("button", "退回");
     acts.append(reject, approve);
     const form = el("div", "", "reject"), label = el("label", "退回原因（主辦方會看到）"), reason = el("textarea");
     reason.maxLength = 500;
@@ -123,9 +133,10 @@
       }
     }
     approve.onclick = () => {
-      if (!confirm(`確定發布「${title}」？學生馬上就會看到。`)) return;
+      if (!confirm(item.cancel ? `確定取消「${title}」？取消後不能復原。`
+        : live ? `確定更新「${title}」？學生馬上就會看到新的內容。` : `確定發布「${title}」？學生馬上就會看到。`)) return;
       decide("approve", {}, result => {
-        const line = el("p", "已發布，", "muted"), link = el("a", "看活動頁");
+        const line = el("p", item.cancel ? "已取消，" : live ? "已更新，" : "已發布，", "muted"), link = el("a", "看活動頁");
         link.href = result.info_url;
         line.append(link);
         return [line, mailed(item, result.email),

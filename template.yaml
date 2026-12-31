@@ -908,6 +908,9 @@ Resources:
         SubmitDraft:
           Type: HttpApi
           Properties: {Path: '/submissions/{submission_id}/submit', Method: POST}
+        CancelEvent:
+          Type: HttpApi
+          Properties: {Path: '/submissions/{submission_id}/cancel', Method: POST}
 
   SubmissionApiLogGroup:
     Type: AWS::Logs::LogGroup

@@ -21,7 +21,7 @@ from functools import lru_cache
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
-from notify import email_approved, email_rejected
+from notify import email_approved, email_cancelled, email_rejected
 from review import Places, approve, event_fields, load_for_review, poster_link
 from store import SubmissionError, SubmissionStore
 
@@ -90,14 +90,19 @@ def _body(event: dict) -> dict:
 
 
 def _pending(item: dict) -> dict:
+    live, cancel = item.get("published") or [], item.get("cancel", False)
     return {
         "submission_id": item["submission_id"],
         "version": item["version"],
         "submitted_at": item["submitted_at"],
         "submitter_email": item["submitter_email"],
         "review_note": item.get("review_note"),  # 上次退回的原因
-        "event": event_fields(item),
-        "poster_url": poster_link(_s3(), item, os.environ["SUBMISSION_BUCKET"]),
+        # 申請取消時看線上的版本；草稿可能是改到一半的
+        "event": event_fields(live[0] if cancel else item["event"]),
+        # 已發布過的才有，給審核者對照改了哪些欄位
+        "published": event_fields(live[0]) if live else None,
+        "cancel": cancel,
+        "poster_url": None if cancel else poster_link(_s3(), item, os.environ["SUBMISSION_BUCKET"]),
     }
 
 
@@ -114,11 +119,13 @@ def _route(event: dict) -> dict:
         published = approve(_store(), _s3(), item, _places(), reviewer, now_taipei())
         logger.info("Submission approved")
         info_url = str(published.info_url)
+        cancel = item.get("cancel", False)
+        notify = email_cancelled if cancel else email_approved
         return {
-            "state": "approved",
+            "state": "cancelled" if cancel else "approved",
             "info_url": info_url,
-            "email": email_approved(item["submitter_email"], published.title, info_url),
-            "poster_missing": bool(item.get("poster_key")) and published.poster_key is None,
+            "email": notify(item["submitter_email"], published.title, info_url),
+            "poster_missing": not cancel and bool(item.get("poster_key")) and published.poster_key is None,
         }
     if route == "POST /review/submissions/{submission_id}/reject":
         reason = body.get("reason")
@@ -129,7 +136,7 @@ def _route(event: dict) -> dict:
         logger.info("Submission rejected")
         # 垃圾投稿填的 email 可能是別人的，不寄信打擾
         spam = body.get("spam") is True
-        email = "skipped" if spam else email_rejected(item["submitter_email"], item["submitted_at"], reason.strip())
+        email = "skipped" if spam else email_rejected(item, reason.strip())
         return {"state": "rejected", "email": email}
     raise SubmissionError(404, "not_found", "沒有這個路徑")
 

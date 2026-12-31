@@ -5,6 +5,7 @@
   POST /submissions               存草稿，回傳 submission_id 與 edit_token
   GET／PUT /submissions/{id}      讀取／更新草稿（標頭 X-Edit-Token）
   POST /submissions/{id}/submit   送出審核
+  POST /submissions/{id}/cancel   申請取消已發布的活動，同樣要審核
 
 log 只記路徑、筆數與錯誤類型，不記文案、欄位內容或錯誤訊息全文。
 """
@@ -277,7 +278,7 @@ def create_draft(body: dict, client: str, now: datetime) -> dict:
 
 def update_draft(item: dict, body: dict, client: str, now: datetime) -> dict:
     if item["state"] not in EDITABLE_STATES:
-        raise SubmissionError(409, "invalid_state", "已經送出審核，不能再修改")
+        raise SubmissionError(409, "invalid_state", "審核中或已取消的投稿不能修改")
     event, email = _parse_draft(body, item["event"]["event_id"], now)
     current = item.get("poster_key")
     poster_key = _keep_poster(_poster_key(body, current), client, now, current)
@@ -303,7 +304,8 @@ def _public_draft(item: dict) -> dict:
         "poster_key": item.get("poster_key"),
         "poster_url": _poster_view_url(item["poster_key"]) if item.get("poster_key") else None,
         "review_note": item.get("review_note"),
-        "event_id": item["event"]["event_id"] if item["state"] == "approved" else None,  # 發布後才有活動頁
+        "event_id": item["event"]["event_id"] if item.get("published") else None,  # 發布後才有活動頁
+        "cancel": item.get("cancel", False),
     }
 
 
@@ -353,6 +355,10 @@ def _route(event: dict, now: datetime) -> tuple[int, dict]:
         return 200, update_draft(item, _body(event), client, now)
     if route == "POST /submissions/{submission_id}/submit":
         if store.submit(item, now):
+            notify_reviewers()
+        return 200, {"submission_id": submission_id, "state": "submitted"}
+    if route == "POST /submissions/{submission_id}/cancel":
+        if store.submit(item, now, cancel=True):
             notify_reviewers()
         return 200, {"submission_id": submission_id, "state": "submitted"}
     raise SubmissionError(404, "not_found", "沒有這個路徑")

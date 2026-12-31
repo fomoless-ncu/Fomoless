@@ -54,6 +54,17 @@
     }
   }
 
+  // 投稿頁用 iframe 打開 #preview，還沒發布的活動由外層頁面傳進來，預覽才會跟真的活動頁一樣。
+  // 只收同網域的外層頁面，別的網站不能借這一頁顯示假活動（雙擊檔案打開時沒有網域可以比）
+  function loadPreview() {
+    return new Promise(done => {
+      window.addEventListener("message", ev => {
+        if (ev.source === window.parent && (ev.origin === location.origin || location.protocol === "file:")) done(ev.data);
+      });
+      window.parent.postMessage("preview-ready", location.protocol === "file:" ? "*" : location.origin);
+    });
+  }
+
   /* ---------- 標籤：跟 ../subscription/ 共用 tags.js 和瀏覽器裡存的訂閱 ---------- */
   const SECTIONS = window.FOMO_TAG_SECTIONS || [];
   const SUB_KEY = "fomoless-subscription";
@@ -127,7 +138,7 @@
   function stateLabel(e) {
     const s = e.registration_state;
     if (s === "open") return e.registration_method === "none" ? "免報名" : "報名中";
-    return { waitlist: "可候補", full: "已額滿", not_started: "尚未開放", closed: "已截止" }[s] || "";
+    return { waitlist: "可候補", full: "已額滿", not_started: "尚未開放", closed: "已截止", cancelled: "已取消" }[s] || "";
   }
   function stateTag(e) {
     const label = stateLabel(e);
@@ -354,7 +365,8 @@
     const regUrl = safeUrl(e.registration_url) || safeUrl(e.info_url);
     // 投稿活動的 info_url 就是這一頁（給 LINE 卡片用），不用再連回自己
     const pageUrl = e.source === "host_submission" ? null : safeUrl(e.info_url);
-    const cal = googleCalendarUrl(e);
+    const cancelled = e.registration_state === "cancelled";
+    const cal = cancelled ? null : googleCalendarUrl(e);
     const btn = canRegister(e) && e.registration_method !== "none" && regUrl
       ? `<a class="btn" href="${esc(regUrl)}" target="_blank" rel="noopener">${e.registration_state === "waitlist" ? "去候補" : "去報名"}</a>` : "";
     const hint = btn ? (e.registration_method === "external" ? "報名使用外部表單" : e.registration_method === "portal" ? "報名需登入 Portal" : "") : "";
@@ -365,6 +377,7 @@
       <div>
         <div class="eyebrow">${stateTag(e)}${stateTag(e) && e.host ? "<span>·</span>" : ""}<span>${esc(e.host)}</span></div>
         <h1>${esc(e.title)}</h1>
+        ${cancelled ? `<p class="cancelled">主辦單位已經取消這場活動。加進日曆的話，記得自己刪除。</p>` : ""}
       </div>
       <div class="chips">${chips(e)}</div>
       ${slotsHTML(e)}
@@ -416,6 +429,13 @@
     document.querySelectorAll("[data-nav]").forEach(a => a.setAttribute("aria-current", a.dataset.nav === nav ? "page" : "false"));
     const sc = $("#scroll");
 
+    if (hash === "preview" && window.parent !== window) {
+      document.body.classList.add("preview");
+      const { event, poster } = await loadPreview();
+      sc.innerHTML = viewEvent(event);
+      if (poster) $(".poster").innerHTML = `<img src="${esc(poster)}" alt="活動海報">`;
+      return bindEvent();
+    }
     if (route === "event") {
       const eventId = hash.slice("event/".length);
       // 列表已經有的資料先顯示，詳情（含活動內容）載入後再補上
