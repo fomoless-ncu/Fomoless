@@ -35,15 +35,16 @@ from linebot.v3.messaging import (  # LINE SDK：送出回覆訊息
     QuickReply,
     QuickReplyItem,
     ReplyMessageRequest,
+    ShowLoadingAnimationRequest,
     TextMessage,
 )
-from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
+from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent, UserSource
 
 from activity_flex import PARTIAL_MATCH_NOTICE, ActivityReply, build_activity_reply, build_website_reply, match_label
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_intent_classifier, create_query_parser
-from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message
-from search import count_matched_tags, find_events_this_week, search_events
+from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message, rule_intent
+from search import count_matched_tags, find_events_this_week, is_ongoing, search_events
 from shared.privacy import redact_contacts
 
 # ---------- 全域設定 ----------
@@ -125,6 +126,9 @@ INTENT_REPLIES = {
     "help": HELP_TEXT,
     "unrelated": UNRELATED_TEXT,
 }
+# 等 AI 時的載入動畫：bot 一回覆就會消失，秒數只是上限，和 Lambda 逾時一樣長
+LOADING_SECONDS = 15
+LOADING_TIMEOUT_SECONDS = 1.0  # 顯示動畫本身不能拖慢回覆，超過就放棄
 # Jev 信心值低於這個門檻就不採用，改走活動查詢
 JEV_MIN_CONFIDENCE = float(os.environ.get("JEV_MIN_CONFIDENCE") or DEFAULT_MIN_CONFIDENCE)
 
@@ -200,9 +204,12 @@ def format_event_line(e: dict, tags: Sequence[str] = ()) -> str:
     """一筆活動的顯示文字，例如：
     • 11-10 10:00 院週會｜國際會議廳
       ⏱ 院週會 2h｜👥 已額滿
+    進行中的活動（例如展覽）開始日期已經過了，改顯示「進行中，到 01-20 17:00」。
     第二行只在有時數、名額或福利時才會出現；有傳 tags 時最前面加上「🏷 符合 2/3」。
     """
     when = e.get("start_at", "")[5:16].replace("T", " ")  # 2026-11-10T10:00:00+08:00 → 11-10 10:00
+    if is_ongoing(e):
+        when = f"進行中，到 {e['end_at'][5:16].replace('T', ' ')}"
     place = f"｜{e['location']}" if e.get("location") else ""
     line = f"• {when} {e.get('title', '（未命名活動）')}{place}"
 
@@ -262,8 +269,28 @@ def fixed_activity_query(text: str) -> ActivityQuery | None:
     return None
 
 
-def respond_to_text(text: str) -> str | ActivityReply:
-    """固定查詢直接處理；其餘訊息先由 Jev 判斷意圖，活動查詢才交給 LLM 解析。"""
+def show_loading(user_id: str) -> None:
+    """在一對一聊天顯示載入動畫；失敗只記 log，不影響回覆。
+
+    要等它完成才往下做：晚於回覆送到的話，學生會看到回覆後還在轉圈。
+    """
+    try:
+        config = Configuration(access_token=get_secret("line-channel-access-token"))
+        config.retries = 0  # SDK 預設連線失敗會重試 3 次，等待時間會變成好幾倍
+        with ApiClient(config) as api_client:
+            MessagingApi(api_client).show_loading_animation(
+                ShowLoadingAnimationRequest(chat_id=user_id, loading_seconds=LOADING_SECONDS),
+                _request_timeout=LOADING_TIMEOUT_SECONDS,
+            )
+    except Exception as error:
+        logger.warning("Loading animation failed: %s", type(error).__name__)
+
+
+def respond_to_text(text: str, user_id: str | None = None) -> str | ActivityReply:
+    """固定查詢直接處理；其餘訊息先由 Jev 判斷意圖，活動查詢才交給 LLM 解析。
+
+    user_id 有值（一對一聊天）時，需要等 AI 的訊息會先顯示載入動畫。
+    """
     text = text.strip()
 
     if not text:
@@ -276,6 +303,9 @@ def respond_to_text(text: str) -> str | ActivityReply:
 
     query = fixed_activity_query(text)
     if query is None:
+        # 規則就能判斷的打招呼、問用法會馬上回覆，不用顯示動畫
+        if user_id and rule_intent(text) not in INTENT_REPLIES:
+            show_loading(user_id)
         # Jev 輸入路由：打招呼、問用法、無關請求直接回固定文字，不花 LLM 和資料庫查詢
         route = route_message(text, get_intent_classifier, min_confidence=JEV_MIN_CONFIDENCE)
         logger.info("Jev route: intent=%s source=%s", route.intent, route.source)
@@ -344,7 +374,9 @@ def handle_event(event) -> None:
         reply(event.reply_token, WELCOME_TEXT)
     elif isinstance(event, MessageEvent) and isinstance(event.message, TextMessageContent):
         # 先產生回覆內容，再交給 LINE Reply API。
-        content = respond_to_text(event.message.text)
+        # 載入動畫只支援一對一聊天，群組與多人聊天室不傳 user_id
+        user_id = event.source.user_id if isinstance(event.source, UserSource) else None
+        content = respond_to_text(event.message.text, user_id)
         if isinstance(content, ActivityReply):
             try:
                 reply(event.reply_token, content.messages)

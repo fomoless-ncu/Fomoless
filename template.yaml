@@ -18,6 +18,7 @@
 #  10. EventsApiFunction：LIFF 網頁用的唯讀活動 API（GET /events、GET /events/{event_id}）
 #  11. 學生端 LIFF 網頁：FrontendBucket（私有 S3）＋ FrontendDistribution（CloudFront，HTTPS）
 #      CI 部署完把 frontend/ 同步上去，說明見 frontend/README.md
+#  12. 主辦方投稿：SubmissionApiFunction＋SubmissionsTable＋SubmissionBucket，說明見 docs/host-submission.md
 #
 # AI 查詢設定：
 #   透過部署參數選擇 Azure／Gemini 與模型；預設使用 Gemini 解析活動查詢。
@@ -129,8 +130,8 @@ Globals:
   HttpApi:
     CorsConfiguration:
       AllowOrigins: !Ref FrontendOrigins
-      AllowMethods: [GET]
-      AllowHeaders: [Content-Type]
+      AllowMethods: [GET, POST, PUT]   # POST、PUT 只有投稿 API 使用
+      AllowHeaders: [Content-Type, X-Edit-Token]
       MaxAge: 3600
 
 Resources:
@@ -749,6 +750,147 @@ Resources:
           ]
         }
 
+  # -------------------------------------------------------------------
+  # 12. 主辦方投稿（#49）：文案 → AI 預填 → 存草稿 → 送審（程式在 backend/submission/）
+  #     API 不用登入，所以和活動表完全隔開：這個函式沒有 EventsTable 的權限，
+  #     審核通過才由組員執行 scripts/review_submissions.py 寫進活動表。
+  # -------------------------------------------------------------------
+  SubmissionsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub fomoless-${Stage}-submissions
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: submission_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: submission_id
+          KeyType: HASH
+      TimeToLiveSpecification:         # 投稿含 email，過期自動刪除（天數見 store.py）
+        AttributeName: expires_at
+        Enabled: true
+
+  # 投稿海報的暫存區；核准時才複製到 IngestBucket 的 posters/ 永久保存
+  SubmissionBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub fomoless-${Stage}-submissions-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      CorsConfiguration:               # 瀏覽器用 presigned POST 直接上傳
+        CorsRules:
+          - AllowedOrigins: !Ref FrontendOrigins
+            AllowedMethods: [POST]
+            AllowedHeaders: ['*']
+            MaxAge: 3600
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireUploads          # 瀏覽器剛上傳的原檔，存草稿時會重新編碼到 posters/
+            Status: Enabled
+            Prefix: uploads/
+            ExpirationInDays: 1
+          - Id: ExpireDraftPosters
+            Status: Enabled
+            Prefix: posters/
+            ExpirationInDays: 120
+
+  SubmissionBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SubmissionBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt SubmissionBucket.Arn
+              - !Sub ${SubmissionBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  SubmissionApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fomoless-${Stage}-submission-api
+      CodeUri: backend/submission/
+      Handler: submission_api.handler
+      Description: Host submission API (AI prefill, drafts, submit for review)
+      Timeout: 29                      # HTTP API 最長等 30 秒；模型逾時設 20 秒（llm/factory.py）
+      MemorySize: 1024                 # 解開大張海報需要
+      Layers:
+        - !Ref SharedPythonLayer       # Event、個資遮蔽
+        - !Ref ActivityTaggingLayer    # llm.*（含 host_submission）
+      Environment:
+        Variables:
+          SUBMISSIONS_TABLE: !Ref SubmissionsTable
+          SUBMISSION_BUCKET: !Ref SubmissionBucket
+          AI_PROVIDER: !Ref AIProvider
+          GEMINI_MODEL: !Ref GeminiModel
+          AZURE_OPENAI_BASE_URL: !Ref AzureOpenAIBaseUrl
+          AZURE_OPENAI_DEPLOYMENT: !Ref AzureOpenAIDeployment
+          GEMINI_API_KEY: ""           # 雲端留空，改讀 Parameter Store
+          AZURE_OPENAI_API_KEY: ""
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: SubmissionsOnly
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt SubmissionsTable.Arn
+            - Sid: PosterUploadsOnly   # PutObject 是給 presigned POST 用的，簽章沿用函式的權限
+              Effect: Allow
+              Action: [s3:GetObject, s3:PutObject]
+              Resource: !Sub ${SubmissionBucket.Arn}/uploads/*
+            - Sid: KeepDraftPosters    # GetObject 是給投稿頁顯示海報的短期網址用的
+              Effect: Allow
+              Action: [s3:GetObject, s3:PutObject]
+              Resource: !Sub ${SubmissionBucket.Arn}/posters/*
+        - SSMParameterReadPolicy:
+            ParameterName: !Sub fomoless/${Stage}/azure-openai-api-key
+        - SSMParameterReadPolicy:
+            ParameterName: !Sub fomoless/${Stage}/gemini-api-key
+      Events:
+        PosterUrl:
+          Type: HttpApi
+          Properties: {Path: /submissions/poster-url, Method: POST}
+        Prefill:
+          Type: HttpApi
+          Properties: {Path: /submissions/prefill, Method: POST}
+        CreateDraft:
+          Type: HttpApi
+          Properties: {Path: /submissions, Method: POST}
+        GetDraft:
+          Type: HttpApi
+          Properties: {Path: '/submissions/{submission_id}', Method: GET}
+        UpdateDraft:
+          Type: HttpApi
+          Properties: {Path: '/submissions/{submission_id}', Method: PUT}
+        SubmitDraft:
+          Type: HttpApi
+          Properties: {Path: '/submissions/{submission_id}/submit', Method: POST}
+
+  SubmissionApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-submission-api
+      RetentionInDays: 14
+
 # ---------------------------------------------------------------------
 # 輸出：部署完成後印在終端機上的資訊
 # ---------------------------------------------------------------------
@@ -784,3 +926,9 @@ Outputs:
   FrontendDistributionId:
     Description: CI invalidates this distribution's cache after syncing frontend/
     Value: !Ref FrontendDistribution
+  SubmissionsTableName:
+    Description: Host submissions waiting for review (scripts/review_submissions.py)
+    Value: !Ref SubmissionsTable
+  SubmissionBucketName:
+    Description: Temporary poster uploads from host submissions
+    Value: !Ref SubmissionBucket

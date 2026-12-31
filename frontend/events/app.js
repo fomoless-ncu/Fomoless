@@ -116,6 +116,8 @@
   const day = t => `${t.m + 1}/${t.d}（${WD[t.wd]}）`;
   const dayKey = t => `${t.y}-${t.m}-${t.d}`;
   const TODAY = tw(NOW.toISOString());
+  // 今天以前就開始、還沒結束的活動（例如展覽）；開始日期已經過了，改顯示到哪一天
+  const ongoing = e => Boolean(e.end_at) && new Date(e.end_at) > NOW && new Date(e.start_at) < NOW && dayKey(tw(e.start_at)) !== dayKey(TODAY);
   const num = v => (typeof v === "number" ? v : null);
   // 沒有海報時顯示主辦單位的第一個字（跳過括號、空白）
   const initial = s => (String(s || "").match(/[\p{L}\p{N}]/u) || ["活"])[0];
@@ -172,7 +174,7 @@
     const best = bestSession(g), many = g.length > 1;
     const last = g.reduce((a, b) => ((b.end_at || b.start_at) > (a.end_at || a.start_at) ? b : a));
     return {
-      best, start: tw(g[0].start_at),
+      best, start: tw(g[0].start_at), until: ongoing(last) ? tw(last.end_at) : null,
       href: "#event/" + encodeURIComponent(best.event_id),
       title: groupTitle(g),
       time: many ? timeRange(g[0], last) : hm(tw(g[0].start_at)),
@@ -214,19 +216,19 @@
       return words.every(w => hay.includes(w));
     });
     const seats = e => (num(e.capacity) !== null && num(e.registered_count) !== null ? e.capacity - e.registered_count : -1);
-    if (ui.sort === "date") list.sort((a, b) => a.start_at.localeCompare(b.start_at));
+    if (ui.sort === "date") list.sort((a, b) => ongoing(a) - ongoing(b) || a.start_at.localeCompare(b.start_at));   // 進行中的排最後，同 API
     if (ui.sort === "hours") list.sort((a, b) => hours(b.learning_passport_hours) - hours(a.learning_passport_hours));
     if (ui.sort === "seats") list.sort((a, b) => seats(b) - seats(a));
     return list;
   }
 
   function card(g) {
-    const { best: e, start: s, href, title, time, slots, tags } = summary(g);
+    const { best: e, start: s, until, href, title, time, slots, tags } = summary(g);
     const img = posterUrl(e);
     const top = img ? `<div class="ph"><img src="${esc(img)}" alt="" loading="lazy" onerror="this.remove()"></div>`
       : `<div class="ph noimg"><span>${esc(initial(e.host))}</span></div>`;
     return `<a class="card" href="${href}">${top}<div class="body">
-      <div class="m num">${s.y !== TODAY.y ? s.y + "/" : ""}${day(s)} ${time}</div><div class="t">${esc(title)}</div>
+      <div class="m num">${until ? `進行中，到 ${day(until)}` : `${s.y !== TODAY.y ? s.y + "/" : ""}${day(s)} ${time}`}</div><div class="t">${esc(title)}</div>
       ${slots ? `<div class="m">${slots}</div>` : ""}
       <div class="m one">${esc(e.host)}</div>
       <div class="m" style="display:flex;justify-content:space-between;align-items:center">${stateTag(e) || "<span></span>"}<span class="mini">${dots(tags)}</span></div>
@@ -236,11 +238,11 @@
   function rows(groups, empty) {
     if (!groups.length) return `<p class="empty">${empty}</p>`;
     return `<div class="rows">${groups.map(g => {
-      const { best: e, start: s, href, title, time, slots, location, tags } = summary(g);
+      const { best: e, start: s, until, href, title, time, slots, location, tags } = summary(g);
       return `<a class="row" href="${href}" style="color:inherit;text-decoration:none">
         <div class="date"><b>${s.d}</b><small>${s.m + 1}月 ${WD[s.wd]}</small></div>
         <div><div class="t">${esc(title)}</div>
-        <div class="m"><span class="num">${time}</span>${slots ? `<span>${slots}</span>` : ""}<span>${esc(location)}</span>${stateTag(e)}<span class="mini">${dots(tags)}</span></div></div>
+        <div class="m"><span class="num">${until ? `進行中，到 ${day(until)}` : time}</span>${slots ? `<span>${slots}</span>` : ""}<span>${esc(location)}</span>${stateTag(e)}<span class="mini">${dots(tags)}</span></div></div>
       </a>`;
     }).join("")}</div>`;
   }
@@ -261,7 +263,7 @@
     const cnt = k => groupSessions(k === "all" ? events : events.filter(e => inSection(e, k))).length;
     const pills = [["all", "全部"], ...SECTIONS.map(s => [s.key, s.name])];
     return `<div class="view">
-      <div class="pagehead"><h1 class="ph1">找活動</h1><p class="sub">接下來 30 天中大的活動，看時數、名額和報名狀態。</p></div>
+      <div class="pagehead"><h1 class="ph1">找活動</h1><p class="sub">進行中和接下來 30 天的中大活動，看時數、名額和報名狀態。</p></div>
       ${USE_API ? "" : `<p class="banner">目前是假資料（本機預覽）。部署到網站上會改讀真實活動。</p>`}
       <div class="panel">
         <div class="pills">${pills.map(([k, n]) => `<button class="pill" data-sec="${k}" aria-pressed="${ui.sec === k}">${esc(n)} <span class="num">${cnt(k)}</span></button>`).join("")}</div>
@@ -283,20 +285,32 @@
     const list = ui.onlyMine ? events.filter(matchesMine) : events;
     const by = {};
     const groups = groupSessions(list);
-    groups.forEach(g => { const k = dayKey(tw(g[0].start_at)); (by[k] = by[k] || []).push(g); });
+    // 進行中的活動從今天列到結束那天（最多到下個月底），其他的列在開始那天
+    const daysOf = g => {
+      const until = summary(g).until;
+      if (!until) return [tw(g[0].start_at)];
+      const days = [], last = Math.min(Date.UTC(until.y, until.m, until.d), Date.UTC(TODAY.y, TODAY.m + 2, 0));
+      for (let t = Date.UTC(TODAY.y, TODAY.m, TODAY.d); t <= last; t += 864e5) {
+        const d = new Date(t);
+        days.push({ y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate() });
+      }
+      return days;
+    };
+    const shown = new Map(groups.map(g => [g, daysOf(g)]));
+    shown.forEach((days, g) => days.forEach(d => { const k = dayKey(d); (by[k] = by[k] || []).push(g); }));
     // API 只給接下來 30 天：可以翻到有資料的月份，而且至少翻得到下個月（沒活動時箭頭才不會看起來壞掉）
-    const months = list.map(e => { const t = tw(e.start_at); return t.y * 12 + t.m; });
+    const months = [...shown.values()].flat().map(t => t.y * 12 + t.m);
     const lo = Math.min(TODAY.y * 12 + TODAY.m, ...months), hi = Math.max(TODAY.y * 12 + TODAY.m + 1, ...months);
     const cur = ui.calY * 12 + ui.calM;
     const first = new Date(Date.UTC(ui.calY, ui.calM, 1));
     const cells = [];
     for (let i = 0; i < 42; i++) cells.push(new Date(Date.UTC(ui.calY, ui.calM, 1 - first.getUTCDay() + i)));
     const keyOf = c => `${c.getUTCFullYear()}-${c.getUTCMonth()}-${c.getUTCDate()}`;
-    const inMonth = groups.filter(g => { const t = tw(g[0].start_at); return t.y === ui.calY && t.m === ui.calM; }).length;
+    const inMonth = groups.filter(g => shown.get(g).some(t => t.y === ui.calY && t.m === ui.calM)).length;
     const [, sm, sd] = ui.calDay.split("-").map(Number);
     const arrow = (id, label, ok, d) => `<button class="ib" id="${id}" aria-label="${label}" ${ok ? "" : "disabled style='opacity:.3'"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="${d}"/></svg></button>`;
     return `<div class="view">
-      <div class="pagehead"><h1 class="ph1">行事曆</h1><p class="sub">點日期看當天的活動，只列出接下來 30 天。</p></div>
+      <div class="pagehead"><h1 class="ph1">行事曆</h1><p class="sub">點日期看當天的活動，只列出進行中和接下來 30 天的活動。</p></div>
       <div class="filterline"><span>${inMonth ? `<span class="num">${inMonth}</span> 場活動在這個月` : "這個月目前沒有活動"}</span>
         <label class="toggle"><input type="checkbox" id="mine" ${ui.onlyMine ? "checked" : ""}><span></span>只看符合我的標籤</label></div>
       <div class="calgrid"><div class="calbox">
@@ -338,7 +352,8 @@
     const main = seat(e.registered_count, e.capacity), wait = seat(e.waitlist_count, e.waitlist_capacity);
     const rs = e.registration_start ? tw(e.registration_start) : null, re = e.registration_end ? tw(e.registration_end) : null;
     const regUrl = safeUrl(e.registration_url) || safeUrl(e.info_url);
-    const pageUrl = safeUrl(e.info_url);
+    // 投稿活動的 info_url 就是這一頁（給 LINE 卡片用），不用再連回自己
+    const pageUrl = e.source === "host_submission" ? null : safeUrl(e.info_url);
     const cal = googleCalendarUrl(e);
     const btn = canRegister(e) && e.registration_method !== "none" && regUrl
       ? `<a class="btn" href="${esc(regUrl)}" target="_blank" rel="noopener">${e.registration_state === "waitlist" ? "去候補" : "去報名"}</a>` : "";
