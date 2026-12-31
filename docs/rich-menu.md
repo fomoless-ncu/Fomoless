@@ -16,7 +16,7 @@
 | | 新手教學 | `/guide/`（預留頁） |
 
 - 每個分頁是一個 rich menu＋一張圖，用 LINE 的 `richmenuswitch` 動作互相切換，切換不需要後端處理。
-- 打開鍵盤時選單會收起來，所以每則回覆下方另外附快速回覆（`backend/webhook/app.py` 的 `QUICK_REPLY_TEXTS`）。
+- 打開鍵盤時選單會收起來，所以每則回覆下方另外附快速回覆（`backend/webhook/app.py` 的 `QUICK_REPLY_TEXTS`），另有「選日期」可以查指定的一天。
 - 會送出文字的按鈕都要對應固定問句或固定回覆，不經過 AI；`tests/test_lambda_local.py` 會檢查。
 
 ## 套用到官方帳號
