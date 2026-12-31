@@ -8,7 +8,15 @@ from datetime import date, datetime, time
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from dates import parse_date, parse_end_time, parse_start_date, parse_time, weekday_mismatch
+from dates import (
+    CHINESE_DIGITS,
+    has_end_time,
+    parse_date,
+    parse_end_time,
+    parse_start_date,
+    parse_time,
+    weekday_mismatch,
+)
 
 from llm.host_submission import SELECTABLE_TAGS, HostExtraction
 from shared.models import LEARNING_PASSPORT_CATEGORIES, TAIPEI
@@ -31,6 +39,14 @@ def _normalize(text: str) -> str:
     return "".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
+def _states_hours(evidence: str, hours: float) -> bool:
+    """依據裡有寫這個時數：「2小時」或「兩小時」。"""
+    if re.search(rf"(?<![\d.]){re.escape(f'{hours:g}')}(?![\d.])", evidence):
+        return True
+    words = "".join(word for word, number in CHINESE_DIGITS.items() if number == hours)
+    return bool(words) and bool(re.search(rf"(?<![{''.join(CHINESE_DIGITS)}])[{words}]個?小時", evidence))
+
+
 def web_url(value: str) -> str | None:
     """只接受 http(s) 網址。"""
     value = value.strip()
@@ -48,7 +64,7 @@ class _Reader:
 
     def __init__(self, extraction: HostExtraction, text: str, today: date):
         self.data, self.today = extraction, today
-        self.text = _normalize(text)
+        self.copy, self.text = text, _normalize(text)
         self.warnings: list[dict] = []
 
     def quoted(self, value: str | None) -> str | None:
@@ -64,7 +80,9 @@ class _Reader:
     def _times(self) -> dict[str, Candidate]:
         raw_date, raw_time = self.quoted(self.data.start_date), self.quoted(self.data.start_time)
         raw_end_date = self.quoted(self.data.end_date)
-        day, year_unsure = parse_start_date(raw_date, raw_end_date, self.today) if raw_date else (None, False)
+        day, year_unsure = (
+            parse_start_date(raw_date, raw_end_date, self.today, self.copy) if raw_date else (None, False)
+        )
         clock = parse_time(raw_time) if raw_time else None
         other = self.quoted(self.data.other_session)
         if other and _normalize(other) not in _normalize(f"{raw_date or ''}{raw_time or ''}"):
@@ -83,7 +101,7 @@ class _Reader:
         start = datetime.combine(day, clock, TAIPEI)
         found = {"start_at": Candidate(start.isoformat(), f"{raw_date} {raw_time}")}
 
-        raw_end = self.quoted(self.data.end_time)
+        raw_end = self.quoted(self.data.end_time) or (raw_time if has_end_time(raw_time) else None)
         end_day = parse_date(raw_end_date, day) if raw_end_date else day
         same_day_start: time | None = clock if end_day == day else None
         end_clock = parse_end_time(raw_end, same_day_start) if raw_end else None
@@ -123,7 +141,7 @@ class _Reader:
                 evidence
                 and entry.category in LEARNING_PASSPORT_CATEGORIES
                 and 0 < entry.hours <= 100
-                and re.search(rf"(?<![\d.]){re.escape(f'{entry.hours:g}')}(?![\d.])", _normalize(evidence))
+                and _states_hours(_normalize(evidence), entry.hours)
                 and _normalize(entry.category) in _normalize(evidence)
             ):
                 hours.append({"category": entry.category, "hours": entry.hours})

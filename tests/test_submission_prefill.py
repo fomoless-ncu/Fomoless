@@ -198,3 +198,31 @@ def test_web_url():
     assert web_url(" https://a.tw/x ") == "https://a.tw/x"
     for bad in ("javascript:alert(1)", "https://", "ftp://a.tw", "https://a.tw/a b", "http://[bad"):
         assert web_url(bad) is None
+
+
+def test_range_copied_as_start_time_fills_the_end():
+    fields = quoted(start_date="2027/1/8", start_time="17:00–21:00")["fields"]
+    assert fields["start_at"]["value"] == "2027-01-08T17:00:00+08:00"
+    assert fields["end_at"]["value"] == "2027-01-08T21:00:00+08:00"
+
+
+@pytest.mark.parametrize(
+    ("evidence", "hours", "kept"),
+    [
+        ("自我探索與生涯規劃學習時數一小時", 1, True),
+        ("自我探索與生涯規劃兩個小時", 2, True),
+        ("自我探索與生涯規劃十二小時", 2, False),
+        ("自我探索與生涯規劃一個半小時", 1, False),
+    ],
+)
+def test_hours_written_in_chinese(evidence, hours, kept):
+    entry = {"category": "自我探索與生涯規劃", "hours": hours, "evidence": evidence}
+    result = prefill(extraction(learning_passport_hours=[entry]), copy=evidence)
+    assert ("learning_passport_hours" in result["fields"]) == kept
+
+
+def test_year_comes_from_another_date_in_the_copy():
+    copy = "迎新 9/14 19:00，報名到 2026/9/10"
+    result = prefill(extraction(start_date="9/14", start_time="19:00"), copy=copy)
+    assert result["fields"]["start_at"]["value"] == "2026-09-14T19:00:00+08:00"
+    assert "已經過了" in result["warnings"][0]["message"]

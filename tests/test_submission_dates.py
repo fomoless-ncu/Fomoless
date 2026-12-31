@@ -3,7 +3,7 @@
 from datetime import date, time
 
 import pytest
-from dates import parse_date, parse_end_time, parse_start_date, parse_time, weekday_mismatch
+from dates import has_end_time, parse_date, parse_end_time, parse_start_date, parse_time, weekday_mismatch
 
 TODAY = date(2026, 12, 28)
 
@@ -44,6 +44,7 @@ def test_parse_date(text, expected):
         ("11/3", "1/31", date(2026, 11, 3), True),  # 開始過了、還沒結束：進行中，不是明年
         ("11/3（二）", "1/31", date(2026, 11, 3), False),  # 星期對得上，不用再確認
         ("11/3（三）", "1/31", date(2027, 11, 3), False),  # 2027/11/3 才是星期三
+        ("11/3（二）", None, date(2026, 11, 3), False),  # 已經結束的活動也照星期判斷
         ("11/3", "2027/1/31", date(2026, 11, 3), True),
         ("11/3", "11/20", date(2027, 11, 3), True),  # 已經結束：取未來，但年份很可能猜錯
         ("9/14", None, date(2027, 9, 14), True),
@@ -55,11 +56,48 @@ def test_parse_date(text, expected):
     ],
 )
 def test_start_date_without_year(text, end, expected, unsure):
-    assert parse_start_date(text, end, TODAY) == (expected, unsure)
+    assert parse_start_date(text, end, TODAY, text) == (expected, unsure)
 
 
 def test_ongoing_event_that_started_last_year():
-    assert parse_start_date("11/3", "1/31", date(2027, 1, 5)) == (date(2026, 11, 3), True)
+    assert parse_start_date("11/3", "1/31", date(2027, 1, 5), "") == (date(2026, 11, 3), True)
+
+
+@pytest.mark.parametrize(
+    ("text", "copy", "expected", "unsure"),
+    [
+        ("9/14", "報名截止：115年9月10日", date(2026, 9, 14), False),
+        ("1/5", "報名截止：2026/12/25", date(2027, 1, 5), False),  # 截止在今年底，活動是明年
+        ("9/14", "紀念 1999/9/21 地震", date(2027, 9, 14), True),  # 無關的日期
+        ("9/14", "2026 迎新晚會", date(2026, 9, 14), True),  # 只有年份：先採用，但要確認
+        ("9/14", "115年迎新晚會", date(2026, 9, 14), True),
+        ("9/14", "115學年度迎新", date(2027, 9, 14), True),  # 學年度跨兩年，看不出來
+        ("9/14", "115-1 迎新", date(2027, 9, 14), True),
+        ("9/14", "2026 年終回顧與 2027 展望", date(2027, 9, 14), True),
+    ],
+)
+def test_year_from_the_rest_of_the_copy(text, copy, expected, unsure):
+    assert parse_start_date(text, None, TODAY, f"{copy} 活動 {text}") == (expected, unsure)
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "end"),
+    [
+        ("17:00–21:00", time(17), time(21)),
+        ("上午10-12點", time(10), time(12)),
+        ("下午2-4點", time(14), time(16)),
+        ("10:30-12點", time(10, 30), time(12)),
+    ],
+)
+def test_time_range(text, start, end):
+    assert has_end_time(text)
+    assert (parse_time(text), parse_end_time(text, start)) == (start, end)
+
+
+@pytest.mark.parametrize("text", ["19:00", "晚上7點", "上午10", "19:00 (12/10雨備)"])
+def test_single_time_has_no_end(text):
+    assert parse_time(text)
+    assert not has_end_time(text)
 
 
 @pytest.mark.parametrize(
