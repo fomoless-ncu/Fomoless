@@ -54,6 +54,17 @@
     }
   }
 
+  // 投稿頁用 iframe 打開 #preview，還沒發布的活動由外層頁面傳進來，預覽才會跟真的活動頁一樣。
+  // 只收同網域的外層頁面，別的網站不能借這一頁顯示假活動（雙擊檔案打開時沒有網域可以比）
+  function loadPreview() {
+    return new Promise(done => {
+      window.addEventListener("message", ev => {
+        if (ev.source === window.parent && (ev.origin === location.origin || location.protocol === "file:")) done(ev.data);
+      });
+      window.parent.postMessage("preview-ready", location.protocol === "file:" ? "*" : location.origin);
+    });
+  }
+
   /* ---------- 標籤：跟 ../subscription/ 共用 tags.js 和瀏覽器裡存的訂閱 ---------- */
   const SECTIONS = window.FOMO_TAG_SECTIONS || [];
   const SUB_KEY = "fomoless-subscription";
@@ -416,6 +427,13 @@
     document.querySelectorAll("[data-nav]").forEach(a => a.setAttribute("aria-current", a.dataset.nav === nav ? "page" : "false"));
     const sc = $("#scroll");
 
+    if (hash === "preview" && window.parent !== window) {
+      document.body.classList.add("preview");
+      const { event, poster } = await loadPreview();
+      sc.innerHTML = viewEvent(event);
+      if (poster) $(".poster").innerHTML = `<img src="${esc(poster)}" alt="活動海報">`;
+      return bindEvent();
+    }
     if (route === "event") {
       const eventId = hash.slice("event/".length);
       // 列表已經有的資料先顯示，詳情（含活動內容）載入後再補上

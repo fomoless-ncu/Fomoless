@@ -172,6 +172,36 @@
   .link .btn{width:auto;flex:none}
   .add:disabled{opacity:.4;cursor:default}
 
+  /* 預覽：活動頁用 iframe 載入真的頁面；LINE 卡片照 backend/webhook/activity_flex.py 的配色與大小 */
+  .preview-dialog{border:0;padding:0;width:min(100vw,440px);max-width:none;height:min(100dvh,860px);max-height:none;margin:auto;background:var(--card);color:var(--text);border-radius:16px;overflow:hidden}
+  .preview-dialog[open]{display:flex;flex-direction:column}
+  .preview-dialog::backdrop{background:rgba(0,0,0,.45)}
+  .preview-head{display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
+  .preview-head .seg{flex:1}
+  .preview-head .seg button{all:unset;flex:1;text-align:center;font-size:14px;padding:9px 0;cursor:pointer}
+  .preview-head .seg button[aria-pressed="true"]{background:var(--text);color:var(--card)}
+  .preview-head .seg button:focus-visible,.preview-head .x:focus-visible{outline:2px solid var(--muted);outline-offset:-3px}
+  #pageView{flex:1;width:100%;border:0}
+  #cardView{flex:1;overflow:auto;padding:20px 16px;display:flex;flex-direction:column;align-items:center;gap:14px;background:#8CABD8}
+  #cardView .note{width:300px;background:var(--card);border-radius:12px;padding:10px 12px;font-size:12px;line-height:1.6}
+  .flex-card{width:300px;flex:none;border-radius:16px;overflow:hidden;background:#FFFDF9;color:#1B2438;font-size:14px;line-height:1.4}
+  .flex-card .hero{display:block;width:300px;height:150px;object-fit:cover;background:#EBE0CC}
+  .flex-card .cover{height:150px;padding:16px;background:#EBE0CC;color:#1B2D4F;display:flex;flex-direction:column;justify-content:space-between}
+  .flex-card .cover div{display:flex;justify-content:space-between;align-items:flex-end;font-size:13px}
+  .flex-card .cover b{font-size:52px;font-weight:400;line-height:1}
+  .flex-card .body{padding:16px;display:flex;flex-direction:column;gap:12px}
+  .flex-card .heading{display:flex;gap:12px}
+  .flex-card .title{font-size:18px;font-weight:700;overflow-wrap:anywhere}
+  .flex-card .date{flex:none;align-self:flex-start;width:52px;padding:6px;border-radius:12px;background:#EBE0CC;color:#1B2D4F;text-align:center;font-size:11px}
+  .flex-card .date b{display:block;font-size:20px;font-weight:400}
+  .flex-card .tags{display:flex;gap:8px;overflow:hidden}
+  .flex-card .tags span{flex:none;border-radius:20px;background:#EBE0CC;color:#1B2D4F;padding:3px 9px;font-size:11px}
+  .flex-card .kv{display:flex;gap:12px}
+  .flex-card .kv span{flex:none;color:#696A70}
+  .flex-card .kv p{margin:0;overflow-wrap:anywhere}
+  .flex-card .act{padding:9px;border-radius:8px;text-align:center;color:#1B2D4F}
+  .flex-card .act.main{background:#1B2D4F;color:#fff}
+
   .bar{position:fixed;left:0;right:0;bottom:0;z-index:3;display:flex;justify-content:center;
     background:var(--card);border-top:1px solid var(--line)}
   .bar>div{width:100%;max-width:480px;display:flex;flex-direction:column;gap:6px;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
@@ -270,6 +300,7 @@
       <div id="notices"></div>
       <div id="form"></div>
       <div id="posterSlot"></div>
+      <button class="btn ghost" id="preview" type="button">預覽學生看到的樣子</button>
       <div class="field link" id="linkBox" hidden>
         <div class="lab">專屬連結</div>
         <div class="row"><input type="text" id="link" readonly aria-label="專屬連結"><button class="btn ghost" id="copyLink" type="button">複製</button></div>
@@ -285,6 +316,14 @@
       <button class="btn primary" id="submit" type="button" hidden>確定送出</button>
     </div>
   </div></div>
+  <dialog class="preview-dialog" id="previewBox" aria-label="預覽學生看到的樣子">
+    <div class="preview-head">
+      <div class="seg"><button type="button" data-view="page" aria-pressed="true">活動頁</button><button type="button" data-view="card" aria-pressed="false">LINE 卡片</button></div>
+      <button type="button" class="x" id="previewClose" aria-label="關閉預覽">×</button>
+    </div>
+    <iframe id="pageView" title="活動頁預覽"></iframe>
+    <div id="cardView" hidden></div>
+  </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
 <script src="/config.js"></script>
@@ -886,6 +925,72 @@
     remember(null); forgetWork();
     canKeep = false;
     location.reload();
+  });
+
+  // ---- 預覽 ----
+  // LINE 卡片的上限，要和 backend/webhook/activity_flex.py 一樣（tests/test_submission_preview.py 會檢查）
+  const CARD = {MAX_TITLE_CHARS: 30, MAX_FIELD_CHARS: 60, MAX_TAGS_SHOWN: 3, MAX_COVER_CHARS: 10};
+  const clip = (text, limit) => { const chars = [...text]; return chars.length <= limit ? text : chars.slice(0, limit - 1).join("") + "…"; };
+  const dayText = v => { const [, m, d] = v.slice(0, 10).split("-").map(Number); return `${m}/${d}`; };
+  const weekday = v => "日一二三四五六"[new Date(`${v.slice(0, 10)}T00:00:00Z`).getUTCDay()];
+  function cardTime(start, end, ongoing){
+    if (ongoing) return `進行中，到 ${dayText(end)}（${weekday(end)}）${end.slice(11, 16)}`;
+    const text = `${dayText(start)}（${weekday(start)}）${start.slice(11, 16)}`;
+    if (!end) return text;
+    return `${text}–${end.slice(0, 10) === start.slice(0, 10) ? "" : `${dayText(end)} `}${end.slice(11, 16)}`;
+  }
+  function cardHTML(e, poster){
+    const start = e.start_at, end = e.end_at;
+    const today = new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10);   // 台灣日期
+    const ongoing = Boolean(end) && start.slice(0, 10) < today && new Date(end) > new Date();
+    let tags = e.tags.filter(t => !PASSPORT.includes(t));
+    const kind = tags.find(t => formatTags.includes(t));
+    const title = `<div class="title">${esc(clip(e.title, CARD.MAX_TITLE_CHARS))}</div>`;
+    const date = ongoing ? `<div class="date">進行中<br>到<br>${dayText(end)}</div>`
+      : `<div class="date">${+start.slice(5, 7)} 月<b>${+start.slice(8, 10)}</b>週${weekday(start)}</div>`;
+    if (!poster) tags = tags.filter(t => t !== kind);   // 封面已經寫了活動形式
+    const hours = e.learning_passport_hours.map(h => `${h.category} ${h.hours} 小時`).join("、");
+    const rows = [["時間", cardTime(start, end, ongoing)], ["地點", clip(e.location || "", CARD.MAX_FIELD_CHARS)], ["時數", hours],
+      ["福利", clip(e.perks || "", CARD.MAX_FIELD_CHARS)], ["報名", e.registration_url ? "開放報名" : ""]].filter(r => r[1]);
+    const hero = poster ? `<img class="hero" src="${esc(poster)}" alt="LINE 卡片上的海報">`
+      : `<div class="cover"><div><span>${esc(kind || "校園活動")}</span><span>${esc(clip(e.host, CARD.MAX_COVER_CHARS))}</span></div>
+          <div><b>${ongoing ? "進行中" : dayText(start)}</b><span>${ongoing ? `到 ${dayText(end)}` : `週${weekday(start)}`}</span></div></div>`;
+    const notes = [poster && "LINE 卡片只顯示海報中間 2:1 的範圍，重要的字放中間才看得到。",
+      [...e.title].length > CARD.MAX_TITLE_CHARS && `活動名稱超過 ${CARD.MAX_TITLE_CHARS} 字，後面會變成「…」。`,
+      tags.length > CARD.MAX_TAGS_SHOWN && `標籤只顯示前 ${CARD.MAX_TAGS_SHOWN} 個。`].filter(Boolean);
+    return `<div class="flex-card">${hero}<div class="body">
+        ${poster ? `<div class="heading">${date}${title}</div>` : title}
+        ${tags.length ? `<div class="tags">${tags.slice(0, CARD.MAX_TAGS_SHOWN).map(t => `<span>${esc(t)}</span>`).join("")}</div>` : ""}
+        ${rows.map(([name, value]) => `<div class="kv"><span>${name}</span><p>${esc(value)}</p></div>`).join("")}
+        <div><div class="act main">查看活動</div><div class="act">加入行事曆</div></div></div></div>
+      <div class="note">${notes.map(n => `${esc(n)}<br>`).join("")}這是示意圖，實際字體大小依手機的 LINE 設定。</div>`;
+  }
+  function showView(name){
+    $("#pageView").hidden = name !== "page"; $("#cardView").hidden = name !== "card";
+    document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === name)));
+  }
+  let previewData = null;
+  $("#preview").addEventListener("click", () => {
+    const missing = ["title", "start_at"].find(k => !state[k].value.trim());
+    if (missing) return toast(`先填${LABELS[missing]}才能預覽`);
+    const {event} = draft();
+    const poster = $("#posterImg").getAttribute("src");
+    // 後端會加上的欄位：有報名連結＝開放報名，學習護照類別也會變成標籤
+    previewData = {poster, event: {...event, host: event.host || "", tags: allTags(), source: "host_submission", registration_state: "open",
+      registration_method: event.registration_url ? "external" : "none"}};
+    $("#cardView").innerHTML = cardHTML(previewData.event, poster);
+    // 每次換新的網址，iframe 才會重新載入
+    $("#pageView").src = `../events/index.html?preview=${Date.now()}#preview`;
+    showView("page");
+    $("#previewBox").showModal();
+  });
+  window.addEventListener("message", ev => {
+    const frame = $("#pageView").contentWindow;
+    if (ev.source === frame && ev.data === "preview-ready") frame.postMessage(previewData, location.protocol === "file:" ? "*" : location.origin);
+  });
+  $("#previewBox").addEventListener("click", e => {
+    if (e.target.dataset.view) showView(e.target.dataset.view);
+    if (e.target.id === "previewClose" || e.target.id === "previewBox") $("#previewBox").close();
   });
 
   $("#copyLink").addEventListener("click", async () => {

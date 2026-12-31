@@ -66,6 +66,7 @@ python scripts/review_submissions.py reject <submission_id> --version <版本> -
 - 投稿 API 不用登入，所以沒有活動表的權限。草稿放在另一張表 `fomoless-{stage}-submissions`，核准時才寫進活動表。
 - `submitter_email` 不會進活動表，和公開的 `Event.contact_email` 是兩回事。
 - 修改權杖存在主辦方的瀏覽器，資料表只存雜湊，弄丟了沒辦法補發。存草稿後會給一條專屬連結（`/host-submission/#draft=編號.權杖`），換裝置時用它打開；拿到連結的人都能修改，所以權杖放在 `#` 後面，不會送到伺服器的存取紀錄，打開後也會從網址列拿掉。
+- 送審前可以預覽：活動頁是用 iframe 載入真的 `/events/#preview`；LINE 卡片是仿製的示意圖，字數和標籤上限由 `tests/test_submission_preview.py` 檢查和 `activity_flex.py` 一致。
 - 投稿頁會列出這個瀏覽器投過的活動（最多 20 個）和目前狀態，可以自己移除。
 - 還沒存的內容暫存在主辦方的瀏覽器，存草稿、重新投稿或 7 天後清掉；選好還沒存的海報不會暫存。
 - 草稿 30 天沒更新就刪除，審核完 90 天後刪除。
