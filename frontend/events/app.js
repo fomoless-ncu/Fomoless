@@ -338,7 +338,8 @@
     const main = seat(e.registered_count, e.capacity), wait = seat(e.waitlist_count, e.waitlist_capacity);
     const rs = e.registration_start ? tw(e.registration_start) : null, re = e.registration_end ? tw(e.registration_end) : null;
     const regUrl = safeUrl(e.registration_url) || safeUrl(e.info_url);
-    const pageUrl = safeUrl(e.info_url);
+    // 投稿活動的 info_url 就是這一頁（給 LINE 卡片用），不用再連回自己
+    const pageUrl = e.source === "host_submission" ? null : safeUrl(e.info_url);
     const cal = googleCalendarUrl(e);
     const btn = canRegister(e) && e.registration_method !== "none" && regUrl
       ? `<a class="btn" href="${esc(regUrl)}" target="_blank" rel="noopener">${e.registration_state === "waitlist" ? "去候補" : "去報名"}</a>` : "";
@@ -505,8 +506,9 @@
   function applyTheme(t) {
     document.documentElement.dataset.theme = t;
     // 按鈕顯示「按下去會切到哪個模式」
-    $("#theme").innerHTML = t === "dark" ? SUN + "淺色模式" : MOON + "深色模式";
-    $("#theme").setAttribute("aria-label", t === "dark" ? "切換成淺色模式" : "切換成深色模式");
+    $("#theme").innerHTML = t === "dark" ? SUN : MOON;
+    const label = t === "dark" ? "切換成淺色模式" : "切換成深色模式";
+    $("#theme").setAttribute("aria-label", label); $("#theme").title = label;
   }
   let theme = null;
   try { theme = localStorage.getItem(THEME_KEY); } catch (e) {}

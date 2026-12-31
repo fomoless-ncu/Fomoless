@@ -35,7 +35,7 @@
   :root[data-theme="dark"] .toast{color:var(--bg)}
   :root[data-theme="dark"] .bar{background:linear-gradient(to top,var(--card) 70%,rgba(28,29,32,0))}
   header.top{display:flex;justify-content:space-between;align-items:center}
-  .theme{all:unset;cursor:pointer;height:32px;padding:0 10px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;border:1px solid var(--line)}
+  .theme{all:unset;cursor:pointer;height:32px;width:32px;justify-content:center;border-radius:8px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;border:1px solid var(--line)}
   .theme:hover{background:var(--bg)}
   .theme:focus-visible{outline:2px solid var(--muted)}
   .theme svg{width:16px;height:16px}
@@ -65,7 +65,11 @@
   section>h2 .cnt{font-size:12px;color:var(--muted);font-weight:400}
   .group{display:flex;flex-direction:column;gap:8px}
   .glabel{font-size:12px;font-weight:500;color:var(--muted);display:flex;gap:8px;align-items:center}
-  .glabel button{all:unset;cursor:pointer;font-size:12px;color:var(--text);text-decoration:underline;text-underline-offset:2px}
+  /* 全選：三狀態勾選框（都沒選 ☐／選了一部分 ⊟／全選 ☑），黑白、跟投稿表單一致 */
+  .glabel button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text)}
+  .glabel button::before{content:"";width:14px;height:14px;box-sizing:border-box;border:1.5px solid var(--muted);border-radius:3px;display:grid;place-items:center;font-size:10px;line-height:1;color:var(--card)}
+  .glabel button[aria-checked="mixed"]::before{content:"–";background:var(--text);border-color:var(--text);font-weight:700}
+  .glabel button[aria-checked="true"]::before{content:"✓";background:var(--text);border-color:var(--text)}
   .glabel button:focus-visible{outline:2px solid var(--muted);outline-offset:2px;border-radius:2px}
   .chips{display:flex;flex-wrap:wrap;gap:10px}
   .chip{appearance:none;border:1px solid var(--chip-line);background:var(--chip-bg);color:var(--text);
@@ -97,7 +101,7 @@
   .ib svg{width:20px;height:20px}
   .ib:focus-visible{outline:2px solid var(--muted)}
   header.top .theme{margin-left:4px}
-  @media (max-width:370px){.ib{width:34px}.theme{padding:0 8px}}
+  @media (max-width:370px){.ib{width:34px}}
   @media (prefers-reduced-motion:reduce){.toast{transition:none}}
   /* 電腦（760px 以上）：寬版，照 Figma「電腦｜訂閱標籤 v1」
      頭像＋統計一排；學習護照佔整排（2×2）；下面 職涯成長｜娛樂與其他、社團｜福利；按鈕靠右 */
@@ -181,9 +185,10 @@
         <h2>${esc(sec.name)}<span class="cnt">${n} / ${all.length}</span></h2>
         <div class="groups">${sec.groups.map((g, gi) => {
           const vals = g.tags.map(t => valueOf(sec, g, t));
-          const allOn = vals.every(v => picked.has(v));
+          const on = vals.filter(v => picked.has(v)).length;
+          const checked = on === 0 ? "false" : on === vals.length ? "true" : "mixed";
           const label = g.name ? `<div class="glabel">${esc(g.name)}${g.selectAll
-              ? `<button type="button" data-all="${si}.${gi}">${allOn ? "全不選" : "全選"}</button>` : ""}</div>` : "";
+              ? `<button type="button" role="checkbox" aria-checked="${checked}" data-all="${si}.${gi}">全選</button>` : ""}</div>` : "";
           return `<div class="group">${label}<div class="chips">${g.tags.map((t, ti) =>
             `<button type="button" class="chip" data-v="${esc(vals[ti])}" aria-pressed="${picked.has(vals[ti])}"><i></i>${esc(t)}</button>`
           ).join("")}</div></div>`;
@@ -236,8 +241,9 @@
   function applyTheme(t){
     document.documentElement.dataset.theme = t;
     // 按鈕顯示「按下去會切到哪個模式」
-    $("#theme").innerHTML = t === "dark" ? SUN + "淺色模式" : MOON + "深色模式";
-    $("#theme").setAttribute("aria-label", t === "dark" ? "切換成淺色模式" : "切換成深色模式");
+    $("#theme").innerHTML = t === "dark" ? SUN : MOON;
+    const label = t === "dark" ? "切換成淺色模式" : "切換成深色模式";
+    $("#theme").setAttribute("aria-label", label); $("#theme").title = label;
   }
   let theme = null;
   try { theme = localStorage.getItem(THEME_KEY); } catch (e) {}
