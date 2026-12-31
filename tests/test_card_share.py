@@ -4,7 +4,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from linebot.v3.messaging import FlexContainer
 
-from activity_flex import MAX_URI_CHARS, _activity_card, build_website_reply
+import app
+from activity_flex import MAX_URI_CHARS, _activity_card
 
 SITE = "https://site.example"
 SESSION = {
@@ -52,8 +53,9 @@ def _parts(node):
             yield from _parts(child)
 
 
-def test_every_text_follows_font_size_and_never_gets_cut():
-    website = build_website_reply(SITE).messages[0].contents.to_dict()
+def test_every_text_follows_font_size_and_never_gets_cut(monkeypatch):
+    monkeypatch.setattr(app, "FRONTEND_URL", SITE)
+    website = app.respond_to_text("所有活動").messages[0].contents.to_dict()
     with_poster = {**SESSION, "poster_key": "posters/abc.jpg"}
     for card in (_activity_card([SESSION], ("講座",), SITE), _activity_card([with_poster], (), SITE), website):
         FlexContainer.from_dict(card)  # SDK 接受這些欄位
