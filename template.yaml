@@ -144,6 +144,9 @@ Resources:
       CodeUri: backend/webhook/        # 程式碼所在資料夾，sam build 會把它和 requirements.txt 的套件一起打包
       Handler: app.handler             # 進入點：app.py 裡的 handler 函式
       Description: Receives LINE webhook events and replies to users
+      # Lambda 的 CPU 跟著記憶體分配：1769 MB 約 1 顆，512 MB 只有約 0.3 顆。
+      # 記憶體本身夠用（約 210 MB），調高是為了讓第一次 AI 查詢載入 SDK 時快一點。
+      MemorySize: 1769
       Layers:
         - !Ref SharedPythonLayer       # shared.privacy：查詢與推播送進 LLM 前先遮蔽個資
 
