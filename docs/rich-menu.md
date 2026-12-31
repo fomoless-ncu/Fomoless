@@ -32,6 +32,10 @@
 
 中途失敗就再跑一次。如果是切換到一半失敗，重跑前新舊分頁會暫時混用，但每個按鈕都還能按。
 
+## 看點擊次數
+
+`python scripts/rich_menu_stats.py prod --days 28` 會列出每個分頁、每個按鈕的點擊次數和人數。只看得到目前這一版選單；點擊的人少於 20 人時，LINE 不提供數字。
+
 ## 換圖
 
 三張圖都從 `scripts/rich_menu/source.html` 匯出，不要直接改 PNG。改完原稿後，用 Chrome 匯出（電腦要先裝 Noto Sans TC 字體，`<repo>` 換成 repo 的絕對路徑，每個分頁各跑一次）：
