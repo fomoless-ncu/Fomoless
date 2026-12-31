@@ -235,6 +235,62 @@ def test_events_api_is_read_only_and_routed(resources):
 
 
 # ---------------------------------------------------------------------
+# 主辦方投稿（#49）
+# ---------------------------------------------------------------------
+def test_submission_api_cannot_touch_events_table(resources):
+    """投稿 API 不用登入，不能有活動表或其他金鑰的權限。"""
+    fn = resources["SubmissionApiFunction"]["Properties"]
+    inline, *ssm = fn["Policies"]
+    assert [s["Resource"] for s in inline["Statement"]] == [
+        {"Fn::GetAtt": ["SubmissionsTable", "Arn"]},
+        {"Fn::Sub": "${SubmissionBucket.Arn}/uploads/*"},
+        {"Fn::Sub": "${SubmissionBucket.Arn}/posters/*"},
+    ]
+    assert not any("Delete" in a or "*" in a for s in inline["Statement"] for a in s["Action"])
+    assert [p["SSMParameterReadPolicy"]["ParameterName"]["Fn::Sub"] for p in ssm] == [
+        "fomoless/${Stage}/azure-openai-api-key",
+        "fomoless/${Stage}/gemini-api-key",
+    ]
+
+
+def test_submission_routes_match_handler(resources):
+    fn = resources["SubmissionApiFunction"]["Properties"]
+    routes = {f"{e['Properties']['Method']} {e['Properties']['Path']}" for e in fn["Events"].values()}
+    source = (TEMPLATE.parent / fn["CodeUri"] / "submission_api.py").read_text(encoding="utf-8")
+    assert len(routes) == 6
+    for route in routes:
+        assert f'route == "{route}"' in source, route
+
+
+def test_submission_timeouts_fit_http_api_limit(resources):
+    from llm.factory import SUBMISSION_TIMEOUT_SECONDS
+
+    timeout = resources["SubmissionApiFunction"]["Properties"]["Timeout"]
+    assert SUBMISSION_TIMEOUT_SECONDS + 5 < timeout < 30
+
+
+def test_submission_data_is_private_and_expires(resources):
+    bucket = resources["SubmissionBucket"]["Properties"]
+    assert all(bucket["PublicAccessBlockConfiguration"].values())
+    rules = {r["Prefix"]: r["ExpirationInDays"] for r in bucket["LifecycleConfiguration"]["Rules"]}
+    assert rules == {"uploads/": 1, "posters/": 120}
+    ttl = resources["SubmissionsTable"]["Properties"]["TimeToLiveSpecification"]
+    assert ttl == {"AttributeName": "expires_at", "Enabled": True}
+
+
+def test_submission_function_imports_from_its_layers(resources, tmp_path):
+    """用兩個 Layer 的實際產物載入，抓白名單漏檔。"""
+    for script in ("shared/build_layer.py", "backend/webhook/build_tagging_layer.py"):
+        subprocess.run([sys.executable, str(TEMPLATE.parent / script), str(tmp_path)], check=True)
+    code = (
+        "import sys; sys.path[:0] = sys.argv[1:]; "
+        "from submission_api import handler; from llm.host_submission import HostExtractor; assert callable(handler)"
+    )
+    source = str(TEMPLATE.parent / resources["SubmissionApiFunction"]["Properties"]["CodeUri"])
+    subprocess.run([sys.executable, "-I", "-c", code, source, str(tmp_path / "python")], check=True)
+
+
+# ---------------------------------------------------------------------
 # 儀表板（#57）
 # ---------------------------------------------------------------------
 REPO = TEMPLATE.parent

@@ -28,6 +28,7 @@ cfn-lint template.yaml      # 有改 template.yaml 才需要
 | `backend/webhook/` | LINE Webhook：簽章驗證 → 意圖路由 → LLM 解析 → 活動搜尋 → 回覆 | Lambda `line-webhook` |
 | `backend/webhook/llm/` | LLM 與決策模型（Azure／Gemini／Jev）的介面與實作 | 同上 |
 | `backend/ingest/` | S3 上傳的爬蟲 JSON → 轉換 → upsert 到 DynamoDB | Lambda `ingest` |
+| `backend/submission/` | 主辦方投稿 API：文案 → AI 預填 → 草稿 → 送審（`docs/host-submission.md`） | Lambda `submission-api` |
 | `shared/` | 共用：`Event` 模型、個資遮蔽、Portal 轉換、匯入 | `SharedPythonLayer`（白名單見 `shared/build_layer.py`） |
 | `crawler/` | Portal 爬蟲，在組員電腦執行，只上傳 JSON 到 S3 | 不部署 |
 | `frontend/` | LIFF 網頁（純 HTML／CSS／JS） | 尚未部署 |

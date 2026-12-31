@@ -21,6 +21,7 @@ MODULES = (
     "activity_tagging.py",
     "activity_query.py",
     "factory.py",
+    "host_submission.py",  # 投稿 API 也掛這個 Layer，共用同一份 LLM 介面
 )
 
 
