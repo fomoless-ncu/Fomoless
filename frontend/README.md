@@ -27,6 +27,7 @@
 ### `events/` 活動頁
 
 - 一個頁面、用網址 `#` 後面切換：`#list` 找活動、`#search` 搜尋、`#cal` 行事曆、`#event/{event_id}` 活動詳細頁。LINE 卡片要連到某場活動時用 `…/events/#event/{event_id}`
+- `#preview` 只給投稿頁的 iframe 用：還沒發布的活動由投稿頁用 `postMessage` 傳進來，用同一個 `viewEvent()` 顯示
 - 資料全部在 `app.js` 最上面「資料」那一段拿：有 `/config.js` 就呼叫 `GET /events?period=upcoming` 和 `GET /events/{event_id}`，沒有就讀 `sample-events.js`
 - API 一筆是一個場次，頁面把**同一天、同一活動**（`source`＋`activity_id`）的場次合併成一筆，數量也算合併後的；詳細頁的「當天時段」可以切換場次。不同天的場次不合併
 - 行事曆至少可以翻到下個月，但只有接下來 30 天的資料

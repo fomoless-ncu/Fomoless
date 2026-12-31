@@ -158,7 +158,49 @@
   .add{all:unset;cursor:pointer;font-size:13px;color:var(--text);text-decoration:underline;text-underline-offset:2px}
 
   .back{align-self:flex-start}
+
+  /* 投過的活動、專屬連結 */
+  .mine{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:0 14px}
+  .mine summary{cursor:pointer;padding:12px 0;font-size:14px;font-weight:500}
+  .mine ul{list-style:none;margin:0;padding:0}
+  .mine li{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);min-height:48px}
+  .mine .open{all:unset;cursor:pointer;flex:1;min-width:0;padding:10px 0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mine .open:disabled{cursor:default;color:var(--muted)}
+  .mine .open:focus-visible,.mine summary:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
+  .mine .st{flex:none;font-size:12px;color:var(--muted)}
+  .mine .st.rejected{color:var(--warn);font-weight:500}
+  .link .btn{width:auto;flex:none}
   .add:disabled{opacity:.4;cursor:default}
+
+  /* 預覽：活動頁用 iframe 載入真的頁面；LINE 卡片照 backend/webhook/activity_flex.py 的配色與大小 */
+  .preview-dialog{border:0;padding:0;width:min(100vw,440px);max-width:none;height:min(100dvh,860px);max-height:none;margin:auto;background:var(--card);color:var(--text);border-radius:16px;overflow:hidden}
+  .preview-dialog[open]{display:flex;flex-direction:column}
+  .preview-dialog::backdrop{background:rgba(0,0,0,.45)}
+  .preview-head{display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
+  .preview-head .seg{flex:1}
+  .preview-head .seg button{all:unset;flex:1;text-align:center;font-size:14px;padding:9px 0;cursor:pointer}
+  .preview-head .seg button[aria-pressed="true"]{background:var(--text);color:var(--card)}
+  .preview-head .seg button:focus-visible,.preview-head .x:focus-visible{outline:2px solid var(--muted);outline-offset:-3px}
+  #pageView{flex:1;width:100%;border:0}
+  #cardView{flex:1;overflow:auto;padding:20px 16px;display:flex;flex-direction:column;align-items:center;gap:14px;background:#8CABD8}
+  #cardView .note{width:300px;background:var(--card);border-radius:12px;padding:10px 12px;font-size:12px;line-height:1.6}
+  .flex-card{width:300px;flex:none;border-radius:16px;overflow:hidden;background:#FFFDF9;color:#1B2438;font-size:14px;line-height:1.4}
+  .flex-card .hero{display:block;width:300px;height:150px;object-fit:cover;background:#EBE0CC}
+  .flex-card .cover{height:150px;padding:16px;background:#EBE0CC;color:#1B2D4F;display:flex;flex-direction:column;justify-content:space-between}
+  .flex-card .cover div{display:flex;justify-content:space-between;align-items:flex-end;font-size:13px}
+  .flex-card .cover b{font-size:52px;font-weight:400;line-height:1}
+  .flex-card .body{padding:16px;display:flex;flex-direction:column;gap:12px}
+  .flex-card .heading{display:flex;gap:12px}
+  .flex-card .title{font-size:18px;font-weight:700;overflow-wrap:anywhere}
+  .flex-card .date{flex:none;align-self:flex-start;width:52px;padding:6px;border-radius:12px;background:#EBE0CC;color:#1B2D4F;text-align:center;font-size:11px}
+  .flex-card .date b{display:block;font-size:20px;font-weight:400}
+  .flex-card .tags{display:flex;gap:8px;overflow:hidden}
+  .flex-card .tags span{flex:none;border-radius:20px;background:#EBE0CC;color:#1B2D4F;padding:3px 9px;font-size:11px}
+  .flex-card .kv{display:flex;gap:12px}
+  .flex-card .kv span{flex:none;color:#696A70}
+  .flex-card .kv p{margin:0;overflow-wrap:anywhere}
+  .flex-card .act{padding:9px;border-radius:8px;text-align:center;color:#1B2D4F}
+  .flex-card .act.main{background:#1B2D4F;color:#fff}
 
   .bar{position:fixed;left:0;right:0;bottom:0;z-index:3;display:flex;justify-content:center;
     background:var(--card);border-top:1px solid var(--line)}
@@ -211,6 +253,10 @@
       <h1>投稿活動</h1>
       <p class="sub">貼上活動文案，AI 會先幫你填好表單。送出後會先存成草稿，團隊審核後才會出現在 FomoLess。</p>
     </div>
+    <details class="mine" id="mine" hidden>
+      <summary>我投過的活動 <span class="cnt" id="mineCnt"></span></summary>
+      <ul id="mineList"></ul>
+    </details>
     <div class="steps" id="steps"><span class="on">1 活動文案</span><span>2 檢查表單</span><span>3 存草稿</span><span>4 送出審核</span></div>
 
     <!-- 步驟 1：文案（必填）、海報（選填，只當活動圖片） -->
@@ -254,6 +300,12 @@
       <div id="notices"></div>
       <div id="form"></div>
       <div id="posterSlot"></div>
+      <button class="btn ghost" id="preview" type="button">預覽學生看到的樣子</button>
+      <div class="field link" id="linkBox" hidden>
+        <div class="lab">專屬連結</div>
+        <div class="row"><input type="text" id="link" readonly aria-label="專屬連結"><button class="btn ghost" id="copyLink" type="button">複製</button></div>
+        <p class="hint">換手機或換瀏覽器時，用這個連結回來修改、看審核結果。拿到連結的人都能修改這份投稿，請自己留著</p>
+      </div>
       <button class="add" id="restart" type="button">重新投稿另一個活動</button>
     </section>
   </main>
@@ -264,6 +316,14 @@
       <button class="btn primary" id="submit" type="button" hidden>確定送出</button>
     </div>
   </div></div>
+  <dialog class="preview-dialog" id="previewBox" aria-label="預覽學生看到的樣子">
+    <div class="preview-head">
+      <div class="seg"><button type="button" data-view="page" aria-pressed="true">活動頁</button><button type="button" data-view="card" aria-pressed="false">LINE 卡片</button></div>
+      <button type="button" class="x" id="previewClose" aria-label="關閉預覽">×</button>
+    </div>
+    <iframe id="pageView" title="活動頁預覽"></iframe>
+    <div id="cardView" hidden></div>
+  </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
 <script src="/config.js"></script>
@@ -293,7 +353,10 @@
   const USE_API = Boolean(API_BASE);
   const WORK_KEY = "fomoless-host-work";     // 還沒存的內容，重新整理或 LINE 關掉頁面後接著填
   const WORK_DAYS = 7;                       // 裡面有 email，不在別人也會用的電腦上留太久
-  const DRAFT_KEY = "fomoless-host-draft";   // {id, token}：重新整理後可以接著改
+  const DRAFT_KEY = "fomoless-host-draft";   // {id, token}：目前這份，重新整理後可以接著改
+  const MINE_KEY = "fomoless-host-mine";     // [{id, token, title, state, at}]：這個瀏覽器投過的活動，新的在前
+  const MINE_DAYS = 30;                      // 太久沒打開就忘掉，權杖不在共用電腦上一直留著；用專屬連結還是能回來
+  const MAX_MINE = 20;
 
   class ApiError extends Error {
     constructor(message, status, fields){ super(message); this.status = status; this.fields = fields || []; }
@@ -362,10 +425,82 @@
     return slot.poster_key;
   }
 
-  const readSaved = () => { try { return JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch (e) { return null; } };
+  // 太久沒打開就忘掉；舊版存的沒有 at，打開一次後會補上
+  const isFresh = x => Date.now() - x.at < MINE_DAYS * 864e5;
+  function readSaved(){
+    try {
+      const last = JSON.parse(localStorage.getItem(DRAFT_KEY));
+      if (!last || !last.at || isFresh(last)) return last;
+      localStorage.removeItem(DRAFT_KEY);
+    } catch (e) {}
+    return null;
+  }
   function remember(value){
     saved = value;
-    try { value ? localStorage.setItem(DRAFT_KEY, JSON.stringify(value)) : localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+    try { value ? localStorage.setItem(DRAFT_KEY, JSON.stringify({...value, at: Date.now()})) : localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+  }
+
+  // ---- 投過的活動 ----
+  const STATE_LABELS = {draft: "草稿", submitted: "審核中", approved: "已發布", rejected: "退回，可以修改"};
+  const readMine = () => {
+    try { return (JSON.parse(localStorage.getItem(MINE_KEY)) || []).filter(isFresh); }
+    catch (e) { return []; }
+  };
+  function writeMine(list){
+    try { localStorage.setItem(MINE_KEY, JSON.stringify(list.slice(0, MAX_MINE))); } catch (e) {}
+    renderMine();
+  }
+  const forgetMine = id => writeMine(readMine().filter(m => m.id !== id));
+  // 已經在清單裡的留在原位，新的放最前面
+  function noteMine({id, token}, title, state, opened = Date.now()){
+    const list = readMine(), entry = {id, token, title, state, at: opened}, at = list.findIndex(m => m.id === id);
+    if (at < 0) list.unshift(entry); else list[at] = entry;
+    writeMine(list);
+  }
+  function renderMine(){
+    const list = readMine();
+    $("#mine").hidden = !USE_API || !list.length;
+    $("#mineCnt").textContent = `${list.length} 個`;
+    $("#mineList").innerHTML = list.map(m => {
+      const now = saved && saved.id === m.id;
+      return `<li><button type="button" class="open" data-open="${esc(m.id)}" ${now ? "disabled" : ""}>${esc(m.title)}${now ? "（目前這份）" : ""}</button>
+        <span class="st ${esc(m.state)}">${esc(STATE_LABELS[m.state])}</span>
+        <button type="button" class="x" data-forget="${esc(m.id)}" aria-label="從這台裝置移除${esc(m.title)}">×</button></li>`;
+    }).join("");
+  }
+  // 審核結果會變，展開清單時才去問；過期被刪掉的投稿從清單拿掉
+  async function refreshMine(){
+    await Promise.all(readMine().map(async m => {
+      try {
+        const found = await api("GET", `/submissions/${m.id}`, null, m.token);
+        // 等回應的時候可能已經被移除，不要加回來
+        if (readMine().some(x => x.id === m.id)) noteMine(m, found.event.title, found.state, m.at);
+      } catch (e) { if (e.status === 404) forgetMine(m.id); }
+    }));
+  }
+  // 換一份：記成目前這份再重新載入，由 resume() 讀回來
+  function openDraft({id, token}){
+    const work = readWork();
+    if (work && work.id !== id && !window.confirm("目前還沒存的內容會不見，要打開另一份投稿嗎？")) return;
+    remember({id, token});
+    location.reload();
+  }
+
+  // 權杖放在 # 後面：瀏覽器不會把這段送給伺服器，不會留在存取紀錄
+  const LINK_RE = /^#draft=([0-9a-f]{32})\.([\w-]+)$/;
+  const draftLink = ({id, token}) => `${location.origin}${location.pathname}#draft=${id}.${token}`;
+  function openLink(){
+    const found = LINK_RE.exec(location.hash);
+    if (!found) return false;
+    history.replaceState(null, "", location.pathname + location.search);   // 不留在網址列，截圖或分享頁面才不會外流
+    const [, id, token] = found, known = readMine(), last = readSaved();
+    // 別人可能傳自己的投稿連結來騙人填資料，沒打開過的要先問
+    if (!known.some(m => m.id === id) && !(last && last.id === id)
+        && !window.confirm("要打開這個連結的投稿嗎？傳連結給你的人也看得到你填的內容，確定是自己的投稿再打開。")) return false;
+    // 目前這份如果還沒記進清單（舊版存的），先記下來，不要被連結蓋掉
+    if (last && last.id && last.id !== id && !known.some(m => m.id === last.id)) noteMine(last, "先前的投稿", "draft");
+    openDraft({id, token});
+    return true;
   }
 
   // 欄位定義：required 照 Event 的必填；活動方式也要選，避免漏填被當成實體
@@ -582,6 +717,8 @@
     if (step === 1) return step1Bar();
     keepWork();
     $("#restart").disabled = busy;
+    $("#linkBox").hidden = !USE_API || !saved;
+    if (saved) $("#link").value = draftLink(saved);
     $("#back").disabled = busy; $("#back").hidden = !editable();
     if (!editable()){
       const [label, text] = DONE_TEXT[status];
@@ -758,6 +895,7 @@
       } else saved = saved || {id: "local", token: ""};
       savedDraft = snapshot(); posterChanged = false;
       status = "draft";
+      if (USE_API) noteMine(saved, state.title.value.trim(), status);
       setStep(3);
       toast(first ? "已存成草稿，確認沒問題就按「確定送出」" : "草稿已更新");
     });
@@ -795,16 +933,107 @@
   $("#submit").addEventListener("click", () => run($("#submit"), "送出中…", async () => {
     if (USE_API) await api("POST", `/submissions/${saved.id}/submit`, null, saved.token);
     status = "submitted";
+    if (USE_API) noteMine(saved, state.title.value.trim(), status);
     setStep(4);
     toast(USE_API ? "已送出，FomoLess 團隊審核後會發送通知給你" : "本機預覽：沒有真的送出");
   }));
 
   $("#restart").addEventListener("click", () => {
-    if (editable() && !window.confirm("要放棄目前的內容，重新投稿嗎？")) return;
+    const lost = savedDraft === null ? "要放棄目前的內容，重新投稿嗎？"
+      : posterChanged || snapshot() !== savedDraft ? "還沒更新到草稿的修改會不見，要投稿另一個活動嗎？" : "";
+    if (lost && !window.confirm(lost)) return;
     remember(null); forgetWork();
     canKeep = false;
     location.reload();
   });
+
+  // ---- 預覽 ----
+  // LINE 卡片的上限，要和 backend/webhook/activity_flex.py 一樣（tests/test_submission_preview.py 會檢查）
+  const CARD = {MAX_TITLE_CHARS: 30, MAX_FIELD_CHARS: 60, MAX_TAGS_SHOWN: 3, MAX_COVER_CHARS: 10};
+  const clip = (text, limit) => { const chars = [...text]; return chars.length <= limit ? text : chars.slice(0, limit - 1).join("") + "…"; };
+  const dayText = v => { const [, m, d] = v.slice(0, 10).split("-").map(Number); return `${m}/${d}`; };
+  const weekday = v => "日一二三四五六"[new Date(`${v.slice(0, 10)}T00:00:00Z`).getUTCDay()];
+  function cardTime(start, end, ongoing){
+    if (ongoing) return `進行中，到 ${dayText(end)}（${weekday(end)}）${end.slice(11, 16)}`;
+    const text = `${dayText(start)}（${weekday(start)}）${start.slice(11, 16)}`;
+    if (!end) return text;
+    return `${text}–${end.slice(0, 10) === start.slice(0, 10) ? "" : `${dayText(end)} `}${end.slice(11, 16)}`;
+  }
+  function cardHTML(e, poster){
+    const start = e.start_at, end = e.end_at;
+    const today = new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10);   // 台灣日期
+    const ongoing = Boolean(end) && start.slice(0, 10) < today && new Date(end) > new Date();
+    let tags = e.tags.filter(t => !PASSPORT.includes(t));
+    const kind = tags.find(t => formatTags.includes(t));
+    const title = `<div class="title">${esc(clip(e.title, CARD.MAX_TITLE_CHARS))}</div>`;
+    const date = ongoing ? `<div class="date">進行中<br>到<br>${dayText(end)}</div>`
+      : `<div class="date">${+start.slice(5, 7)} 月<b>${+start.slice(8, 10)}</b>週${weekday(start)}</div>`;
+    if (!poster) tags = tags.filter(t => t !== kind);   // 封面已經寫了活動形式
+    const hours = e.learning_passport_hours.map(h => `${h.category} ${h.hours} 小時`).join("、");
+    const rows = [["時間", cardTime(start, end, ongoing)], ["地點", clip(e.location || "", CARD.MAX_FIELD_CHARS)], ["時數", hours],
+      ["福利", clip(e.perks || "", CARD.MAX_FIELD_CHARS)], ["報名", e.registration_url ? "開放報名" : ""]].filter(r => r[1]);
+    const hero = poster ? `<img class="hero" src="${esc(poster)}" alt="LINE 卡片上的海報">`
+      : `<div class="cover"><div><span>${esc(kind || "校園活動")}</span><span>${esc(clip(e.host, CARD.MAX_COVER_CHARS))}</span></div>
+          <div><b>${ongoing ? "進行中" : dayText(start)}</b><span>${ongoing ? `到 ${dayText(end)}` : `週${weekday(start)}`}</span></div></div>`;
+    const notes = [poster && "LINE 卡片只顯示海報中間 2:1 的範圍，重要的字放中間才看得到。",
+      [...e.title].length > CARD.MAX_TITLE_CHARS && `活動名稱超過 ${CARD.MAX_TITLE_CHARS} 字，後面會變成「…」。`,
+      tags.length > CARD.MAX_TAGS_SHOWN && `標籤只顯示前 ${CARD.MAX_TAGS_SHOWN} 個。`].filter(Boolean);
+    return `<div class="flex-card">${hero}<div class="body">
+        ${poster ? `<div class="heading">${date}${title}</div>` : title}
+        ${tags.length ? `<div class="tags">${tags.slice(0, CARD.MAX_TAGS_SHOWN).map(t => `<span>${esc(t)}</span>`).join("")}</div>` : ""}
+        ${rows.map(([name, value]) => `<div class="kv"><span>${name}</span><p>${esc(value)}</p></div>`).join("")}
+        <div><div class="act main">查看活動</div><div class="act">加入行事曆</div></div></div></div>
+      <div class="note">${notes.map(n => `${esc(n)}<br>`).join("")}這是示意圖，實際字體大小依手機的 LINE 設定。</div>`;
+  }
+  function showView(name){
+    $("#pageView").hidden = name !== "page"; $("#cardView").hidden = name !== "card";
+    document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === name)));
+  }
+  let previewData = null;
+  $("#preview").addEventListener("click", () => {
+    const missing = ["title", "start_at"].find(k => !state[k].value.trim());
+    if (missing) return toast(`先填${LABELS[missing]}才能預覽`);
+    const {event} = draft();
+    const poster = $("#posterImg").getAttribute("src");
+    // 後端會加上的欄位：有報名連結＝開放報名，學習護照類別也會變成標籤
+    previewData = {poster, event: {...event, host: event.host || "", tags: allTags(), source: "host_submission", registration_state: "open",
+      registration_method: event.registration_url ? "external" : "none"}};
+    $("#cardView").innerHTML = cardHTML(previewData.event, poster);
+    // 每次換新的網址，iframe 才會重新載入
+    $("#pageView").src = `../events/index.html?preview=${Date.now()}#preview`;
+    showView("page");
+    $("#previewBox").showModal();
+  });
+  window.addEventListener("message", ev => {
+    const frame = $("#pageView").contentWindow;
+    if (ev.source === frame && ev.data === "preview-ready") frame.postMessage(previewData, location.protocol === "file:" ? "*" : location.origin);
+  });
+  $("#previewBox").addEventListener("click", e => {
+    if (e.target.dataset.view) showView(e.target.dataset.view);
+    if (e.target.id === "previewClose" || e.target.id === "previewBox") $("#previewBox").close();
+  });
+
+  $("#copyLink").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("#link").value); toast("已複製專屬連結"); }
+    catch (e) { $("#link").select(); toast("沒辦法自動複製，請長按連結複製"); }
+  });
+  $("#mine").addEventListener("toggle", () => { if ($("#mine").open) refreshMine(); });
+  $("#mineList").addEventListener("click", e => {
+    if (busy) return;
+    const {open, forget} = e.target.dataset;
+    if (open) openDraft(readMine().find(m => m.id === open));
+    if (!forget || !window.confirm("從這台裝置移除後，要有專屬連結才能再打開。確定移除嗎？")) return;
+    // 另一個分頁可能換過目前這份，記憶體和瀏覽器存的都要看
+    const last = readSaved();
+    forgetMine(forget);
+    if ([saved, last].some(x => x && x.id === forget)){ canKeep = false; remember(null); forgetWork(); location.reload(); }
+  });
+  // 在別的分頁移除了目前這份，這個分頁也不要留著
+  window.addEventListener("storage", e => {
+    if (e.key !== MINE_KEY) return;
+    if (saved && !busy && !readMine().some(m => m.id === saved.id)) location.reload(); else renderMine();
+  });
+  window.addEventListener("hashchange", openLink);   // 在已經打開的投稿頁貼上連結
 
   // 重新整理或之後再回來：接著改上次的草稿
   async function resume(){
@@ -818,17 +1047,19 @@
       try { found = await api("GET", `/submissions/${mine.id}`, null, mine.token); }
       catch (e) {
         if (e.status !== 404) throw e;
-        remember(null);   // 草稿過期被刪掉了，還沒存的修改仍然帶回來
+        remember(null); forgetMine(mine.id);   // 草稿過期被刪掉了，還沒存的修改仍然帶回來
         canKeep = true;
+        toast("找不到這份投稿，可能已經過期");
         return work && restoreWork(work);
       }
-      saved = mine; status = found.state; reviewNote = found.review_note || ""; eventId = found.event_id;
+      remember({id: mine.id, token: mine.token}); status = found.state; reviewNote = found.review_note || ""; eventId = found.event_id;
       poster = {file: null, key: found.poster_key};
       showPoster(found.poster_url, "目前的海報");
       const fields = Object.fromEntries(Object.entries(found.event).map(([k, value]) => [k, {value}]));
       loadFields({...fields, submitter_email: {value: found.submitter_email}}, [], false);
       savedDraft = snapshot();
       canKeep = true;
+      noteMine(mine, found.event.title, status);
       if (work && work.id === mine.id && editable()) restoreWork(work); else goStep(2);
     });
   }
@@ -914,7 +1145,8 @@
   const {stage} = window.FOMOLESS_CONFIG || {};
   $("#demo").hidden = Boolean(stage) && stage !== "dev";
   step1Bar();
-  resume();
+  writeMine(readMine());   // 順便把過期的真的刪掉
+  if (!openLink()) resume();
 })();
 </script>
 </body>
