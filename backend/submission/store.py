@@ -8,9 +8,9 @@
 已發布的也可以修改（approved → draft → 再審一次），核准前線上的活動不變；申請取消同樣要審核，
 核准後是 cancelled，不能再改。
 
-一筆投稿：submission_id、state、event（Event 草稿）、submitter_email（只用來通知，不進 Event）、
+一筆投稿：submission_id、state、event（Event 草稿，第一場）、sessions（其他場次，只存 SESSION_FIELDS）、submitter_email（只用來通知，不進 Event）、
 edit_token_hash、poster_key、review_note（上次退回原因）、version（這次送審的版本）、reviewed_by（誰審的）、created_at、updated_at、expires_at（DynamoDB TTL）、
-published（線上的版本，一個場次一筆；沒發布過就沒有）、cancel（這次送審的是取消申請）。
+published（線上的版本，第一場是完整的 Event，其他場次同 sessions；沒發布過就沒有）、cancel（這次送審的是取消申請）。
 """
 
 from __future__ import annotations
@@ -31,6 +31,8 @@ DRAFT_DAYS = 30
 REVIEWED_DAYS = 90
 EDITABLE_STATES = ("draft", "rejected", "approved")
 QUOTA_PREFIX = "quota#"
+# 每個場次不同的欄位。其他欄位都跟第一場一樣，不重複存：DynamoDB 一筆最多 400 KB
+SESSION_FIELDS = ("event_id", "start_at", "end_at", "location", "created_at", "info_url")
 
 
 class SubmissionError(Exception):
@@ -53,6 +55,17 @@ def _expires(now: datetime, days: int, published: list[dict] | None = None) -> i
 
 def _is_condition_failure(exc: ClientError) -> bool:
     return exc.response["Error"]["Code"] in ("ConditionalCheckFailedException", "TransactionCanceledException")
+
+
+def compact(events: list[Event]) -> list[dict]:
+    """其他場次只留 SESSION_FIELDS。"""
+    return [{k: v for k, v in e.to_dynamo_item().items() if k in SESSION_FIELDS} for e in events]
+
+
+def expand(first: dict, others: list[dict]) -> list[Event]:
+    """compact() 的反向：每個場次還原成完整的 Event。"""
+    shared = {k: v for k, v in first.items() if k not in SESSION_FIELDS}
+    return [Event.from_dynamo_item(item) for item in (first, *(shared | s for s in others))]
 
 
 class SubmissionStore:
@@ -80,13 +93,14 @@ class SubmissionStore:
         submission_id = secrets.token_hex(16)
         return submission_id, make_event_id(Source.HOST_SUBMISSION, submission_id)
 
-    def create(self, submission_id: str, event: Event, email: str, poster_key: str | None, now: datetime) -> str:
+    def create(self, submission_id: str, events: list[Event], email: str, poster_key: str | None, now: datetime) -> str:
         """存草稿，回傳修改權杖；資料表只存雜湊，權杖之後無法再查。"""
         token = secrets.token_urlsafe(32)
         item = {
             "submission_id": submission_id,
             "state": "draft",
-            "event": event.to_dynamo_item(),
+            "event": events[0].to_dynamo_item(),
+            "sessions": compact(events[1:]),
             "submitter_email": email,
             "edit_token_hash": _hash(token),
             "poster_key": poster_key,
@@ -104,14 +118,15 @@ class SubmissionStore:
             raise SubmissionError(404, "not_found", "找不到這份投稿")
         return item
 
-    def update(self, item: dict, event: Event, email: str, poster_key: str | None, now: datetime) -> None:
+    def update(self, item: dict, events: list[Event], email: str, poster_key: str | None, now: datetime) -> None:
         """整份取代草稿；被退回或已發布的投稿修改後回到草稿。item 要先由 get_owned() 取得。"""
         self._transition(
             item["submission_id"],
             item["state"] if item["state"] in EDITABLE_STATES else "draft",
             {
                 "state": "draft",
-                "event": event.to_dynamo_item(),
+                "event": events[0].to_dynamo_item(),
+                "sessions": compact(events[1:]),
                 "submitter_email": email,
                 "poster_key": poster_key,
                 "updated_at": now.isoformat(),
@@ -164,38 +179,51 @@ class SubmissionStore:
         events_table: str,
         now: datetime,
         *,
-        info_url: str | None,
+        frontend_url: str,
         poster_key: str | None,
         reviewer: str,
     ) -> Event:
-        """同一個交易內發布（或更新、取消）活動並更新投稿狀態，不會只做一半。"""
-        live = [Event.from_dynamo_item(e) for e in item.get("published") or []]
+        """同一個交易內發布（或更新、取消）活動並更新投稿狀態，不會只做一半。回傳第一場。"""
+        published = item.get("published") or []
+        live = {e.event_id: e for e in expand(published[0], published[1:])} if published else {}
         cancel = item.get("cancel", False)
-        if cancel:
-            event = live[0].model_copy(update={"status": Status.CANCELLED, "updated_at": now})
-        else:
-            draft = Event.from_dynamo_item(item["event"])
+        events = []
+        for draft in [] if cancel else expand(item["event"], item.get("sessions") or []):
             changes = {
                 "status": Status.PUBLISHED,
                 # 「新上架」看的是學生何時第一次看得到，之後的修改不算
-                "created_at": live[0].created_at if live else now,
+                "created_at": live[draft.event_id].created_at if draft.event_id in live else now,
                 "updated_at": now,
-                "info_url": info_url or draft.registration_url,
+                "info_url": f"{frontend_url}/events/#event/{draft.event_id}",
                 "poster_key": poster_key,
             }
-            event = Event.model_validate(draft.model_dump() | changes)
-        event.content_hash = event.compute_content_hash()
-        published = [event.to_dynamo_item()]
+            events.append(Event.model_validate(draft.model_dump() | changes))
+        kept = {e.event_id for e in events}
+        # 整個取消，或修改時拿掉的場次；已經辦完的不算取消
+        dropped = [
+            e.model_copy(update={"status": Status.CANCELLED, "updated_at": now})
+            for e in live.values()
+            if e.event_id not in kept and (e.end_at or e.start_at) > now
+        ]
+        for event in (*events, *dropped):
+            event.content_hash = event.compute_content_hash()
+        if events:
+            published = [events[0].to_dynamo_item(), *compact(events[1:])]
         try:
             self.table.meta.client.transact_write_items(
                 TransactItems=[
-                    {
-                        "Put": {
-                            "TableName": events_table,
-                            "Item": published[0],
-                            "ConditionExpression": f"{'attribute_exists' if live else 'attribute_not_exists'}(event_id)",
+                    *(
+                        {
+                            "Put": {
+                                "TableName": events_table,
+                                "Item": event.to_dynamo_item(),
+                                "ConditionExpression": "attribute_exists(event_id)"
+                                if event.event_id in live
+                                else "attribute_not_exists(event_id)",
+                            }
                         }
-                    },
+                        for event in (*events, *dropped)
+                    ),
                     {
                         "Update": {
                             "TableName": self.table.name,
@@ -222,7 +250,7 @@ class SubmissionStore:
             if not _is_condition_failure(exc):
                 raise
             raise SubmissionError(409, "invalid_state", "這份投稿已經處理過，請重新整理後再看一次") from None
-        return event
+        return events[0] if events else next(iter(live.values()))
 
     def reject(self, item: dict, reason: str, now: datetime, *, reviewer: str) -> None:
         self._transition(

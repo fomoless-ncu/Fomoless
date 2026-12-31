@@ -56,7 +56,7 @@
   const el = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text ?? "", className: className || "" });
 
   const LABELS = {
-    title: "活動名稱", host: "主辦單位", speaker: "講者", start_at: "開始", end_at: "結束", location: "地點", mode: "形式", tags: "標籤",
+    title: "活動名稱", host: "主辦單位", speaker: "講者", start_at: "開始", end_at: "結束", location: "地點", sessions: "其他場次", mode: "形式", tags: "標籤",
     learning_passport_hours: "學習護照", perks: "福利", registration_method: "報名方式", registration_url: "報名連結", description: "活動說明",
   };
   const NAMES = { onsite: "實體", online: "線上", hybrid: "實體＋線上", none: "免報名", external: "外部連結" };
@@ -64,6 +64,7 @@
   function show(key, value) {
     if (key.endsWith("_at")) return when(value);
     if (key === "learning_passport_hours") return value.map(h => `${h.category} ${h.hours} 小時`).join("、");
+    if (key === "sessions") return value.map(s => [when(s.start_at) + (s.end_at ? ` 到 ${when(s.end_at)}` : ""), s.location].filter(Boolean).join("，")).join("\n");
     if (Array.isArray(value)) return value.map(v => (typeof v === "string" ? v : JSON.stringify(v))).join("、");
     return NAMES[value] || String(value);
   }

@@ -154,6 +154,10 @@
   .chip:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
   .chip.static{cursor:default}
 
+  .session{position:relative;margin:0 0 10px;padding:10px 12px 12px;border:1px solid var(--line);border-radius:10px;display:grid;gap:8px}
+  .session legend{padding:0 4px;font-size:13px;font-weight:500}
+  .session label{display:grid;grid-template-columns:40px minmax(0,1fr);gap:8px;align-items:center;font-size:13px;color:var(--muted)}
+  .session .x{position:absolute;right:4px;top:-14px;background:var(--card)}
   .x{all:unset;cursor:pointer;color:var(--muted);font-size:20px;width:32px;text-align:center;flex:none}
   .add{all:unset;cursor:pointer;font-size:13px;color:var(--text);text-decoration:underline;text-underline-offset:2px}
 
@@ -512,6 +516,7 @@
     {key: "start_at", label: "開始時間", type: "datetime", required: true},
     {key: "end_at", label: "結束時間", type: "datetime"},
     {key: "location", label: "地點", type: "text", max: 120},
+    {key: "sessions", label: "其他場次", type: "sessions", hint: "同一個活動辦很多場時，把第一場以外的加在這裡。其他欄位每一場都一樣，只有時間和地點可以不同"},
     {key: "mode", label: "活動方式", type: "mode", required: true},
     {key: "tags", label: "標籤", type: "tags", hint: `最多 ${MAX_TAGS} 個；學習護照類別會依下面的時數自動帶入，也算在內`},
     {key: "learning_passport_hours", label: "學習護照時數", type: "hours"},
@@ -524,14 +529,17 @@
   const LABELS = Object.fromEntries(FIELDS.map(f => [f.key, f.label]));
   const MODES = [["onsite", "實體"], ["online", "線上"], ["hybrid", "混合"]];
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  const isList = f => f.type === "tags" || f.type === "hours";
+  const isList = f => ["tags", "hours", "sessions"].includes(f.type);
+  const MAX_SESSIONS = 20;   // 含第一場
 
   let state = {};   // key → {value, ai, evidence, confirmed, warn}；ai：AI 預填的
   let notices = []; // 不屬於單一欄位的提醒
   let aiFailed = false;       // 顯示「再試一次」
 
   // API 的時間是 +08:00 的 ISO 字串，datetime-local 只收前 16 個字
-  const toInput = (f, v) => f.type === "datetime" ? v.slice(0, 16) : isList(f) ? structuredClone(v) : v;
+  const toInput = (f, v) => f.type === "datetime" ? v.slice(0, 16)
+    : f.type === "sessions" ? v.map(x => ({event_id: x.event_id, start_at: x.start_at.slice(0, 16), end_at: (x.end_at || "").slice(0, 16), location: x.location || ""}))
+    : isList(f) ? structuredClone(v) : v;
   function loadFields(fields, warnings, ai){
     state = {};
     for (const f of FIELDS){
@@ -576,6 +584,13 @@
           auto.map(t => `<span class="chip static" aria-pressed="true" style="--c:var(--credit_hours);--c-bg:var(--credit_hours-bg)"><i></i>${esc(t)}</span>`).join("") + `</div></div>`;
         break;
       }
+      case "sessions":
+        body = v.map((x, i) => `<fieldset class="session"><legend>第 ${i + 2} 場</legend>
+            <button type="button" class="x" data-sdel="${i}" aria-label="刪除第 ${i + 2} 場">×</button>
+            <label>開始<input type="datetime-local" data-s="${i}" data-sf="start_at" value="${esc(x.start_at)}"></label>
+            <label>結束<input type="datetime-local" data-s="${i}" data-sf="end_at" value="${esc(x.end_at)}"></label>
+            <label>地點<input type="text" maxlength="120" data-s="${i}" data-sf="location" value="${esc(x.location)}" placeholder="沒填就跟第一場一樣"></label></fieldset>`).join("") +
+          (v.length < MAX_SESSIONS - 1 ? `<button type="button" class="add" data-sadd>＋ 新增場次</button>` : ""); break;
       case "hours":
         body = v.map((h, i) => `<div class="row">
             <select data-h="${i}" data-hf="category" aria-label="類別">${PASSPORT.map(c => `<option ${c === h.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
@@ -597,6 +612,9 @@
     try { return ["http:", "https:"].includes(new URL(v).protocol); } catch (e) { return false; }
   }
 
+  const isPast = x => Boolean(x.end_at || x.start_at) && new Date(taipei(x.end_at || x.start_at)) <= new Date();
+  const allSessions = () => [{start_at: state.start_at.value, end_at: state.end_at.value}, ...state.sessions.value];
+  const ended = () => allSessions().every(isPast);
   // 和後端相同的檢查，先在頁面擋；後端仍會用 Event 再驗證一次
   function todo(){
     const items = [];
@@ -612,8 +630,15 @@
     }
     const start = state.start_at.value, end = state.end_at.value;
     // 進行中的活動可以投稿：有結束時間就看結束時間
-    if ((end || start) && new Date(taipei(end || start)) <= new Date()) add(end ? "end_at" : "start_at", `${end ? "結束" : "開始"}時間已經過了`);
+    // 已發布的活動，辦完的場次不擋，還是可以改其他場；哪些發布過由後端判斷
+    const past = x => isPast(x) && (!eventId || ended());
+    if (past({start_at: start, end_at: end})) add(end ? "end_at" : "start_at", `${end ? "結束" : "開始"}時間已經過了`);
     if (start && end && end < start) add("end_at", "結束時間早於開始時間");
+    state.sessions.value.forEach((x, i) => {
+      if (!x.start_at) add("sessions", `第 ${i + 2} 場的開始時間還沒填`);
+      else if (x.end_at && x.end_at < x.start_at) add("sessions", `第 ${i + 2} 場的結束時間早於開始時間`);
+      else if (past(x)) add("sessions", `第 ${i + 2} 場已經過了`);
+    });
     if (allTags().length > MAX_TAGS) add("tags", `標籤加上學習護照類別最多 ${MAX_TAGS} 個`);
     return items;
   }
@@ -622,11 +647,12 @@
   function draft(){
     const event = {};
     for (const f of FIELDS){
-      if (f.key === "submitter_email") continue;
+      if (f.key === "submitter_email" || f.key === "sessions") continue;
       const v = state[f.key].value;
       event[f.key] = f.type === "datetime" ? taipei(v) : isList(f) ? v : v.trim() || null;
     }
-    return {event, submitter_email: state.submitter_email.value.trim(), poster_key: poster.key};
+    const sessions = state.sessions.value.map(x => ({event_id: x.event_id, start_at: taipei(x.start_at), end_at: taipei(x.end_at), location: x.location.trim() || null}));
+    return {event, sessions, submitter_email: state.submitter_email.value.trim(), poster_key: poster.key};
   }
   // 比對欄位有沒有改過；海報上傳後編號會變，另外用 posterChanged 記
   const snapshot = () => JSON.stringify({...draft(), poster_key: null});
@@ -665,7 +691,6 @@
   let eventId = null;         // 發布過才有，用來連到活動頁
   let serverError = "";       // 後端退回的原因，改了表單就清掉
   const editable = () => status === "draft" || status === "rejected" || editing;   // 被退回可以修改後重新送審
-  const ended = () => new Date(taipei(state.end_at.value || state.start_at.value)) <= new Date();
   const LIVE_NOTE = "審核通過前，學生看到的還是原本的內容";
   const locked = () => busy || !editable();
   const setStep = n => document.querySelectorAll("#steps span").forEach((s, i) => s.classList.toggle("on", i === n - 1));
@@ -893,6 +918,11 @@
     showForm(copy ? {description: {value: copy}} : {}, [], false);
   });
 
+  // 後端給的編號：重新編碼後的海報、新場次；之後更新要帶回去，場次的網址才不會變
+  function keepIds(made){
+    poster.key = made.poster_key;
+    made.sessions.forEach((x, i) => { state.sessions.value[i].event_id = x.event_id; });
+  }
   $("#next").addEventListener("click", () => {
     if (step === 1) return prefillForm($("#next"));
     if (!editable()){ editing = true; return goStep(2); }
@@ -903,8 +933,8 @@
         if (first){
           const made = await api("POST", "/submissions", draft());
           remember({id: made.submission_id, token: made.edit_token});
-          poster.key = made.poster_key;   // 後端重新編碼後的編號，之後更新沿用
-        } else poster.key = (await api("PUT", `/submissions/${saved.id}`, draft(), saved.token)).poster_key;
+          keepIds(made);
+        } else keepIds(await api("PUT", `/submissions/${saved.id}`, draft(), saved.token));
       } else saved = saved || {id: "local", token: ""};
       savedDraft = snapshot(); posterChanged = false;
       status = "draft"; editing = false;
@@ -1081,7 +1111,7 @@
       poster = {file: null, key: found.poster_key};
       showPoster(found.poster_url, "目前的海報");
       const fields = Object.fromEntries(Object.entries(found.event).map(([k, value]) => [k, {value}]));
-      loadFields({...fields, submitter_email: {value: found.submitter_email}}, [], false);
+      loadFields({...fields, sessions: {value: found.sessions}, submitter_email: {value: found.submitter_email}}, [], false);
       savedDraft = snapshot();
       canKeep = true;
       noteMine(mine, found.event.title, status);
@@ -1111,6 +1141,13 @@
       state.learning_passport_hours.value.push({category: PASSPORT[0], hours: 1});
       changed(); confirm("learning_passport_hours"); render(); return;
     }
+    if (e.target.closest("[data-sadd]")){
+      state.sessions.value.push({start_at: "", end_at: "", location: ""});
+      changed(); render();
+      $(`#form [data-s="${state.sessions.value.length - 1}"]`).focus(); return;
+    }
+    const drop = e.target.closest("[data-sdel]");
+    if (drop){ state.sessions.value.splice(+drop.dataset.sdel, 1); changed(); render(); return; }
     const del = e.target.closest("[data-hdel]");
     if (del){
       state.learning_passport_hours.value.splice(+del.dataset.hdel, 1);
@@ -1119,9 +1156,10 @@
   });
   form.addEventListener("input", e => {
     const t = e.target;
-    const key = t.dataset.in || (t.dataset.hf === "hours" ? "learning_passport_hours" : null);
+    const key = t.dataset.in || (t.dataset.hf === "hours" ? "learning_passport_hours" : t.dataset.sf ? "sessions" : null);
     if (!key) return;
     if (t.dataset.in) state[key].value = t.value;
+    else if (t.dataset.sf) state[key].value[+t.dataset.s][t.dataset.sf] = t.value;
     else state[key].value[+t.dataset.h].hours = Number(t.value);
     changed(); confirm(key);
     if (t.tagName === "TEXTAREA") grow(t);
