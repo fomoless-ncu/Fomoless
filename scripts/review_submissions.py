@@ -46,7 +46,7 @@ def copy_poster(s3, item: dict, outputs: dict[str, str]) -> str | None:
     source = item.get("poster_key")
     if not source:
         return None
-    target = f"posters/host_submission/{source.rsplit('/', 1)[-1]}"
+    target = f"posters/{source.rsplit('/', 1)[-1]}"  # LINE 卡片只認這一層的檔案（activity_flex.py）
     try:
         s3.copy_object(
             Bucket=outputs["IngestBucketName"],
