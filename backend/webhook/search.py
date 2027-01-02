@@ -44,6 +44,23 @@ def _query_month(table, month: str, low: str, high: str) -> list[dict]:
     return items
 
 
+def _period_range(now: datetime, period: str) -> tuple[datetime, datetime]:
+    """查詢期間的起訖時間（不含結束那一刻）。"""
+    start, end = week_range(now)
+    if period == "next_week":
+        # 從今天零時移到下週一，再取完整七天。
+        start += timedelta(days=7 - start.weekday())
+        end = start + timedelta(days=7)
+    elif period == "upcoming":
+        end = start + timedelta(days=UPCOMING_DAYS)
+    return start, end
+
+
+def _started_before(event: dict, start: datetime) -> bool:
+    """查詢期間開始前就開始的活動，也就是進行中的。"""
+    return event.get("start_at", "") < start.isoformat()
+
+
 def find_events_this_week(
     now: datetime | None = None,
     *,
@@ -62,15 +79,7 @@ def find_events_this_week(
     if not EVENTS_TABLE:  # 本機測試沒設定資料表時，直接回傳空清單
         return []
     now = now or datetime.now(UTC)
-    start, end = week_range(now)
-
-    if period == "next_week":
-        # 從今天零時移到下週一，再取完整七天。
-        start += timedelta(days=7 - start.weekday())
-        end = start + timedelta(days=7)
-    elif period == "upcoming":
-        end = start + timedelta(days=UPCOMING_DAYS)
-
+    start, end = _period_range(now, period)
     since = start - timedelta(days=ONGOING_DAYS)
     low, high = query_bounds(since, end)  # BETWEEN 兩端都包含，上界取最後一天 23:59:59
     table = boto3.resource("dynamodb").Table(EVENTS_TABLE)
@@ -82,15 +91,15 @@ def find_events_this_week(
         with ThreadPoolExecutor(max_workers=min(len(months), MAX_QUERY_WORKERS)) as executor:
             futures = [executor.submit(_query_month, table, month, low, high) for month in months]
             items = [item for future in futures for item in future.result()]
-    first = start.isoformat()
-
-    def started_earlier(event: dict) -> bool:
-        return event.get("start_at", "") < first
 
     # 範圍開始前就開始的活動，要有結束時間而且還沒結束才算進行中
-    found = [e for e in items if not has_ended(e, now) and (not started_earlier(e) or (e.get("end_at") or "") > first)]
+    found = [
+        e
+        for e in items
+        if not has_ended(e, now) and (not _started_before(e, start) or (e.get("end_at") or "") > start.isoformat())
+    ]
     # 進行中的排最後：LINE 只顯示前幾筆，長期展覽不能擠掉這幾天才開始的活動
-    return sorted(found, key=lambda e: (started_earlier(e), e.get("start_at", "")))
+    return sorted(found, key=lambda e: (_started_before(e, start), e.get("start_at", "")))
 
 
 def _as_datetime(value) -> datetime | None:
@@ -316,10 +325,11 @@ def search_events(
     query: ActivityQuery,
     now: datetime | None = None,
 ) -> list[dict]:
-    """查出指定期間的活動並套用查詢條件，符合標籤多的排前面，一樣多的依開始時間排。"""
+    """查出指定期間的活動並套用查詢條件：進行中的排最後，再依符合的標籤數（多的在前）、開始時間排。"""
     if query.period == "unsupported":
         return []
     now = now or datetime.now(UTC)
     matched = filter_events(find_events_this_week(now, period=query.period), query, now)
     # sorted 是穩定排序，find_events_this_week() 已依開始時間排好，同分會維持時間順序
-    return sorted(matched, key=lambda event: -count_matched_tags(event, query.tags))
+    start, _ = _period_range(now, query.period)
+    return sorted(matched, key=lambda event: (_started_before(event, start), -count_matched_tags(event, query.tags)))

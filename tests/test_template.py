@@ -292,6 +292,43 @@ def test_submission_function_imports_from_its_layers(resources, tmp_path):
 
 
 # ---------------------------------------------------------------------
+# 使用者訂閱（#136）
+# ---------------------------------------------------------------------
+def test_users_api_only_touches_users_table(resources):
+    fn = resources["UsersApiFunction"]["Properties"]
+    (policy,) = fn["Policies"]
+    assert [s["Resource"] for s in policy["Statement"]] == [{"Fn::GetAtt": ["UsersTable", "Arn"]}]
+    routes = {f"{e['Properties']['Method']} {e['Properties']['Path']}" for e in fn["Events"].values()}
+    assert routes == {"GET /me/subscriptions", "PUT /me/subscriptions"}
+
+
+def test_users_table_matches_local_copy_and_expires(resources):
+    """測試用的表要跟部署的一致，不然索引寫錯也測不出來。"""
+    import boto3
+    from moto import mock_aws
+
+    from shared.seed import create_local_users_table
+
+    props = resources["UsersTable"]["Properties"]
+    with mock_aws():
+        dynamodb = boto3.resource("dynamodb", region_name="ap-east-2")
+        create_local_users_table(dynamodb, "users")
+        local = dynamodb.Table("users")
+        assert local.key_schema == props["KeySchema"]
+        (deployed,) = props["GlobalSecondaryIndexes"]
+        (index,) = local.global_secondary_indexes
+        assert {key: index[key] for key in deployed} == deployed
+    assert props["TimeToLiveSpecification"] == {"AttributeName": "expires_at", "Enabled": True}
+
+
+def test_users_function_imports_from_its_layer(resources, tmp_path):
+    subprocess.run([sys.executable, str(TEMPLATE.parent / "shared/build_layer.py"), str(tmp_path)], check=True)
+    code = "import sys; sys.path[:0] = sys.argv[1:]; from users_api import handler; assert callable(handler)"
+    source = str(TEMPLATE.parent / resources["UsersApiFunction"]["Properties"]["CodeUri"])
+    subprocess.run([sys.executable, "-I", "-c", code, source, str(tmp_path / "python")], check=True)
+
+
+# ---------------------------------------------------------------------
 # 儀表板（#57）
 # ---------------------------------------------------------------------
 REPO = TEMPLATE.parent

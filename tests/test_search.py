@@ -384,3 +384,56 @@ def test_ongoing_events_are_listed_last_until_they_end(monkeypatch):
         assert titles("this_week") == ["明天的講座", "書展", "本週結束的展覽"]
         assert titles("next_week") == ["下週的講座", "書展"]
         assert titles("upcoming") == ["明天的講座", "下週的講座", "書展", "本週結束的展覽"]
+
+
+@pytest.mark.parametrize(
+    ("period", "soon", "ongoing_start"),
+    [
+        ("this_week", "2026-12-10", "2026-11-20"),
+        ("upcoming", "2026-12-10", "2026-11-20"),
+        ("next_week", "2026-12-15", "2026-12-11"),  # 這週五才開始、跨到下週：對「下週」來說也是進行中
+    ],
+)
+def test_ongoing_events_stay_last_even_when_they_match_more_tags(monkeypatch, period, soon, ongoing_start):
+    """LINE 只顯示前 8 個；進行中的活動符合再多標籤，也不能擠掉快開始的活動。"""
+    from moto import mock_aws
+
+    import search
+    from shared.seed import create_local_table
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-east-2")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
+    monkeypatch.setattr(search, "EVENTS_TABLE", "events")
+    now = datetime(2026, 12, 9, 4, 0, tzinfo=UTC)  # 週三
+    end = "2026-12-31T17:00:00+08:00"
+    events = [(f"展覽{n}", f"{ongoing_start}T09:00:00+08:00", ["講座", "抽獎"]) for n in range(8)]
+    events += [
+        ("進行中只符合一個", f"{ongoing_start}T08:00:00+08:00", ["講座"]),
+        ("快開始只符合一個", f"{soon}T09:00:00+08:00", ["講座"]),
+        ("快開始兩個都符合", f"{soon}T18:00:00+08:00", ["講座", "抽獎"]),
+    ]
+    with mock_aws():
+        import boto3
+
+        dynamodb = boto3.resource("dynamodb")
+        create_local_table(dynamodb, "events")
+        table = dynamodb.Table("events")
+        for title, start, tags in events:
+            table.put_item(
+                Item={
+                    "event_id": title,
+                    "title": title,
+                    "status": "published",
+                    "month": start[:7],
+                    "start_at": start,
+                    "end_at": end,
+                    "tags": tags,
+                }
+            )
+        found = search.search_events(ActivityQuery(period=period, tags=["講座", "抽獎"]), now)
+
+    titles = [e["title"] for e in found]
+    assert titles[:2] == ["快開始兩個都符合", "快開始只符合一個"]
+    assert set(titles[2:10]) == {f"展覽{n}" for n in range(8)}
+    assert titles[10:] == ["進行中只符合一個"]
