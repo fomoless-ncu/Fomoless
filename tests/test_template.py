@@ -468,6 +468,13 @@ def test_ci_uses_frontend_outputs(resources):
         assert f"output {name}" in workflow, name
 
 
+def test_rich_menu_workflow_reads_existing_output():
+    """手動更新選單的 workflow 用 FrontendUrl 組按鈕連結；輸出改名時要一起改。"""
+    workflow = (TEMPLATE.parent / ".github" / "workflows" / "rich-menu.yml").read_text(encoding="utf-8")
+    assert "FrontendUrl" in load(str(TEMPLATE))["Outputs"]
+    assert "OutputKey=='FrontendUrl'" in workflow
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 執行 CloudFront Function")
 @pytest.mark.parametrize(
     ("uri", "expected"),

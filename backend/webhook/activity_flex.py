@@ -38,6 +38,7 @@ MAX_SESSIONS_SHOWN = 3  # 一張卡最多列幾個場次，太多會讓整排卡
 MAX_TITLE_CHARS = 30  # 標題超過就截斷加「…」
 MAX_FIELD_CHARS = 60  # 地點、福利等欄位上限，控制卡片大小（LINE 官方：單張 30 KB、輪播 50 KB）
 MAX_URI_CHARS = 1000  # 按鈕網址上限，比 LINE 官方 uri action 的 10,000 字保守
+LINE_SHARE_URL = "https://line.me/R/share"  # 開啟 LINE 選聊天室的畫面，只有手機版 LINE 支援
 GOOGLE_CALENDAR_URL = "https://calendar.google.com/calendar/render"
 DEFAULT_EVENT_MINUTES = 60  # 沒有結束時間的場次，加進行事曆時預設 1 小時
 
@@ -70,7 +71,9 @@ def clip(value: str, limit: int) -> str:
 
 
 def _text(value: str, **style: str | int) -> dict:
-    return {"type": "text", "text": value, "size": "sm", "color": INK, "wrap": True, **style}
+    """文字跟著使用者的 LINE 字級設定放大；不換行的文字放大後太寬時，自動縮到放得下。"""
+    text = {"type": "text", "text": value, "size": "sm", "color": INK, "wrap": True, "scaling": True, **style}
+    return text if text["wrap"] else {**text, "adjustMode": "shrink-to-fit"}
 
 
 def _row(name: str, *values: dict) -> dict:
@@ -162,6 +165,19 @@ def google_calendar_url(session: dict, activity_url: str | None = None) -> str |
         if _is_valid_uri(url):
             return url
     return None
+
+
+def share_url(session: dict, title: str, frontend_url: str) -> str | None:
+    """「分享給朋友」的網址：打開 LINE 選聊天室，訊息已填好標題、時間和活動頁連結。
+
+    分享我們自己的活動頁，不分享 Portal 網址：Portal 要登入才看得到。
+    """
+    event_id = session.get("event_id")
+    if not event_id or not frontend_url.startswith("https://"):
+        return None
+    text = f"{title}\n{_session_time(session)}\n{frontend_url}/events/#event/{quote(event_id, safe='')}"
+    url = f"{LINE_SHARE_URL}?{urlencode({'text': text}, quote_via=quote)}"
+    return url if _is_valid_uri(url) else None
 
 
 def _activity_url(sessions: list[dict]) -> str | None:
@@ -294,11 +310,8 @@ def _activity_card(sessions: list[dict], tags: Sequence[str] = (), frontend_url:
     start = _start(first)
     # 學習護照類別已經列在時數那一列，不重複放標籤
     shown_tags = [tag for tag in first.get("tags") or [] if TAG_CATALOG.get(tag) in TAG_DOT_COLORS]
-    title = _text(
-        clip(first.get("activity_title") or first.get("title") or "未命名活動", MAX_TITLE_CHARS),
-        size="lg",
-        weight="bold",
-    )
+    name = clip(first.get("activity_title") or first.get("title") or "未命名活動", MAX_TITLE_CHARS)
+    title = _text(name, size="lg", weight="bold")
     if poster:
         hero: dict = {
             "type": "image",
@@ -351,6 +364,8 @@ def _activity_card(sessions: list[dict], tags: Sequence[str] = (), frontend_url:
     # 說明裡的活動連結也只用這一場自己的，不借用其他場次的網址
     if calendar_url := google_calendar_url(first, _activity_url([first])):
         buttons.append(_button("加入行事曆", calendar_url, primary=False))
+    if link := share_url(first, name, frontend_url):
+        buttons.append(_button("分享給朋友", link, primary=False))
     return _bubble(details, buttons, hero)
 
 
@@ -360,6 +375,8 @@ def _button(label: str, url: str, primary: bool = True) -> dict:
         "style": "primary" if primary else "link",
         "height": "sm",
         "color": NAVY,
+        "scaling": True,
+        "adjustMode": "shrink-to-fit",
         "action": {"type": "uri", "label": label, "uri": url},
     }
 
