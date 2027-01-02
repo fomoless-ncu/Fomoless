@@ -9,7 +9,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 from linebot.v3.messaging import FlexContainer, FlexMessage, TextMessage
 
-from search import count_matched_tags
+from search import count_matched_tags, is_ongoing
 from shared.models import TAG_CATALOG, Category
 
 # 配色跟 rich menu 圖片（scripts/rich_menu/source.html）一致，說明見 docs/rich-menu.md
@@ -38,6 +38,7 @@ MAX_SESSIONS_SHOWN = 3  # 一張卡最多列幾個場次，太多會讓整排卡
 MAX_TITLE_CHARS = 30  # 標題超過就截斷加「…」
 MAX_FIELD_CHARS = 60  # 地點、福利等欄位上限，控制卡片大小（LINE 官方：單張 30 KB、輪播 50 KB）
 MAX_URI_CHARS = 1000  # 按鈕網址上限，比 LINE 官方 uri action 的 10,000 字保守
+LINE_SHARE_URL = "https://line.me/R/share"  # 開啟 LINE 選聊天室的畫面，只有手機版 LINE 支援
 GOOGLE_CALENDAR_URL = "https://calendar.google.com/calendar/render"
 DEFAULT_EVENT_MINUTES = 60  # 沒有結束時間的場次，加進行事曆時預設 1 小時
 
@@ -70,7 +71,9 @@ def clip(value: str, limit: int) -> str:
 
 
 def _text(value: str, **style: str | int) -> dict:
-    return {"type": "text", "text": value, "size": "sm", "color": INK, "wrap": True, **style}
+    """文字跟著使用者的 LINE 字級設定放大；不換行的文字放大後太寬時，自動縮到放得下。"""
+    text = {"type": "text", "text": value, "size": "sm", "color": INK, "wrap": True, "scaling": True, **style}
+    return text if text["wrap"] else {**text, "adjustMode": "shrink-to-fit"}
 
 
 def _row(name: str, *values: dict) -> dict:
@@ -102,6 +105,8 @@ def _session_time(session: dict) -> str:
         end = datetime.fromisoformat(session["end_at"]) if session.get("end_at") else None
     except (TypeError, ValueError):
         end = None
+    if end is not None and is_ongoing(session):
+        return f"進行中，到 {end.month}/{end.day}（{WEEKDAYS[end.weekday()]}）{end:%H:%M}"
     text = f"{start.month}/{start.day}（{WEEKDAYS[start.weekday()]}）{start:%H:%M}"
     if end is None:
         return text
@@ -162,6 +167,19 @@ def google_calendar_url(session: dict, activity_url: str | None = None) -> str |
     return None
 
 
+def share_url(session: dict, title: str, frontend_url: str) -> str | None:
+    """「分享給朋友」的網址：打開 LINE 選聊天室，訊息已填好標題、時間和活動頁連結。
+
+    分享我們自己的活動頁，不分享 Portal 網址：Portal 要登入才看得到。
+    """
+    event_id = session.get("event_id")
+    if not event_id or not frontend_url.startswith("https://"):
+        return None
+    text = f"{title}\n{_session_time(session)}\n{frontend_url}/events/#event/{quote(event_id, safe='')}"
+    url = f"{LINE_SHARE_URL}?{urlencode({'text': text}, quote_via=quote)}"
+    return url if _is_valid_uri(url) else None
+
+
 def _activity_url(sessions: list[dict]) -> str | None:
     for session in sessions:
         for field in ("info_url", "source_url"):
@@ -208,17 +226,25 @@ def _poster_url(sessions: list[dict], frontend_url: str) -> str | None:
     return None
 
 
+def _ongoing_until(session: dict) -> str | None:
+    """進行中的活動到哪一天，例如「1/20」；不是進行中就回傳 None。"""
+    if not is_ongoing(session):
+        return None
+    end = datetime.fromisoformat(session["end_at"])
+    return f"{end.month}/{end.day}"
+
+
 def _date_cover(session: dict, kind: str) -> dict:
-    """沒有海報時的封面：米白底、大字日期、活動形式與主辦單位。"""
-    start = _start(session)
-    date = f"{start.month}/{start.day}" if start else "日期待確認"
+    """沒有海報時的封面：米白底、大字日期（進行中的活動寫「進行中」）、活動形式與主辦單位。"""
+    start, until = _start(session), _ongoing_until(session)
+    date = "進行中" if until else f"{start.month}/{start.day}" if start else "日期待確認"
     top = [_text(kind, size="xs", color=NAVY, wrap=False, flex=0)]
     if host := session.get("host"):
         top.append(_text(clip(host, MAX_COVER_CHARS), size="xs", color=NAVY, wrap=False, align="end"))
     bottom = [_text(date, size="52px" if start else "xl", color=NAVY, wrap=False)]
     if start:
-        weekday = f"週{WEEKDAYS[start.weekday()]}"
-        bottom.append(_text(weekday, color=NAVY, wrap=False, flex=0, gravity="bottom"))
+        note = f"到 {until}" if until else f"週{WEEKDAYS[start.weekday()]}"
+        bottom.append(_text(note, color=NAVY, wrap=False, flex=0, gravity="bottom"))
     return {
         "type": "box",
         "layout": "vertical",
@@ -233,9 +259,11 @@ def _date_cover(session: dict, kind: str) -> dict:
     }
 
 
-def _date_block(start: datetime) -> dict:
-    """有海報時放在標題左邊的日期方塊。"""
+def _date_block(start: datetime, until: str | None) -> dict:
+    """有海報時放在標題左邊的日期方塊；until 有值（進行中的活動）時改寫到哪一天。"""
     lines = [(f"{start.month} 月", "xxs"), (str(start.day), "xl"), (f"週{WEEKDAYS[start.weekday()]}", "xxs")]
+    if until:
+        lines = [("進行中", "xxs"), ("到", "xxs"), (until, "sm")]  # 方塊很窄，日期用小字才放得下「12/31」
     return {
         "type": "box",
         "layout": "vertical",
@@ -282,11 +310,8 @@ def _activity_card(sessions: list[dict], tags: Sequence[str] = (), frontend_url:
     start = _start(first)
     # 學習護照類別已經列在時數那一列，不重複放標籤
     shown_tags = [tag for tag in first.get("tags") or [] if TAG_CATALOG.get(tag) in TAG_DOT_COLORS]
-    title = _text(
-        clip(first.get("activity_title") or first.get("title") or "未命名活動", MAX_TITLE_CHARS),
-        size="lg",
-        weight="bold",
-    )
+    name = clip(first.get("activity_title") or first.get("title") or "未命名活動", MAX_TITLE_CHARS)
+    title = _text(name, size="lg", weight="bold")
     if poster:
         hero: dict = {
             "type": "image",
@@ -298,7 +323,7 @@ def _activity_card(sessions: list[dict], tags: Sequence[str] = (), frontend_url:
         }
         if url:
             hero["action"] = {"type": "uri", "label": "查看活動", "uri": url}
-        heading = [_date_block(start), title] if start else [title]
+        heading = [_date_block(start, _ongoing_until(first)), title] if start else [title]
         details = [{"type": "box", "layout": "horizontal", "spacing": "md", "contents": heading}]
     else:
         kind = next((tag for tag in shown_tags if TAG_CATALOG[tag] is Category.FORMAT), None)
@@ -339,6 +364,8 @@ def _activity_card(sessions: list[dict], tags: Sequence[str] = (), frontend_url:
     # 說明裡的活動連結也只用這一場自己的，不借用其他場次的網址
     if calendar_url := google_calendar_url(first, _activity_url([first])):
         buttons.append(_button("加入行事曆", calendar_url, primary=False))
+    if link := share_url(first, name, frontend_url):
+        buttons.append(_button("分享給朋友", link, primary=False))
     return _bubble(details, buttons, hero)
 
 
@@ -348,6 +375,8 @@ def _button(label: str, url: str, primary: bool = True) -> dict:
         "style": "primary" if primary else "link",
         "height": "sm",
         "color": NAVY,
+        "scaling": True,
+        "adjustMode": "shrink-to-fit",
         "action": {"type": "uri", "label": label, "uri": url},
     }
 

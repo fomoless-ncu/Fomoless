@@ -27,10 +27,11 @@ SECRET = "local-test-channel-secret"
 
 # 固定「現在」為月中週三（台北 12:00），本週與下週都在同一個月，
 # 避免月底執行時跨月查兩次，讓 query 呼叫次數不受實際執行日期影響。
+USER_ID = "U00000000000000000000000000000000"
 FIXED_NOW = datetime(2026, 11, 11, 4, 0, tzinfo=UTC)
 
 
-def signed_event(text: str, encoded: bool = False) -> dict:
+def signed_event(text: str, encoded: bool = False, source: dict | None = None) -> dict:
     """產生和 API Gateway 相同形狀的事件，使用測試 channel secret 計算簽章。"""
     body = json.dumps(
         {
@@ -43,7 +44,7 @@ def signed_event(text: str, encoded: bool = False) -> dict:
                     "webhookEventId": "01LOCALTEST0000000000000000",
                     "deliveryContext": {"isRedelivery": False},
                     "replyToken": "00000000000000000000000000000000",
-                    "source": {"type": "user", "userId": "U00000000000000000000000000000000"},
+                    "source": source or {"type": "user", "userId": USER_ID},
                     "message": {"id": "1", "type": "text", "quoteToken": "q", "text": text},
                 }
             ],
@@ -75,6 +76,8 @@ def local_services(monkeypatch, request):
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(search, "EVENTS_TABLE", "local-test-events")
+    # 替身每次查詢都回傳同一批活動，不往前查才不會重複；進行中的活動在 test_search.py 用 moto 測
+    monkeypatch.setattr(search, "ONGOING_DAYS", 0)
     monkeypatch.delenv("INTENT_CLASSIFIER", raising=False)  # Jev 輸入路由只用規則，不連外部服務
     caches = (
         app.get_secret,
@@ -849,3 +852,53 @@ def test_llm_parsed_registration_condition_is_applied(local_services):
     reply = reply_text(local_services)
     assert "本週開放" in reply and "本週截止" not in reply
     assert "接下來 7 天開放報名中" in reply
+
+
+# ---------------------------------------------------------------------
+# #124 等 AI 時顯示載入動畫
+# ---------------------------------------------------------------------
+AI_QUESTION = "下週文學院主辦且提供便當的活動"
+
+
+def line_calls(local_services) -> list[str]:
+    """依序列出呼叫過的 LINE API。"""
+    return [name for name, _, _ in local_services["messaging"].return_value.method_calls]
+
+
+def test_loading_animation_shows_before_ai_reply(local_services):
+    assert app.handler(signed_event(AI_QUESTION), None)["statusCode"] == 200
+
+    # 動畫比回覆晚到的話，學生會看到回覆後還在轉圈
+    assert line_calls(local_services) == ["show_loading_animation", "reply_message"]
+    call = local_services["messaging"].return_value.show_loading_animation.call_args
+    assert call.args[0].to_dict() == {"chatId": USER_ID, "loadingSeconds": app.LOADING_SECONDS}
+    assert call.kwargs["_request_timeout"] == app.LOADING_TIMEOUT_SECONDS
+
+
+@pytest.mark.parametrize("text", ["本週活動", "所有活動", "試試這樣問", "你好", "你好，可以做什麼？"])
+def test_no_loading_animation_for_instant_replies(local_services, text):
+    app.handler(signed_event(text), None)
+    assert line_calls(local_services) == ["reply_message"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"type": "group", "groupId": "C" + "0" * 32, "userId": USER_ID},
+        {"type": "room", "roomId": "R" + "0" * 32, "userId": USER_ID},
+    ],
+)
+def test_no_loading_animation_outside_one_on_one_chat(local_services, source):
+    app.handler(signed_event(AI_QUESTION, source=source), None)
+    assert line_calls(local_services) == ["reply_message"]
+
+
+def test_loading_animation_failure_does_not_block_reply(local_services, caplog):
+    show = local_services["messaging"].return_value.show_loading_animation
+    show.side_effect = RuntimeError(f"rejected {USER_ID}")
+
+    assert app.handler(signed_event(AI_QUESTION), None)["statusCode"] == 200
+
+    assert "文學院講座" in reply_text(local_services)
+    assert "RuntimeError" in caplog.text
+    assert USER_ID not in caplog.text

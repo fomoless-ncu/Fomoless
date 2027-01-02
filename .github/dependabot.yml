@@ -10,6 +10,7 @@ updates:
       - "/"                 # requirements-dev.txt
       - "/backend/webhook"
       - "/backend/ingest"
+      - "/backend/submission"
       - "/crawler"
     schedule:
       interval: weekly

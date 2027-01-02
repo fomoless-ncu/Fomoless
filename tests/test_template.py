@@ -21,6 +21,19 @@ def resources():
     return load(str(TEMPLATE))["Resources"]
 
 
+def test_webhook_timeout_covers_every_wait(resources):
+    """載入動畫、Jev、LLM 都等到逾時，仍要留時間查資料和回覆；動畫要撐到 Lambda 結束。"""
+    import app
+    from llm.factory import QUERY_TIMEOUT_SECONDS
+    from llm.jev_router import DEFAULT_TIMEOUT_SECONDS
+
+    webhook = resources["LineWebhookFunction"]["Properties"]
+    limit = webhook.get("Timeout") or load(str(TEMPLATE))["Globals"]["Function"]["Timeout"]
+    assert limit - 3 >= app.LOADING_TIMEOUT_SECONDS + DEFAULT_TIMEOUT_SECONDS + QUERY_TIMEOUT_SECONDS
+    assert limit <= app.LOADING_SECONDS
+    assert app.LOADING_SECONDS % 5 == 0  # LINE 規定要是 5 的倍數
+
+
 def test_webhook_layer_makes_tag_catalog_importable(resources, tmp_path):
     webhook = resources["LineWebhookFunction"]["Properties"]
     layer_ref = webhook["Layers"][0]["Ref"]
@@ -222,6 +235,100 @@ def test_events_api_is_read_only_and_routed(resources):
 
 
 # ---------------------------------------------------------------------
+# 主辦方投稿（#49）
+# ---------------------------------------------------------------------
+def test_submission_api_cannot_touch_events_table(resources):
+    """投稿 API 不用登入，不能有活動表或其他金鑰的權限。"""
+    fn = resources["SubmissionApiFunction"]["Properties"]
+    inline, *ssm = fn["Policies"]
+    assert [s["Resource"] for s in inline["Statement"]] == [
+        {"Fn::GetAtt": ["SubmissionsTable", "Arn"]},
+        {"Fn::Sub": "${SubmissionBucket.Arn}/uploads/*"},
+        {"Fn::Sub": "${SubmissionBucket.Arn}/posters/*"},
+    ]
+    assert not any("Delete" in a or "*" in a for s in inline["Statement"] for a in s["Action"])
+    assert "s3:GetObject" in inline["Statement"][2]["Action"]  # 少了它，海報的短期網址會回 403
+    assert [p["SSMParameterReadPolicy"]["ParameterName"]["Fn::Sub"] for p in ssm] == [
+        "fomoless/${Stage}/azure-openai-api-key",
+        "fomoless/${Stage}/gemini-api-key",
+    ]
+
+
+def test_submission_routes_match_handler(resources):
+    fn = resources["SubmissionApiFunction"]["Properties"]
+    routes = {f"{e['Properties']['Method']} {e['Properties']['Path']}" for e in fn["Events"].values()}
+    source = (TEMPLATE.parent / fn["CodeUri"] / "submission_api.py").read_text(encoding="utf-8")
+    assert len(routes) == 6
+    for route in routes:
+        assert f'route == "{route}"' in source, route
+
+
+def test_submission_timeouts_fit_http_api_limit(resources):
+    from llm.factory import SUBMISSION_TIMEOUT_SECONDS
+
+    timeout = resources["SubmissionApiFunction"]["Properties"]["Timeout"]
+    assert SUBMISSION_TIMEOUT_SECONDS + 5 < timeout < 30
+
+
+def test_submission_data_is_private_and_expires(resources):
+    bucket = resources["SubmissionBucket"]["Properties"]
+    assert all(bucket["PublicAccessBlockConfiguration"].values())
+    rules = {r["Prefix"]: r["ExpirationInDays"] for r in bucket["LifecycleConfiguration"]["Rules"]}
+    assert rules == {"uploads/": 1, "posters/": 120}
+    ttl = resources["SubmissionsTable"]["Properties"]["TimeToLiveSpecification"]
+    assert ttl == {"AttributeName": "expires_at", "Enabled": True}
+
+
+def test_submission_function_imports_from_its_layers(resources, tmp_path):
+    """用兩個 Layer 的實際產物載入，抓白名單漏檔。"""
+    for script in ("shared/build_layer.py", "backend/webhook/build_tagging_layer.py"):
+        subprocess.run([sys.executable, str(TEMPLATE.parent / script), str(tmp_path)], check=True)
+    code = (
+        "import sys; sys.path[:0] = sys.argv[1:]; "
+        "from submission_api import handler; from llm.host_submission import HostExtractor; assert callable(handler)"
+    )
+    source = str(TEMPLATE.parent / resources["SubmissionApiFunction"]["Properties"]["CodeUri"])
+    subprocess.run([sys.executable, "-I", "-c", code, source, str(tmp_path / "python")], check=True)
+
+
+# ---------------------------------------------------------------------
+# 使用者訂閱（#136）
+# ---------------------------------------------------------------------
+def test_users_api_only_touches_users_table(resources):
+    fn = resources["UsersApiFunction"]["Properties"]
+    (policy,) = fn["Policies"]
+    assert [s["Resource"] for s in policy["Statement"]] == [{"Fn::GetAtt": ["UsersTable", "Arn"]}]
+    routes = {f"{e['Properties']['Method']} {e['Properties']['Path']}" for e in fn["Events"].values()}
+    assert routes == {"GET /me/subscriptions", "PUT /me/subscriptions"}
+
+
+def test_users_table_matches_local_copy_and_expires(resources):
+    """測試用的表要跟部署的一致，不然索引寫錯也測不出來。"""
+    import boto3
+    from moto import mock_aws
+
+    from shared.seed import create_local_users_table
+
+    props = resources["UsersTable"]["Properties"]
+    with mock_aws():
+        dynamodb = boto3.resource("dynamodb", region_name="ap-east-2")
+        create_local_users_table(dynamodb, "users")
+        local = dynamodb.Table("users")
+        assert local.key_schema == props["KeySchema"]
+        (deployed,) = props["GlobalSecondaryIndexes"]
+        (index,) = local.global_secondary_indexes
+        assert {key: index[key] for key in deployed} == deployed
+    assert props["TimeToLiveSpecification"] == {"AttributeName": "expires_at", "Enabled": True}
+
+
+def test_users_function_imports_from_its_layer(resources, tmp_path):
+    subprocess.run([sys.executable, str(TEMPLATE.parent / "shared/build_layer.py"), str(tmp_path)], check=True)
+    code = "import sys; sys.path[:0] = sys.argv[1:]; from users_api import handler; assert callable(handler)"
+    source = str(TEMPLATE.parent / resources["UsersApiFunction"]["Properties"]["CodeUri"])
+    subprocess.run([sys.executable, "-I", "-c", code, source, str(tmp_path / "python")], check=True)
+
+
+# ---------------------------------------------------------------------
 # 儀表板（#57）
 # ---------------------------------------------------------------------
 REPO = TEMPLATE.parent
@@ -345,6 +452,13 @@ def test_ci_uses_frontend_outputs(resources):
     for name in ("FrontendBucketName", "FrontendDistributionId", "FrontendUrl", "WebhookUrl"):
         assert name in outputs
         assert f"output {name}" in workflow, name
+
+
+def test_rich_menu_workflow_reads_existing_output():
+    """手動更新選單的 workflow 用 FrontendUrl 組按鈕連結；輸出改名時要一起改。"""
+    workflow = (TEMPLATE.parent / ".github" / "workflows" / "rich-menu.yml").read_text(encoding="utf-8")
+    assert "FrontendUrl" in load(str(TEMPLATE))["Outputs"]
+    assert "OutputKey=='FrontendUrl'" in workflow
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 執行 CloudFront Function")

@@ -45,6 +45,26 @@ def create_local_table(dynamodb, name: str) -> None:
     print(f"已建立本機資料表 {name}")
 
 
+def create_local_users_table(dynamodb, name: str) -> None:
+    """建立與 template.yaml 相同結構的使用者資料表（測試與本機用）。"""
+    dynamodb.create_table(
+        TableName=name,
+        BillingMode="PAY_PER_REQUEST",
+        AttributeDefinitions=[{"AttributeName": key, "AttributeType": "S"} for key in ("PK", "SK", "GSI1PK", "GSI1SK")],
+        KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+        GlobalSecondaryIndexes=[
+            {
+                "IndexName": "TagSubscriptionIndex",
+                "KeySchema": [
+                    {"AttributeName": "GSI1PK", "KeyType": "HASH"},
+                    {"AttributeName": "GSI1SK", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "KEYS_ONLY"},
+            }
+        ],
+    ).wait_until_exists()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Seed FomoLess sample events")
     parser.add_argument("--table", required=True)

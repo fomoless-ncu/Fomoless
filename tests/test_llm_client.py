@@ -18,6 +18,7 @@ from llm.activity_tagging import (
     build_tagging_input,
 )
 from llm.client import LLMClient, TokenUsage
+from llm.host_submission import HOST_SUBMISSION_PROMPT, HostExtraction, HostExtractor
 
 
 class FakeLLMClient(LLMClient):
@@ -78,3 +79,21 @@ def test_task_errors_propagate_for_caller_fallback():
     with pytest.raises(TimeoutError):
         tagger.tag(build_tagging_input(event_id="e1", title="講座"))
     assert tagger.last_usage is None
+
+
+def test_host_extractor_reads_copy():
+    expected = HostExtraction.model_construct()
+    llm = FakeLLMClient(expected)
+
+    assert HostExtractor(llm).from_copy("【職涯講座】") is expected
+    assert llm.calls[0]["instructions"] == HOST_SUBMISSION_PROMPT
+    assert "【職涯講座】" in llm.calls[0]["input"]
+
+
+def test_host_extraction_schema_is_valid_for_azure_strict_mode():
+    """Azure 結構化輸出要求每個欄位都是必填、不允許多餘欄位；SDK 在本機就會檢查。"""
+    from openai.lib._pydantic import to_strict_json_schema
+
+    schema = to_strict_json_schema(HostExtraction)
+    assert set(schema["required"]) == set(HostExtraction.model_fields)
+    assert schema["additionalProperties"] is False
