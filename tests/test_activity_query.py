@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from llm.activity_query import QUERY_PROMPT, ActivityQuery, ActivityQueryParser
 from llm.azure_client import AzureLLMClient
-from llm.factory import create_query_parser
+from llm.factory import create_query_parser, preload_llm_sdk
 from llm.gemini_client import GeminiLLMClient
 from shared.models import Mode, PassportCondition, RegistrationMethod
 
@@ -87,6 +87,32 @@ def test_factory_rejects_unknown_provider(monkeypatch):
 
     with pytest.raises(ValueError, match="AI_PROVIDER"):
         create_query_parser(Mock())
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected_module"),
+    [
+        ("azure", ".azure_client"),
+        ("gemini", ".gemini_client"),
+    ],
+)
+def test_preload_llm_sdk_imports_only_configured_provider(monkeypatch, provider, expected_module):
+    """Init 預載只匯入當下設定的供應商模組，不載入另一家 SDK。"""
+    monkeypatch.setenv("AI_PROVIDER", provider)
+    with patch("llm.factory.importlib.import_module") as import_module:
+        assert preload_llm_sdk() == provider
+
+    import_module.assert_called_once_with(expected_module, "llm")
+
+
+@pytest.mark.parametrize("provider", ["", "unknown"])
+def test_preload_llm_sdk_skips_missing_or_unknown_provider(monkeypatch, provider):
+    """未設定或不支援的供應商應略過，不在 Init 階段拋錯。"""
+    monkeypatch.setenv("AI_PROVIDER", provider)
+    with patch("llm.factory.importlib.import_module") as import_module:
+        assert preload_llm_sdk() is None
+
+    import_module.assert_not_called()
 
 
 def test_unspecified_filters_remain_unrestricted():

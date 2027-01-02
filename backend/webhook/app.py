@@ -24,6 +24,7 @@ from collections.abc import Sequence
 from functools import cache, lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
 
 import boto3  # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
+from botocore.config import Config
 from linebot.v3 import WebhookParser  # LINE SDK：驗證簽章並解析事件
 from linebot.v3.exceptions import InvalidSignatureError
 from linebot.v3.messaging import (  # LINE SDK：送出回覆訊息
@@ -42,7 +43,7 @@ from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent, U
 
 from activity_flex import PARTIAL_MATCH_NOTICE, ActivityReply, build_activity_reply, build_website_reply, match_label
 from llm.activity_query import ActivityQuery, ActivityQueryParser
-from llm.factory import create_intent_classifier, create_query_parser
+from llm.factory import create_intent_classifier, create_query_parser, preload_llm_sdk
 from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message, rule_intent
 from search import count_matched_tags, find_events_this_week, is_ongoing, search_events
 from shared.privacy import redact_contacts
@@ -52,7 +53,7 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 # 這兩個值由 template.yaml 的 Environment.Variables 傳進來，dev 和 prod 會不同
-SSM_PREFIX = os.environ.get("SSM_PREFIX", "/fomoless/dev")  # 金鑰在 Parameter Store 的路徑前綴
+SSM_PREFIX = os.environ.get("SSM_PREFIX", "/fomoless/dev").rstrip("/")  # 金鑰在 Parameter Store 的路徑前綴
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "").rstrip("/")  # 活動網頁的網址，「所有活動」卡片與海報用
 
 # LLM 無法解析時，用既有關鍵字提供接下來 7 天的活動清單。
@@ -137,9 +138,48 @@ JEV_MIN_CONFIDENCE = float(os.environ.get("JEV_MIN_CONFIDENCE") or DEFAULT_MIN_C
 # 一、讀取金鑰
 # LINE 的金鑰不寫在程式碼裡（會被 commit 到 GitHub），而是存在 AWS Parameter Store。
 # =====================================================================
+_PROVIDER_SECRETS = {
+    "azure": "azure-openai-api-key",
+    "gemini": "gemini-api-key",
+}
+# Init 階段最長只有 10 秒：SSM 設短逾時且不重試，避免偶發卡頓拖垮容器啟動或回覆時限
+_SSM_CONFIG = Config(connect_timeout=2, read_timeout=2, retries={"total_max_attempts": 1})
+
+
+def _configured_secret_names() -> tuple[str, ...]:
+    """依目前環境設定列出這個 Lambda 會用到的金鑰名稱。"""
+    names = ["line-channel-secret", "line-channel-access-token"]
+    provider = os.environ.get("AI_PROVIDER", "").strip().lower()
+    if secret_name := _PROVIDER_SECRETS.get(provider):
+        names.append(secret_name)
+    if os.environ.get("INTENT_CLASSIFIER", "").strip().lower() == "jev":
+        names.append("jev-api-key")
+    return tuple(names)
+
+
+@cache
+def _load_configured_secrets() -> dict[str, str]:
+    """一次批次從 Parameter Store 讀取尚未由環境變數提供的金鑰，減少冷啟動往返次數。
+
+    只回傳實際取得的金鑰；不存在的金鑰交由後續 get_secret() 單筆讀取與重試。
+    """
+    missing = [name for name in _configured_secret_names() if not os.environ.get(name.upper().replace("-", "_"))]
+    if not missing:
+        return {}
+    ssm = boto3.client("ssm", config=_SSM_CONFIG)
+    prefix = f"{SSM_PREFIX.rstrip('/')}/"
+    # WithDecryption=True：金鑰以 SecureString 加密儲存，讀取時要解密
+    resp = ssm.get_parameters(Names=[f"{prefix}{name}" for name in missing], WithDecryption=True)
+    return {
+        param["Name"].removeprefix(prefix): param["Value"]
+        for param in (resp.get("Parameters") or [])
+        if param.get("Name", "").startswith(prefix) and "Value" in param
+    }
+
+
 @cache
 def get_secret(name: str) -> str:
-    """讀取金鑰：本機測試時優先讀環境變數，部署到 AWS 後讀 Parameter Store。
+    """讀取金鑰：本機測試時優先讀環境變數，部署到 AWS 後批次讀取 Parameter Store。
 
     Parameter Store 名稱：{SSM_PREFIX}/line-channel-secret、{SSM_PREFIX}/line-channel-access-token
     本機環境變數名稱：  LINE_CHANNEL_SECRET、LINE_CHANNEL_ACCESS_TOKEN（寫在 env.json）
@@ -147,10 +187,29 @@ def get_secret(name: str) -> str:
     env_name = name.upper().replace("-", "_")  # line-channel-secret → LINE_CHANNEL_SECRET
     if os.environ.get(env_name):
         return os.environ[env_name]
-    ssm = boto3.client("ssm")
+    if name in _configured_secret_names():
+        batch = _load_configured_secrets()
+        if name in batch:
+            return batch[name]
+    ssm = boto3.client("ssm", config=_SSM_CONFIG)
     # WithDecryption=True：金鑰以 SecureString 加密儲存，讀取時要解密
-    resp = ssm.get_parameter(Name=f"{SSM_PREFIX}/{name}", WithDecryption=True)
+    resp = ssm.get_parameter(Name=f"{SSM_PREFIX.rstrip('/')}/{name}", WithDecryption=True)
     return resp["Parameter"]["Value"]
+
+
+def warmup_on_init() -> None:
+    """Lambda 冷啟動 Init 階段預熱：預載目前啟用的 AI SDK 並批次預取 SSM 金鑰。
+
+    失敗只記錯誤類型，不阻擋容器啟動；實際收到請求時會自動重試或退回規則／備援。
+    """
+    try:
+        preload_llm_sdk()
+    except Exception as error:
+        logger.warning("SDK preload failed: %s", type(error).__name__)
+    try:
+        _load_configured_secrets()
+    except Exception as error:
+        logger.warning("Secret preload failed: %s", type(error).__name__)
 
 
 @cache
@@ -425,3 +484,8 @@ def handler(event, context):
 
     # 4. 告訴 LINE「收到了」
     return _response(200, json.dumps({"ok": True}))
+
+
+# 僅在 AWS Lambda Init 階段預熱（利用 Init CPU burst），本機匯入與單元測試不觸發
+if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+    warmup_on_init()
