@@ -6,9 +6,9 @@
 <title>我的標籤｜FomoLess</title>
 <!--
   FE-1（#23）訂閱標籤頁：純 HTML/CSS/JS，不需要建置工具。
-  目前用假資料（tags.js）＋ localStorage，不連 API。
-  之後接 LIFF：載入 https://static.line-scdn.net/liff/edge/2/sdk.js，liff.init() 後用 liff.getProfile() 拿 userId，
-  儲存改成呼叫 DB-5（#22）的訂閱 API。
+  用 LINE 登入後（../line.js），設定存在伺服器（#136，GET／PUT /me/subscriptions），換手機也看得到。
+  本機預覽沒有 /config.js，不能登入，只存在這個瀏覽器。
+  不管哪種情況都會存一份在 localStorage：活動頁靠它把訂閱的標籤上色。
 -->
 <style>
   :root{
@@ -54,11 +54,22 @@
   .avatar{width:56px;height:56px;border-radius:50%;background:var(--bg);border:1px solid var(--line);display:grid;place-items:center;color:var(--muted);font-size:18px}
   .prof .n{font-weight:700;font-size:16px}
   .prof .s{font-size:12px;color:var(--muted);margin-top:2px}
-  .stats{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:12px;overflow:hidden}
-  .stats>div{padding:12px 8px;display:flex;flex-direction:column;gap:2px;text-align:center}
-  .stats>div+div{border-left:1px solid var(--line)}
-  .stats b{font-size:18px}
-  .stats span{font-size:12px;color:var(--muted);white-space:nowrap}
+  .prof{min-height:56px}
+  .prof .who{flex:1;min-width:0}
+  .prof .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .avatar{flex:none;overflow:hidden}
+  .avatar img{width:100%;height:100%;object-fit:cover}
+  .avatar svg{width:26px;height:26px}
+  .btn.login{flex:none;font-size:14px;padding:10px 14px}
+  .push{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer}
+  .push[hidden]{display:none}
+  .push>span{flex:1;font-size:14px;font-weight:500}
+  .push small{display:block;font-size:12px;font-weight:400;color:var(--muted);margin-top:2px}
+  .push input{appearance:none;flex:none;margin:0;width:44px;height:26px;border-radius:999px;background:var(--dot);position:relative;cursor:pointer;transition:background .15s}
+  .push input::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:var(--card);transition:transform .15s}
+  .push input:checked{background:var(--text)}
+  .push input:checked::after{transform:translateX(18px)}
+  .push input:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
   #sections{display:flex;flex-direction:column;gap:26px}
   section{display:flex;flex-direction:column;gap:12px}
   section>h2{font-size:15px;margin:0;display:flex;justify-content:space-between;align-items:baseline}
@@ -87,8 +98,6 @@
   .btn.primary{flex:1;background:var(--text);color:#fff;border:1px solid var(--text)}
   .btn:disabled{opacity:.4;cursor:default}
   .btn.primary:disabled{opacity:1}  /* 已儲存：跟 Figma 一樣維持深色 */
-  details{font-size:12px;color:var(--muted)}
-  details pre{background:var(--bg);padding:10px;border-radius:8px;white-space:pre-wrap;word-break:break-all;color:var(--text)}
   .toast{position:fixed;left:50%;bottom:96px;transform:translate(-50%,20px);opacity:0;pointer-events:none;
     background:var(--text);color:#fff;border-radius:12px;padding:12px 16px;font-size:14px;width:calc(min(100vw, 480px) - 32px);text-align:center;
     transition:opacity .2s,transform .2s;box-shadow:0 6px 20px rgba(0,0,0,.15)}
@@ -102,9 +111,9 @@
   .ib:focus-visible{outline:2px solid var(--muted)}
   header.top .theme{margin-left:4px}
   @media (max-width:370px){.ib{width:34px}}
-  @media (prefers-reduced-motion:reduce){.toast{transition:none}}
+  @media (prefers-reduced-motion:reduce){.toast,.push input,.push input::after{transition:none}}
   /* 電腦（760px 以上）：寬版，照 Figma「電腦｜訂閱標籤 v1」
-     頭像＋統計一排；學習護照佔整排（2×2）；下面 職涯成長｜娛樂與其他、社團｜福利；按鈕靠右 */
+     頭像＋推播開關一排；學習護照佔整排（2×2）；下面 職涯成長｜娛樂與其他、社團｜福利；按鈕靠右 */
   @media (min-width:760px){
     body{background:var(--card)}
     .app{max-width:none}
@@ -113,13 +122,13 @@
       display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:28px 40px;align-items:center}
     main>*{grid-column:1/-1}
     main>.prof{grid-column:1}
-    main>.stats{grid-column:2}
+    main>.push{grid-column:2}
     #sections{display:grid;grid-template-columns:1fr 1fr;gap:32px 48px;align-items:start}
     .sec-credit_hours{grid-column:1/-1}
     .sec-credit_hours .groups{display:grid;grid-template-columns:1fr 1fr;gap:12px 48px;align-items:start}
     .sec-career{order:2}.sec-entertainment_other{order:3}.sec-club{order:4}.sec-free_perks{order:5}
     .bar>div{max-width:1120px;justify-content:flex-end;padding-inline:32px}
-    .btn.primary{flex:0 0 220px}
+    .bar .btn.primary{flex:0 0 220px}
     .toast{width:420px}
   }
 </style>
@@ -134,23 +143,19 @@
     </nav>
     <button class="theme" id="theme" type="button" aria-label="切換深色／淺色模式"></button></div>
   </header>
-  <!-- 頭像、名字之後用 liff.getProfile()；「可報名的相符活動」「相符活動時數」是假資料 -->
   <main>
-    <div class="prof"><div class="avatar">J</div><div><div class="n">Jen</div><div class="s">已連結 LINE</div></div></div>
-    <div class="stats">
-      <div><b id="st-tags">0</b><span>追蹤標籤</span></div>
-      <div><b>2</b><span>可報名的相符活動</span></div>
-      <div><b>18</b><span>相符活動時數</span></div>
+    <div class="prof">
+      <div class="avatar" id="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c1.2-3.6 4-5.5 7-5.5s5.8 1.9 7 5.5"/></svg></div>
+      <div class="who"><div class="n" id="name">載入中</div><div class="s" id="state">正在讀取你的設定</div></div>
+      <button class="btn primary login" id="login" type="button" hidden>用 LINE 登入</button>
     </div>
+    <label class="push" id="pushBox" hidden><span>活動推播<small>關掉後標籤會保留，只是不再推播</small></span>
+      <input type="checkbox" role="switch" id="push" checked></label>
     <div>
       <h1>我的標籤</h1>
       <p class="sub">勾選你有興趣的標籤，有相符的活動會推播給你。</p>
     </div>
     <div id="sections"></div>
-    <details>
-      <summary>這次會存成（給 DB-5 #22 參考）</summary>
-      <pre id="preview"></pre>
-    </details>
   </main>
   <div class="bar"><div>
     <button class="btn ghost" id="clear" type="button">清除</button>
@@ -159,10 +164,12 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
 <script src="tags.js"></script>
+<script src="/config.js"></script>
+<script src="../line.js"></script>
 <script>
 (function(){
   const SECTIONS = window.FOMO_TAG_SECTIONS;
-  const STORE_KEY = "fomoless-subscription";   // 假資料：之後改成 DB-5 的 API
+  const STORE_KEY = "fomoless-subscription";
 
   // 每顆按鈕存的值：兩區都有的活動形式（講座、工作坊、競賽）要加區塊，例如「職涯成長:講座」；
   // 只在一區出現的形式（說明會、參訪…）和其他標籤都直接存名稱
@@ -172,7 +179,11 @@
 
   let saved = [];
   try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || "[]"); } catch (e) {}
+  if (!Array.isArray(saved)) saved = [];
   let picked = new Set(saved);
+  let savedPush = true;
+  let signedIn = false;
+  let busy = true;   // 讀到伺服器的設定之前不能存，不然會把別台裝置存的蓋掉
 
   const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
   const $ = s => document.querySelector(s);
@@ -197,13 +208,10 @@
     }).join("");
 
     const list = [...picked];
-    // 統計只算已儲存的標籤
-    $("#st-tags").textContent = saved.length;
-    $("#preview").textContent = JSON.stringify(list, null, 1);
-    const dirty = list.length !== saved.length || list.some(v => !saved.includes(v));
-    $("#save").disabled = !dirty;
-    $("#save").textContent = dirty ? `儲存（${list.length}）` : "已儲存";
-    $("#clear").disabled = list.length === 0;
+    const dirty = list.length !== saved.length || list.some(v => !saved.includes(v)) || $("#push").checked !== savedPush;
+    $("#save").disabled = busy || !dirty;
+    $("#save").textContent = busy ? "請稍候" : dirty ? `儲存（${list.length}）` : "已儲存";
+    $("#clear").disabled = busy || list.length === 0;
   }
 
   $("#sections").addEventListener("click", e => {
@@ -227,12 +235,78 @@
   }
 
   $("#clear").addEventListener("click", () => { picked = new Set(); render(); toast("已清除，按「儲存」後生效"); });
-  $("#save").addEventListener("click", () => {
-    saved = [...picked];
+  $("#push").addEventListener("change", render);
+
+  function remember(tags, push){
+    saved = [...tags]; savedPush = push;
     try { localStorage.setItem(STORE_KEY, JSON.stringify(saved)); } catch (e) {}
+  }
+
+  $("#save").addEventListener("click", async () => {
+    const tags = [...picked], push = $("#push").checked;
+    if (signedIn){
+      busy = true; render();
+      try { await FOMO_LINE.request("PUT", "/me/subscriptions", { subscriptions: tags, notifications_enabled: push }); }
+      catch (e) { fail(e); return; }
+      finally { busy = false; render(); }
+    }
+    remember(tags, push);
     render();
-    toast(saved.length ? `已儲存 ${saved.length} 個標籤，有相符的活動會推播給你` : "已取消所有訂閱，不會再收到推播");
+    toast(!signedIn ? "已存在這個瀏覽器，登入 LINE 才會收到推播"
+      : !tags.length ? "已取消所有訂閱，不會再收到推播"
+      : push ? `已儲存 ${tags.length} 個標籤，有相符的活動會推播給你` : `已儲存 ${tags.length} 個標籤，推播已關閉`);
   });
+
+  // ---- LINE 登入與讀取設定 ----
+  const who = (name, state) => { $("#name").textContent = name; $("#state").textContent = state; };
+
+  function fail(err){
+    if (err.status === 401){
+      signedIn = false;
+      const inLine = window.liff && liff.isInClient();
+      who("登入已過期", inLine ? "請關掉這一頁再重新打開" : "請重新登入，才能儲存設定");
+      $("#login").hidden = inLine;
+    }
+    toast(err.status ? err.message : "連線失敗，請檢查網路後再試");
+  }
+
+  async function connect(){
+    const s = await FOMO_LINE.start();
+    if (s.status === "guest"){
+      who("還沒登入", "登入後，換手機也看得到你的訂閱");
+      $("#login").hidden = false;
+    } else if (s.status !== "in"){
+      who("未連結 LINE", s.status === "off" ? "本機預覽，設定只存在這個瀏覽器" : "暫時無法登入，設定只存在這個瀏覽器");
+    } else {
+      who(s.name || "LINE 使用者", "已連結 LINE");
+      if (s.picture){
+        const img = new Image();
+        img.alt = "";
+        img.onload = () => $("#avatar").replaceChildren(img);
+        img.src = s.picture;
+      }
+      try {
+        const mine = await FOMO_LINE.request("GET", "/me/subscriptions");
+        signedIn = true;
+        $("#pushBox").hidden = false;
+        $("#push").checked = mine.notifications_enabled;
+        if (mine.registered){
+          remember(mine.subscriptions, mine.notifications_enabled);
+          picked = new Set(saved);
+        } else {
+          saved = [];   // 第一次登入：保留之前在這個瀏覽器選的標籤，按「儲存」就會存進帳號
+        }
+      } catch (e) {
+        fail(e);
+        if (e.status !== 401) who(s.name || "LINE 使用者", "讀不到你的設定，請重新整理");
+        $("#save").textContent = "無法儲存";
+        return;   // 讀不到就不開放儲存，避免蓋掉別台裝置存的
+      }
+    }
+    busy = false;
+    render();
+  }
+  $("#login").addEventListener("click", () => FOMO_LINE.login());
 
   // 日夜模式：沒選過就跟手機系統；選過就記住
   const THEME_KEY = "fomoless-theme";
@@ -256,6 +330,7 @@
   });
 
   render();
+  connect();
 })();
 </script>
 </body>

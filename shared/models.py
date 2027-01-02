@@ -180,6 +180,12 @@ TAG_CATALOG: dict[str, Category] = {
     "服務性": Category.CLUB,
 }
 
+# 訂閱可以存的值（#26 規則 3）：兩區都有的活動形式要連區塊一起記，其他標籤直接用名稱
+SHARED_FORMATS: tuple[str, ...] = ("講座", "工作坊", "競賽")
+VALID_SUBSCRIPTION_KEYS: frozenset[str] = frozenset(TAG_CATALOG) - frozenset(SHARED_FORMATS) | {
+    f"{section}:{name}" for section in ("職涯成長", "娛樂與其他") for name in SHARED_FORMATS
+}
+
 
 # ---------------------------------------------------------------------------
 # 子模型
