@@ -21,7 +21,8 @@
 | `events/` | 找活動、搜尋、行事曆、活動詳細頁（照 Figma 學生端） | — | 部署後讀活動 API；本機讀假資料 |
 | `host-submission/` | 主辦方投稿表單（貼文案 → AI 預填 → 檢查 → 存草稿 → 送出審核；海報選填，只當活動圖片） | #49 LB-7 | 部署後呼叫投稿 API（[docs/host-submission.md](../docs/host-submission.md)）；本機用假資料，不會送出；電腦寬版、手機直立 |
 | `submit/` | 轉到 `host-submission/`；LINE rich menu「刊登活動」連的是這個網址 | #49 LB-7 | — |
-| `host-guide/`、`career-fair/`、`faq/`、`feedback/`、`guide/` | 「即將推出」預留頁，給 LINE rich menu 的按鈕連（見 `docs/rich-menu.md`） | — | 功能做好後直接換掉 `index.html`，網址不變 |
+| `host-guide/` | 刊登教學：準備資料、投稿步驟、審核流程、常見問題 | — | 靜態頁；投稿流程有改要一起改 |
+| `career-fair/`、`faq/`、`feedback/`、`guide/` | 「即將推出」預留頁，給 LINE rich menu 的按鈕連（見 `docs/rich-menu.md`） | — | 功能做好後直接換掉 `index.html`，網址不變 |
 
 ### `events/` 活動頁
 
