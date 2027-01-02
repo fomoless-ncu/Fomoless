@@ -7,7 +7,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 
 import boto3
-from boto3.dynamodb.conditions import Attr, Key
 
 from llm.activity_query import ActivityQuery
 from shared.models import TAG_CATALOG, Category
@@ -30,8 +29,11 @@ def _query_month(table, month: str, low: str, high: str) -> list[dict]:
     request = {
         "IndexName": "month-start_at-index",
         # 月份相同，且開始時間介於起訖之間（時間是 +08:00 格式的字串，可直接比大小）
-        "KeyConditionExpression": Key("month").eq(month) & Key("start_at").between(low, high),
-        "FilterExpression": Attr("status").eq("published"),  # 草稿不給學生看
+        # 條件用字串寫：Key／Attr 物件由共用的轉換器處理，多個執行緒同時查會互相弄亂
+        "KeyConditionExpression": "#month = :month AND start_at BETWEEN :low AND :high",
+        "FilterExpression": "#status = :published",  # 草稿不給學生看
+        "ExpressionAttributeNames": {"#month": "month", "#status": "status"},
+        "ExpressionAttributeValues": {":month": month, ":low": low, ":high": high, ":published": "published"},
     }
     items: list[dict] = []
     # 一次最多回 1 MB，30 天的範圍可能分好幾頁，要接著讀完

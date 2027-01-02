@@ -152,8 +152,9 @@ def test_signed_lambda_query(local_services, monkeypatch, provider, encoded):
         local_services["next_monday"],
         local_services["next_monday"] + timedelta(days=7),
     )
-    expression = local_services["table"].query.call_args.kwargs["FilterExpression"]
-    assert expression.get_expression()["values"][1] == "published"
+    query = local_services["table"].query.call_args.kwargs
+    assert query["FilterExpression"] == "#status = :published"
+    assert query["ExpressionAttributeValues"][":published"] == "published"
     print(f"\n供應商 {provider}，base64={encoded}，HTTP {response['statusCode']}\n{text}")
 
 

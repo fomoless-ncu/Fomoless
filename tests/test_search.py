@@ -275,8 +275,7 @@ def test_upcoming_queries_30_days_across_months_and_all_pages(monkeypatch):
     now = datetime(2026, 12, 20, 4, 0, tzinfo=UTC)  # 12/20～1/18
 
     def fake_query(**kwargs):
-        condition = kwargs["KeyConditionExpression"].get_expression()
-        month = condition["values"][0].get_expression()["values"][1]
+        month = kwargs["ExpressionAttributeValues"][":month"]
         if month == "2026-12":
             if kwargs.get("ExclusiveStartKey") == {"k": 1}:
                 return {"Items": [{"title": "十二月第二頁", "start_at": "2026-12-22T10:00:00+08:00"}]}
@@ -302,9 +301,11 @@ def test_upcoming_queries_30_days_across_months_and_all_pages(monkeypatch):
     assert any(call.kwargs.get("ExclusiveStartKey") == {"k": 1} for call in calls)
     # 每個月份查詢的上界都應是第 30 天的最後一秒
     for call in calls:
-        condition = call.kwargs["KeyConditionExpression"].get_expression()
-        low, high = condition["values"][1].get_expression()["values"][1:]
-        assert (low, high) == ("2026-12-20T00:00:00+08:00", "2027-01-18T23:59:59+08:00")
+        # 各月同時查詢，條件不能用 boto3 的 Key／Attr 物件（轉換器是共用的，會互相弄亂）
+        assert isinstance(call.kwargs["KeyConditionExpression"], str)
+        assert isinstance(call.kwargs["FilterExpression"], str)
+        values = call.kwargs["ExpressionAttributeValues"]
+        assert (values[":low"], values[":high"]) == ("2026-12-20T00:00:00+08:00", "2027-01-18T23:59:59+08:00")
 
 
 def test_multi_month_queries_run_in_parallel_and_propagate_errors(monkeypatch):
@@ -318,8 +319,7 @@ def test_multi_month_queries_run_in_parallel_and_propagate_errors(monkeypatch):
     barrier = threading.Barrier(2, timeout=2.0)
 
     def concurrent_query(**kwargs):
-        condition = kwargs["KeyConditionExpression"].get_expression()
-        month = condition["values"][0].get_expression()["values"][1]
+        month = kwargs["ExpressionAttributeValues"][":month"]
         # 兩個月份必須同時進場才能通過 barrier；若退回串行會逾時拋 BrokenBarrierError
         barrier.wait()
         if month == "2026-12":
@@ -337,8 +337,7 @@ def test_multi_month_queries_run_in_parallel_and_propagate_errors(monkeypatch):
 
     # 其中一個月份失敗時，例外不得被吞掉
     def failing_query(**kwargs):
-        condition = kwargs["KeyConditionExpression"].get_expression()
-        month = condition["values"][0].get_expression()["values"][1]
+        month = kwargs["ExpressionAttributeValues"][":month"]
         if month == "2027-01":
             raise RuntimeError("month query failed")
         return {"Items": []}
