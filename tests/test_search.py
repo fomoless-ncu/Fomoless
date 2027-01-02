@@ -273,12 +273,23 @@ def test_upcoming_queries_30_days_across_months_and_all_pages(monkeypatch):
     import search
 
     now = datetime(2026, 12, 20, 4, 0, tzinfo=UTC)  # 12/20～1/18
+
+    def fake_query(**kwargs):
+        condition = kwargs["KeyConditionExpression"].get_expression()
+        month = condition["values"][0].get_expression()["values"][1]
+        if month == "2026-12":
+            if kwargs.get("ExclusiveStartKey") == {"k": 1}:
+                return {"Items": [{"title": "十二月第二頁", "start_at": "2026-12-22T10:00:00+08:00"}]}
+            return {
+                "Items": [{"title": "十二月第一頁", "start_at": "2026-12-21T10:00:00+08:00"}],
+                "LastEvaluatedKey": {"k": 1},
+            }
+        if month == "2027-01":
+            return {"Items": [{"title": "一月", "start_at": "2027-01-18T10:00:00+08:00"}]}
+        raise AssertionError(f"未預期的月份：{month}")
+
     table = Mock()
-    table.query.side_effect = [
-        {"Items": [{"title": "十二月第一頁", "start_at": "2026-12-21T10:00:00+08:00"}], "LastEvaluatedKey": {"k": 1}},
-        {"Items": [{"title": "十二月第二頁", "start_at": "2026-12-22T10:00:00+08:00"}]},
-        {"Items": [{"title": "一月", "start_at": "2027-01-18T10:00:00+08:00"}]},
-    ]
+    table.query.side_effect = fake_query
     monkeypatch.setattr(search, "EVENTS_TABLE", "test-events")
     monkeypatch.setattr(search, "ONGOING_DAYS", 0)
     monkeypatch.setattr(search.boto3, "resource", lambda *_: Mock(Table=lambda name: table))
@@ -288,11 +299,53 @@ def test_upcoming_queries_30_days_across_months_and_all_pages(monkeypatch):
     assert [e["title"] for e in events] == ["十二月第一頁", "十二月第二頁", "一月"]
     calls = table.query.call_args_list
     assert len(calls) == 3
-    assert calls[1].kwargs["ExclusiveStartKey"] == {"k": 1}
-    # 上界是第 30 天的最後一秒
-    condition = calls[2].kwargs["KeyConditionExpression"].get_expression()
-    low, high = condition["values"][1].get_expression()["values"][1:]
-    assert (low, high) == ("2026-12-20T00:00:00+08:00", "2027-01-18T23:59:59+08:00")
+    assert any(call.kwargs.get("ExclusiveStartKey") == {"k": 1} for call in calls)
+    # 每個月份查詢的上界都應是第 30 天的最後一秒
+    for call in calls:
+        condition = call.kwargs["KeyConditionExpression"].get_expression()
+        low, high = condition["values"][1].get_expression()["values"][1:]
+        assert (low, high) == ("2026-12-20T00:00:00+08:00", "2027-01-18T23:59:59+08:00")
+
+
+def test_multi_month_queries_run_in_parallel_and_propagate_errors(monkeypatch):
+    """跨月查詢會並行執行，且任一月份查詢失敗時會如實往外拋出例外。"""
+    import threading
+    from unittest.mock import Mock
+
+    import search
+
+    now = datetime(2026, 12, 20, 4, 0, tzinfo=UTC)  # 跨 2026-12 與 2027-01 兩個月
+    barrier = threading.Barrier(2, timeout=2.0)
+
+    def concurrent_query(**kwargs):
+        condition = kwargs["KeyConditionExpression"].get_expression()
+        month = condition["values"][0].get_expression()["values"][1]
+        # 兩個月份必須同時進場才能通過 barrier；若退回串行會逾時拋 BrokenBarrierError
+        barrier.wait()
+        if month == "2026-12":
+            return {"Items": [{"title": "十二月活動", "start_at": "2026-12-21T10:00:00+08:00"}]}
+        return {"Items": [{"title": "一月活動", "start_at": "2027-01-05T10:00:00+08:00"}]}
+
+    table = Mock()
+    table.query.side_effect = concurrent_query
+    monkeypatch.setattr(search, "EVENTS_TABLE", "test-events")
+    monkeypatch.setattr(search, "ONGOING_DAYS", 0)
+    monkeypatch.setattr(search.boto3, "resource", lambda *_: Mock(Table=lambda name: table))
+
+    events = search.find_events_this_week(now, period="upcoming")
+    assert [e["title"] for e in events] == ["十二月活動", "一月活動"]
+
+    # 其中一個月份失敗時，例外不得被吞掉
+    def failing_query(**kwargs):
+        condition = kwargs["KeyConditionExpression"].get_expression()
+        month = condition["values"][0].get_expression()["values"][1]
+        if month == "2027-01":
+            raise RuntimeError("month query failed")
+        return {"Items": []}
+
+    table.query.side_effect = failing_query
+    with pytest.raises(RuntimeError, match="month query failed"):
+        search.find_events_this_week(now, period="upcoming")
 
 
 def test_ongoing_events_are_listed_last_until_they_end(monkeypatch):

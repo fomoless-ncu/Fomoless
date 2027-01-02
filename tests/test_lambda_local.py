@@ -902,3 +902,107 @@ def test_loading_animation_failure_does_not_block_reply(local_services, caplog):
     assert "文學院講座" in reply_text(local_services)
     assert "RuntimeError" in caplog.text
     assert USER_ID not in caplog.text
+
+
+def test_loading_animation_runs_in_parallel_with_llm_and_finishes_before_reply(local_services):
+    """載入動畫與 LLM 解析並行執行，但一定在送出回覆之前結束。"""
+    import threading
+
+    loading_started = threading.Event()
+    llm_started = threading.Event()
+    loading_finished = threading.Event()
+    original_response = local_services["gemini_client"].models.generate_content.return_value
+
+    def slow_loading(*args, **kwargs):
+        loading_started.set()
+        # 確認在 loading 尚未返回時，LLM 就已經開始執行（代表兩者並行）
+        assert llm_started.wait(timeout=2.0), "LLM 沒有與載入動畫並行執行"
+        loading_finished.set()
+
+    def slow_llm(*args, **kwargs):
+        assert loading_started.wait(timeout=2.0), "載入動畫未啟動"
+        llm_started.set()
+        return original_response
+
+    def check_reply(*args, **kwargs):
+        assert loading_finished.is_set(), "回覆送出前載入動畫尚未結束"
+
+    local_services["messaging"].return_value.show_loading_animation.side_effect = slow_loading
+    local_services["gemini_client"].models.generate_content.side_effect = slow_llm
+    local_services["messaging"].return_value.reply_message.side_effect = check_reply
+
+    assert app.handler(signed_event(AI_QUESTION), None)["statusCode"] == 200
+    assert line_calls(local_services) == ["show_loading_animation", "reply_message"]
+
+
+def test_loading_animation_finishes_before_jev_unrelated_reply(local_services, monkeypatch):
+    """即使 Jev 提早判定為無關請求，也會等背景載入動畫完成後再送回覆。"""
+    import threading
+
+    loading_finished = threading.Event()
+
+    def slow_loading(*args, **kwargs):
+        loading_finished.set()
+
+    def check_reply(*args, **kwargs):
+        assert loading_finished.is_set()
+
+    monkeypatch.setattr(app, "get_intent_classifier", lambda: StubClassifier(intent="unrelated"))
+    local_services["messaging"].return_value.show_loading_animation.side_effect = slow_loading
+    local_services["messaging"].return_value.reply_message.side_effect = check_reply
+
+    assert app.handler(signed_event("幫我寫作業"), None)["statusCode"] == 200
+    assert line_calls(local_services) == ["show_loading_animation", "reply_message"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_path"),
+    [
+        ("本週活動", "fixed"),
+        ("試試這樣問", "instant"),
+        ("你好", "route"),
+        (AI_QUESTION, "ai"),
+    ],
+)
+def test_webhook_timing_log_records_stage_durations_without_pii(local_services, caplog, text, expected_path):
+    """每則文字訊息都記錄各階段毫秒數，且不記錄使用者原文或 userId。"""
+    import logging
+    import re
+
+    with caplog.at_level(logging.INFO):
+        assert app.handler(signed_event(text), None)["statusCode"] == 200
+
+    timing_logs = [record.getMessage() for record in caplog.records if "Webhook timing:" in record.getMessage()]
+    assert len(timing_logs) == 1
+    log_line = timing_logs[0]
+    assert f"path={expected_path} " in log_line
+    for metric in (
+        "verify_ms",
+        "route_ms",
+        "llm_ms",
+        "search_ms",
+        "loading_ms",
+        "loading_wait_ms",
+        "reply_ms",
+        "total_ms",
+    ):
+        assert re.search(rf"\b{metric}=\d+\b", log_line), f"缺少 {metric}：{log_line}"
+    assert text not in caplog.text
+    assert USER_ID not in caplog.text
+
+
+def test_webhook_timing_log_marks_fallback_on_ai_failure(local_services, caplog):
+    """LLM 解析失敗走備援時，仍記錄耗時且不洩漏錯誤細節或使用者原文。"""
+    import logging
+
+    secret_query = "下週有神秘機密關鍵字的活動嗎 0912-345-678"
+    local_services["gemini_client"].models.generate_content.side_effect = TimeoutError(f"boom {secret_query}")
+
+    with caplog.at_level(logging.INFO):
+        assert app.handler(signed_event(secret_query), None)["statusCode"] == 200
+
+    timing_logs = [record.getMessage() for record in caplog.records if "Webhook timing:" in record.getMessage()]
+    assert len(timing_logs) == 1
+    assert "path=fallback " in timing_logs[0]
+    assert "神秘機密關鍵字" not in caplog.text
+    assert "0912-345-678" not in caplog.text

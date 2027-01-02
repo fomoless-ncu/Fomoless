@@ -3,6 +3,7 @@
 import os
 import re
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 
 import boto3
@@ -18,9 +19,29 @@ EVENTS_TABLE = os.environ.get("EVENTS_TABLE", "")
 UPCOMING_DAYS = 30  # period=upcoming：從今天起算的天數
 ONGOING_DAYS = 120  # 往前找幾天內開始、還沒結束的活動（例如展期三個月的書展）
 NEW_LISTING_DAYS = 7  # newly_listed：FomoLess 第一次收錄在幾天內算新上架
+MAX_QUERY_WORKERS = 8  # 跨月並行查詢上限（留在 botocore 預設連線池大小 10 以內）
 
 # 報名狀態是這些值時，不管報名時間都不算開放報名（值同 shared.models.RegistrationStatus）
 CLOSED_REGISTRATION_STATUSES = ("closed", "full", "not_started")
+
+
+def _query_month(table, month: str, low: str, high: str) -> list[dict]:
+    """查詢單一月份的已發布場次，並處理 DynamoDB 分頁（LastEvaluatedKey）。"""
+    request = {
+        "IndexName": "month-start_at-index",
+        # 月份相同，且開始時間介於起訖之間（時間是 +08:00 格式的字串，可直接比大小）
+        "KeyConditionExpression": Key("month").eq(month) & Key("start_at").between(low, high),
+        "FilterExpression": Attr("status").eq("published"),  # 草稿不給學生看
+    }
+    items: list[dict] = []
+    # 一次最多回 1 MB，30 天的範圍可能分好幾頁，要接著讀完
+    while True:
+        resp = table.query(**request)
+        items.extend(resp.get("Items", []))
+        if not resp.get("LastEvaluatedKey"):
+            break
+        request["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
+    return items
 
 
 def find_events_this_week(
@@ -53,21 +74,14 @@ def find_events_this_week(
     since = start - timedelta(days=ONGOING_DAYS)
     low, high = query_bounds(since, end)  # BETWEEN 兩端都包含，上界取最後一天 23:59:59
     table = boto3.resource("dynamodb").Table(EVENTS_TABLE)
-    items: list[dict] = []
-    for month in months_between(since, end):
-        request = {
-            "IndexName": "month-start_at-index",
-            # 月份相同，且開始時間介於起訖之間（時間是 +08:00 格式的字串，可直接比大小）
-            "KeyConditionExpression": Key("month").eq(month) & Key("start_at").between(low, high),
-            "FilterExpression": Attr("status").eq("published"),  # 草稿不給學生看
-        }
-        # 一次最多回 1 MB，30 天的範圍可能分好幾頁，要接著讀完
-        while True:
-            resp = table.query(**request)
-            items.extend(resp.get("Items", []))
-            if not resp.get("LastEvaluatedKey"):
-                break
-            request["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
+    months = months_between(since, end)
+    if len(months) <= 1:
+        items = _query_month(table, months[0], low, high) if months else []
+    else:
+        # 往前多查 ONGOING_DAYS 天通常跨 5～6 個月，並行查詢減少串行等待
+        with ThreadPoolExecutor(max_workers=min(len(months), MAX_QUERY_WORKERS)) as executor:
+            futures = [executor.submit(_query_month, table, month, low, high) for month in months]
+            items = [item for future in futures for item in future.result()]
     first = start.isoformat()
 
     def started_earlier(event: dict) -> bool:
