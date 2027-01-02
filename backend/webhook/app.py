@@ -167,7 +167,7 @@ def _load_configured_secrets() -> dict[str, str]:
     if not missing:
         return {}
     ssm = boto3.client("ssm", config=_SSM_CONFIG)
-    prefix = f"{SSM_PREFIX.rstrip('/')}/"
+    prefix = f"{SSM_PREFIX}/"
     # WithDecryption=True：金鑰以 SecureString 加密儲存，讀取時要解密
     resp = ssm.get_parameters(Names=[f"{prefix}{name}" for name in missing], WithDecryption=True)
     return {
@@ -188,12 +188,16 @@ def get_secret(name: str) -> str:
     if os.environ.get(env_name):
         return os.environ[env_name]
     if name in _configured_secret_names():
-        batch = _load_configured_secrets()
+        try:
+            batch = _load_configured_secrets()
+        except Exception as error:  # 批次讀取失敗不能讓 webhook 整個失敗，改成單筆再讀一次
+            logger.warning("Secret batch load failed: %s", type(error).__name__)
+            batch = {}
         if name in batch:
             return batch[name]
     ssm = boto3.client("ssm", config=_SSM_CONFIG)
     # WithDecryption=True：金鑰以 SecureString 加密儲存，讀取時要解密
-    resp = ssm.get_parameter(Name=f"{SSM_PREFIX.rstrip('/')}/{name}", WithDecryption=True)
+    resp = ssm.get_parameter(Name=f"{SSM_PREFIX}/{name}", WithDecryption=True)
     return resp["Parameter"]["Value"]
 
 

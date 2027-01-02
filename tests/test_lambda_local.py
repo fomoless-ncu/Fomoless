@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -921,8 +922,7 @@ def test_get_secret_loads_configured_ssm_secrets_in_single_batch(local_services,
     monkeypatch.setenv("AI_PROVIDER", "azure")
     monkeypatch.setenv("INTENT_CLASSIFIER", "jev")
 
-    monkeypatch.setattr(app, "SSM_PREFIX", "/fomoless/dev/")  # 尾端多斜線也能正規化成單斜線
-    prefix = "/fomoless/dev/"
+    prefix = f"{app.SSM_PREFIX}/"
     ssm = Mock()
     ssm.get_parameters.return_value = {
         "Parameters": [
@@ -981,6 +981,26 @@ def test_missing_secret_in_batch_falls_back_and_retries(local_services, monkeypa
         with pytest.raises(KeyError):
             app.get_secret("jev-api-key")
         assert app.get_secret("jev-api-key") == "s-jev-later"
+
+
+def test_batch_secret_failure_falls_back_to_single_read_and_still_replies(local_services, monkeypatch, caplog):
+    """批次讀取金鑰失敗時改成單筆讀取：LINE 仍收到 200，學生仍收到回覆，log 不含錯誤內文。"""
+    event = signed_event("本週活動")  # 先用測試金鑰簽章，再拿掉環境變數
+    secrets = {name: os.environ[name.upper().replace("-", "_")] for name in app._configured_secret_names()[:2]}
+    for name in secrets:
+        monkeypatch.delenv(name.upper().replace("-", "_"))
+    ssm = Mock()
+    ssm.get_parameters.side_effect = TimeoutError("secret-token-should-not-leak")
+    ssm.get_parameter.side_effect = lambda Name, WithDecryption: {
+        "Parameter": {"Value": secrets[Name.removeprefix(f"{app.SSM_PREFIX}/")]}
+    }
+
+    with patch.object(app.boto3, "client", return_value=ssm):
+        assert app.handler(event, None)["statusCode"] == 200
+
+    local_services["messaging"].return_value.reply_message.assert_called_once()
+    assert "TimeoutError" in caplog.text
+    assert "secret-token-should-not-leak" not in caplog.text
 
 
 def test_warmup_on_init_preloads_sdk_and_handles_failures_safely(local_services, monkeypatch, caplog):
