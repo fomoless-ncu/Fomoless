@@ -20,7 +20,10 @@ import json
 import logging  # 寫日誌，可用 `sam logs` 或 CloudWatch 查看
 import os  # 讀取環境變數（template.yaml 裡設定的 EVENTS_TABLE 等）
 import re
+import threading
+import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from functools import cache, lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
 
 import boto3  # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
@@ -131,6 +134,25 @@ LOADING_SECONDS = 15
 LOADING_TIMEOUT_SECONDS = 1.0  # 顯示動畫本身不能拖慢回覆，超過就放棄
 # Jev 信心值低於這個門檻就不採用，改走活動查詢
 JEV_MIN_CONFIDENCE = float(os.environ.get("JEV_MIN_CONFIDENCE") or DEFAULT_MIN_CONFIDENCE)
+
+
+@dataclass
+class _Timings:
+    """單則文字訊息各階段耗時（毫秒）；只含固定階段名稱與數字，不記錄使用者原文。"""
+
+    path: str = "instant"
+    verify_ms: int = 0
+    route_ms: int = 0
+    llm_ms: int = 0
+    search_ms: int = 0
+    loading_ms: int = 0
+    loading_wait_ms: int = 0
+    reply_ms: int = 0
+
+
+def _elapsed_ms(started: float) -> int:
+    """計算從 started（perf_counter）經過的毫秒數。"""
+    return round((time.perf_counter() - started) * 1000)
 
 
 # =====================================================================
@@ -272,7 +294,7 @@ def fixed_activity_query(text: str) -> ActivityQuery | None:
 def show_loading(user_id: str) -> None:
     """在一對一聊天顯示載入動畫；失敗只記 log，不影響回覆。
 
-    要等它完成才往下做：晚於回覆送到的話，學生會看到回覆後還在轉圈。
+    在背景執行緒呼叫，並在送出回覆前等待完成，避免晚於回覆送到讓學生看到回覆後還在轉圈。
     """
     try:
         config = Configuration(access_token=get_secret("line-channel-access-token"))
@@ -286,10 +308,16 @@ def show_loading(user_id: str) -> None:
         logger.warning("Loading animation failed: %s", type(error).__name__)
 
 
-def respond_to_text(text: str, user_id: str | None = None) -> str | ActivityReply:
+def respond_to_text(
+    text: str,
+    user_id: str | None = None,
+    *,
+    timings: _Timings | None = None,
+) -> str | ActivityReply:
     """固定查詢直接處理；其餘訊息先由 Jev 判斷意圖，活動查詢才交給 LLM 解析。
 
-    user_id 有值（一對一聊天）時，需要等 AI 的訊息會先顯示載入動畫。
+    user_id 有值（一對一聊天）時，需要等 AI 的訊息會在背景顯示載入動畫，
+    並於回傳回覆內容前等待動畫請求結束。
     """
     text = text.strip()
 
@@ -302,57 +330,95 @@ def respond_to_text(text: str, user_id: str | None = None) -> str | ActivityRepl
         return build_website_reply(f"{FRONTEND_URL}/events/") if FRONTEND_URL else NO_WEBSITE_TEXT
 
     query = fixed_activity_query(text)
-    if query is None:
-        # 規則就能判斷的打招呼、問用法會馬上回覆，不用顯示動畫
-        if user_id and rule_intent(text) not in INTENT_REPLIES:
-            show_loading(user_id)
-        # Jev 輸入路由：打招呼、問用法、無關請求直接回固定文字，不花 LLM 和資料庫查詢
-        route = route_message(text, get_intent_classifier, min_confidence=JEV_MIN_CONFIDENCE)
-        logger.info("Jev route: intent=%s source=%s", route.intent, route.source)
-        if route.intent != "activity_query":
-            return INTENT_REPLIES[route.intent]
+    if query is not None and timings is not None:
+        timings.path = "fixed"
 
+    loading_thread: threading.Thread | None = None
     try:
+        if query is None:
+            # 規則就能判斷的打招呼、問用法會馬上回覆，不用顯示動畫
+            if user_id and rule_intent(text) not in INTENT_REPLIES:
+
+                def _run_loading(chat_id: str) -> None:
+                    loading_started = time.perf_counter()
+                    show_loading(chat_id)
+                    if timings is not None:
+                        timings.loading_ms = _elapsed_ms(loading_started)
+
+                loading_thread = threading.Thread(target=_run_loading, args=(user_id,), daemon=True)
+                loading_thread.start()
+            # Jev 輸入路由：打招呼、問用法、無關請求直接回固定文字，不花 LLM 和資料庫查詢
+            route_started = time.perf_counter()
+            route = route_message(text, get_intent_classifier, min_confidence=JEV_MIN_CONFIDENCE)
+            if timings is not None:
+                timings.route_ms = _elapsed_ms(route_started)
+            logger.info("Jev route: intent=%s source=%s", route.intent, route.source)
+            if route.intent != "activity_query":
+                if timings is not None:
+                    timings.path = "route"
+                return INTENT_REPLIES[route.intent]
+
         try:
             if query is None:
-                parser = get_query_parser()  # 依設定取得 Azure 或 Gemini 解析器
-                # 送進模型前遮掉信箱、電話、分機（規則在 shared.privacy，與 Push 共用）。
-                # 不遮「王小姐」這類稱謂：那條規則會誤遮「有關專員培訓」等一般查詢，改變篩選語意。
-                # 原始 text 保留給本機關鍵字備援，不直接送進模型。
-                query = parser.parse(redact_contacts(text) or "")
+                llm_started = time.perf_counter()
+                try:
+                    parser = get_query_parser()  # 依設定取得 Azure 或 Gemini 解析器
+                    # 送進模型前遮掉信箱、電話、分機（規則在 shared.privacy，與 Push 共用）。
+                    # 不遮「王小姐」這類稱謂：那條規則會誤遮「有關專員培訓」等一般查詢，改變篩選語意。
+                    # 原始 text 保留給本機關鍵字備援，不直接送進模型。
+                    query = parser.parse(redact_contacts(text) or "")
+                    if timings is not None:
+                        timings.llm_ms = _elapsed_ms(llm_started)
+                        timings.path = "ai"
+                except Exception as error:
+                    if timings is not None:
+                        timings.llm_ms = _elapsed_ms(llm_started)
+                        timings.path = "fallback"
+                    logger.warning("Activity parsing failed: %s", type(error).__name__)
+                    # 只有 LLM 設定或解析失敗才備援；資料庫失敗由外層處理。
+                    if any(keyword in text for keyword in WEEK_KEYWORDS):
+                        search_started = time.perf_counter()
+                        events = find_events_this_week()
+                        if timings is not None:
+                            timings.search_ms = _elapsed_ms(search_started)
+                        return (
+                            "暫時無法解析查詢條件，先提供接下來 7 天的活動清單（未套用其他篩選條件）：\n"
+                            + format_events(events)
+                        )
+                    return "暫時無法查詢活動，請稍後再試。"
+
+            if query.period == "unsupported":
+                return "目前支援本週、下週、開放報名中及新上架的活動查詢，請換個方式詢問。"
+
+            # 依解析出的期間查詢資料，再套用其他條件
+            search_started = time.perf_counter()
+            matched = search_events(query)
+            if timings is not None:
+                timings.search_ms = _elapsed_ms(search_started)
+
+            label = query_label(query)
+
+            if not matched:
+                return f"{label}沒有符合查詢條件的活動。"
+
+            # 有活動只符合部分標籤時，才標示各活動符合幾個；全部都符合就不用多說
+            partial = any(count_matched_tags(event, query.tags) < len(query.tags) for event in matched)
+            tags = query.tags if partial else []
+            text_reply = format_events(matched, label=label, tags=tags)
+            # 本週與接下來 30 天以卡片呈現，下週沿用文字清單。
+            if query.period in ("this_week", "upcoming"):
+                return ActivityReply(build_activity_reply(matched, label, tags, FRONTEND_URL), text_reply)
+            return text_reply
+
         except Exception as error:
-            logger.warning("Activity parsing failed: %s", type(error).__name__)
-            # 只有 LLM 設定或解析失敗才備援；資料庫失敗由外層處理。
-            if any(keyword in text for keyword in WEEK_KEYWORDS):
-                events = find_events_this_week()
-                return "暫時無法解析查詢條件，先提供接下來 7 天的活動清單（未套用其他篩選條件）：\n" + format_events(
-                    events
-                )
+            logger.warning("Activity query failed: %s", type(error).__name__)
             return "暫時無法查詢活動，請稍後再試。"
-
-        if query.period == "unsupported":
-            return "目前支援本週、下週、開放報名中及新上架的活動查詢，請換個方式詢問。"
-
-        # 依解析出的期間查詢資料，再套用其他條件
-        matched = search_events(query)
-
-        label = query_label(query)
-
-        if not matched:
-            return f"{label}沒有符合查詢條件的活動。"
-
-        # 有活動只符合部分標籤時，才標示各活動符合幾個；全部都符合就不用多說
-        partial = any(count_matched_tags(event, query.tags) < len(query.tags) for event in matched)
-        tags = query.tags if partial else []
-        text_reply = format_events(matched, label=label, tags=tags)
-        # 本週與接下來 30 天以卡片呈現，下週沿用文字清單。
-        if query.period in ("this_week", "upcoming"):
-            return ActivityReply(build_activity_reply(matched, label, tags, FRONTEND_URL), text_reply)
-        return text_reply
-
-    except Exception as error:
-        logger.warning("Activity query failed: %s", type(error).__name__)
-        return "暫時無法查詢活動，請稍後再試。"
+    finally:
+        if loading_thread is not None:
+            wait_started = time.perf_counter()
+            loading_thread.join()
+            if timings is not None:
+                timings.loading_wait_ms = _elapsed_ms(wait_started)
 
 
 def reply(reply_token: str, content: str | list[FlexMessage | TextMessage]) -> None:
@@ -367,7 +433,7 @@ def reply(reply_token: str, content: str | list[FlexMessage | TextMessage]) -> N
         MessagingApi(api_client).reply_message(ReplyMessageRequest(reply_token=reply_token, messages=messages))
 
 
-def handle_event(event) -> None:
+def handle_event(event, *, verify_ms: int = 0) -> None:
     """依事件類型決定怎麼回覆。之後要新增指令（例如「訂閱」），就在這裡加判斷。"""
     if isinstance(event, FollowEvent):
         # 學生加好友（或解除封鎖）
@@ -375,17 +441,36 @@ def handle_event(event) -> None:
     elif isinstance(event, MessageEvent) and isinstance(event.message, TextMessageContent):
         # 先產生回覆內容，再交給 LINE Reply API。
         # 載入動畫只支援一對一聊天，群組與多人聊天室不傳 user_id
+        started = time.perf_counter()
+        timings = _Timings(verify_ms=verify_ms)
         user_id = event.source.user_id if isinstance(event.source, UserSource) else None
-        content = respond_to_text(event.message.text, user_id)
-        if isinstance(content, ActivityReply):
-            try:
-                reply(event.reply_token, content.messages)
-            except Exception as error:
-                # 卡片被 LINE 拒絕（格式不符）時 reply token 尚未使用，改送文字清單。
-                logger.warning("Flex reply failed, falling back to text: %s", type(error).__name__)
-                reply(event.reply_token, content.fallback_text)
-        else:
-            reply(event.reply_token, content)
+        try:
+            content = respond_to_text(event.message.text, user_id, timings=timings)
+            reply_started = time.perf_counter()
+            if isinstance(content, ActivityReply):
+                try:
+                    reply(event.reply_token, content.messages)
+                except Exception as error:
+                    # 卡片被 LINE 拒絕（格式不符）時 reply token 尚未使用，改送文字清單。
+                    logger.warning("Flex reply failed, falling back to text: %s", type(error).__name__)
+                    reply(event.reply_token, content.fallback_text)
+            else:
+                reply(event.reply_token, content)
+            timings.reply_ms = _elapsed_ms(reply_started)
+        finally:
+            logger.info(
+                "Webhook timing: path=%s verify_ms=%d route_ms=%d llm_ms=%d search_ms=%d "
+                "loading_ms=%d loading_wait_ms=%d reply_ms=%d total_ms=%d",
+                timings.path,
+                timings.verify_ms,
+                timings.route_ms,
+                timings.llm_ms,
+                timings.search_ms,
+                timings.loading_ms,
+                timings.loading_wait_ms,
+                timings.reply_ms,
+                _elapsed_ms(started),
+            )
     # 其他事件（貼圖、圖片、封鎖等）目前不處理
 
 
@@ -408,16 +493,18 @@ def handler(event, context):
         body = base64.b64decode(body).decode("utf-8")
 
     # 2. 驗證簽章：簽章不符代表不是 LINE 送來的，直接拒絕（回 400）
+    verify_started = time.perf_counter()
     try:
         line_events = get_parser().parse(body, signature)
     except InvalidSignatureError:
         logger.warning("Invalid LINE signature")
         return _response(400, "Invalid signature")
+    verify_ms = _elapsed_ms(verify_started)
 
     # 3. 一次請求可能包含多個事件，逐一處理
     for line_event in line_events:
         try:
-            handle_event(line_event)
+            handle_event(line_event, verify_ms=verify_ms)
         except Exception:
             # 某個事件出錯時記錄下來，但繼續處理其他事件。
             # LINE 只需要收到 200；若回錯誤，LINE 可能重送，學生會收到重複回覆。
