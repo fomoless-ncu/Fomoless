@@ -75,4 +75,4 @@ chrome --headless=new --hide-scrollbars --force-device-scale-factor=1 --window-s
 - 綠色 `#3E6A36` 只用在「開放報名」。
 - 標籤一律米白底，前面的小圓點沿用活動網頁五大區的顏色。
 - 活動沒有海報，或海報是 LINE 不支援的 WebP 時，用米白底的日期封面。
-- LINE 規定卡片圖片最大 1024×1024 px、10 MB；爬蟲目前沒有縮圖，超過時可能顯示不出來，會看到米白底色。
+- LINE 規定卡片圖片最大 1024×1024 px、10 MB；爬蟲上傳前會縮圖並轉成 JPG（見 `docs/crawler-upload.md`）。
