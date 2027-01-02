@@ -110,6 +110,31 @@ def test_ongoing_event_is_not_flagged_as_past():
     assert result["warnings"] == []
 
 
+def test_ongoing_event_without_year_keeps_this_year_and_asks():
+    result = quoted(start_date="11/3", start_time="8:00", end_date="1/31", end_time="22:00")
+    assert result["fields"]["start_at"]["value"] == "2026-11-03T08:00:00+08:00"
+    assert result["fields"]["end_at"]["value"] == "2027-01-31T22:00:00+08:00"
+    assert [w["field"] for w in result["warnings"]] == ["start_at"]
+    assert "沒寫年份" in result["warnings"][0]["message"]
+
+
+def test_other_session_in_copy_is_flagged():
+    result = quoted(start_date="2027/1/8", start_time="19:00", other_session="1/15 19:00")
+    assert result["fields"]["start_at"]["value"] == "2027-01-08T19:00:00+08:00"
+    assert "不只一個場次（還有「1/15 19:00」）" in result["warnings"][0]["message"]
+
+
+def test_other_session_must_be_quoted_and_different():
+    same = quoted(start_date="2027/1/8", start_time="19:00", other_session="2027/1/8 19:00")
+    invented = prefill(from_copy(other_session="1/20 19:00"))
+    assert same["warnings"] == invented["warnings"] == []
+
+
+@pytest.mark.parametrize("label", ["主辦單位：", "主辦: ", "承辦單位 "])
+def test_host_label_is_removed(label):
+    assert quoted(host=f"{label}資管系學會")["fields"]["host"]["value"] == "資管系學會"
+
+
 def test_end_before_start_is_left_blank():
     result = quoted(start_date="2027/1/8", start_time="19:00", end_time="下午5:00")
     assert "end_at" not in result["fields"]

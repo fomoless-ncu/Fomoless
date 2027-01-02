@@ -47,6 +47,32 @@ def parse_date(text: str, today: date) -> date | None:
     return None
 
 
+def parse_start_date(text: str, end_text: str | None, today: date) -> tuple[date | None, bool]:
+    """回傳（開始日期, 年份需不需要確認）。
+
+    沒寫年份時：
+    - 開始日期已經過了、結束日期還沒過，當作進行中（12/31 貼「11/3 – 1/31」的展覽）
+    - 其他照 parse_date 取未來日期；但剛過去的那次比較近時（12/31 貼「9/14」），年份可能猜錯
+    星期對得上就等於確認過年份。
+    """
+    day = parse_date(text, today)
+    cleaned = _clean(text)
+    if day is None or _FULL_DATE.search(cleaned):
+        return day, False
+    past = next(
+        (d for y in (today.year, today.year - 1) if (d := _date(y, day.month, day.day)) and d < today),
+        None,
+    )
+    if past is None:
+        return day, False
+    end = parse_date(end_text, past) if end_text else None
+    if end and end >= today and not weekday_mismatch(text, past):
+        day, unsure = past, True
+    else:
+        unsure = today - past < day - today
+    return day, unsure and not (_WEEKDAY.search(cleaned) and not weekday_mismatch(text, day))
+
+
 def weekday_mismatch(text: str, value: date) -> bool:
     """原文有寫星期幾，而且和換算後的日期對不上。"""
     match = _WEEKDAY.search(_clean(text))

@@ -3,7 +3,7 @@
 from datetime import date, time
 
 import pytest
-from dates import parse_date, parse_end_time, parse_time, weekday_mismatch
+from dates import parse_date, parse_end_time, parse_start_date, parse_time, weekday_mismatch
 
 TODAY = date(2026, 12, 28)
 
@@ -36,6 +36,30 @@ TODAY = date(2026, 12, 28)
 )
 def test_parse_date(text, expected):
     assert parse_date(text, TODAY) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "end", "expected", "unsure"),
+    [
+        ("11/3", "1/31", date(2026, 11, 3), True),  # 開始過了、還沒結束：進行中，不是明年
+        ("11/3（二）", "1/31", date(2026, 11, 3), False),  # 星期對得上，不用再確認
+        ("11/3（三）", "1/31", date(2027, 11, 3), False),  # 2027/11/3 才是星期三
+        ("11/3", "2027/1/31", date(2026, 11, 3), True),
+        ("11/3", "11/20", date(2027, 11, 3), True),  # 已經結束：取未來，但年份很可能猜錯
+        ("9/14", None, date(2027, 9, 14), True),
+        ("1/8", None, date(2027, 1, 8), False),  # 下個月的活動，不用每次都提醒
+        ("1/8", "1/10", date(2027, 1, 8), False),
+        ("12/28", "1/3", date(2026, 12, 28), False),
+        ("2026/11/3", "1/31", date(2026, 11, 3), False),
+        ("下週五", None, None, False),
+    ],
+)
+def test_start_date_without_year(text, end, expected, unsure):
+    assert parse_start_date(text, end, TODAY) == (expected, unsure)
+
+
+def test_ongoing_event_that_started_last_year():
+    assert parse_start_date("11/3", "1/31", date(2027, 1, 5)) == (date(2026, 11, 3), True)
 
 
 @pytest.mark.parametrize(
