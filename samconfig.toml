@@ -9,8 +9,9 @@ stack_name = "fomoless-dev"
 region = "ap-east-2"
 capabilities = "CAPABILITY_IAM"
 # CrawlerUploaders：爬蟲上傳帳號，見 docs/crawler-upload.md
+# LineLoginChannelId：LIFF ID「-」前面那段，用來驗證網頁的 LINE 登入（不是密碼）
 # AI 設定：活動查詢改用 Azure OpenAI，金鑰存在 SSM /fomoless/dev/azure-openai-api-key，見 docs/ai-provider-interface.md
-parameter_overrides = "Stage=dev CrawlerUploaders=Crawler-jenyang,Crawler-Kaiyu AIProvider=azure AzureOpenAIBaseUrl=https://aif-fomoless-dev.services.ai.azure.com/openai/v1/ AzureOpenAIDeployment=gpt-5-mini"
+parameter_overrides = "Stage=dev CrawlerUploaders=Crawler-jenyang,Crawler-Kaiyu AIProvider=azure AzureOpenAIBaseUrl=https://aif-fomoless-dev.services.ai.azure.com/openai/v1/ AzureOpenAIDeployment=gpt-5-mini LineLoginChannelId=2013087639"
 resolve_s3 = true
 confirm_changeset = false
 fail_on_empty_changeset = false
