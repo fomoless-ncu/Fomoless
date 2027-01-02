@@ -22,13 +22,13 @@ ignore = [
 testpaths = ["tests"]
 # 統一匯入路徑，測試檔不用再各自 sys.path.insert（#5、#44、#48 都踩過這個坑）。
 # backend/ingest 也有 app.py，不放進來；它的測試用檔案路徑載入（tests/test_ingest.py）。
-pythonpath = [".", "backend/webhook", "backend/submission", "crawler", "scripts"]
+pythonpath = [".", "backend/webhook", "backend/submission", "backend/users", "crawler", "scripts"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["backend/webhook", "backend/submission", "shared"]
+files = ["backend/webhook", "backend/submission", "backend/users", "shared"]
 # webhook 內的模組一律用 llm.* 匯入，不要寫 backend.webhook.llm.*：同一個檔案有兩個名稱時 mypy 會直接中止
-mypy_path = ["backend/webhook", "backend/submission", "."]
+mypy_path = ["backend/webhook", "backend/submission", "backend/users", "."]
 explicit_package_bases = true
 ignore_missing_imports = true
 check_untyped_defs = true
