@@ -1,0 +1,59 @@
+# 更新 LINE 官方帳號的 rich menu（選單）：手動執行，不會跟著部署自動跑
+# 選單存在 LINE 的伺服器，套用後所有好友都會看到新的，所以由人決定什麼時候換。步驟見 docs/rich-menu.md
+# 分支決定環境，跟 ci-cd.yml 一樣：develop → dev、main → prod；其他分支會略過
+
+name: Rich menu
+
+on:
+  workflow_dispatch:
+    inputs:
+      check_only:
+        description: 只檢查格式，不更新選單
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# 同一個環境一次只跑一個，也不中途取消，避免新舊分頁混用
+concurrency:
+  group: rich-menu-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: rich-menu-${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    if: github.ref_name == 'develop' || github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'production' || 'development' }}
+    permissions:
+      id-token: write   # 取得 OIDC token 換 AWS 臨時憑證
+      contents: read
+    env:
+      STAGE: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-east-2
+
+      - name: Apply rich menu
+        env:
+          CHECK_ONLY: ${{ inputs.check_only }}
+        run: |
+          url=$(aws cloudformation describe-stacks --stack-name "fomoless-$STAGE" \
+            --query "Stacks[0].Outputs[?OutputKey=='FrontendUrl'].OutputValue" --output text)
+          if [ "$CHECK_ONLY" = "true" ]; then
+            python scripts/setup_rich_menu.py "$STAGE" "$url" --check
+          else
+            python scripts/setup_rich_menu.py "$STAGE" "$url"
+          fi

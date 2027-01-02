@@ -111,6 +111,18 @@ aws sns list-subscriptions-by-topic --region ap-east-2 \
 2. `aws logs tail /aws/lambda/fomoless-dev-ingest --region ap-east-2 --follow` 應該看到「匯入完成」那一行；需要 LLM 補標時可能等待數分鐘。
 3. 在 LINE 問「本週活動」，查得到剛匯入的活動（`status` 是 `published`）。
 
+## 測試活動：日期往後推
+
+學期末沒有接下來的活動時，可以把 dev 已結束的活動複製一份、日期往後推，讓 LINE 查詢和活動頁有資料可測。標題會加「【測試】」，原本的活動不會被改到，也不接受 prod 資料表。
+
+```sh
+python scripts/shift_events.py --table fomoless-dev-events --dry-run   # 先看筆數和日期
+python scripts/shift_events.py --table fomoless-dev-events             # 11/17 起的活動往後推 43 天
+python scripts/shift_events.py --table fomoless-dev-events --delete    # 測完刪掉
+```
+
+重跑只會覆寫這次選到的活動，不會清掉之前建立、現在已不符合條件的副本。更換條件或要重新同步時，先執行 `--delete` 再重跑。
+
 ## 打包
 
 <!--

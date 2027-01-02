@@ -280,6 +280,7 @@ def test_upcoming_queries_30_days_across_months_and_all_pages(monkeypatch):
         {"Items": [{"title": "一月", "start_at": "2027-01-18T10:00:00+08:00"}]},
     ]
     monkeypatch.setattr(search, "EVENTS_TABLE", "test-events")
+    monkeypatch.setattr(search, "ONGOING_DAYS", 0)
     monkeypatch.setattr(search.boto3, "resource", lambda *_: Mock(Table=lambda name: table))
 
     events = search.find_events_this_week(now, period="upcoming")
@@ -292,3 +293,41 @@ def test_upcoming_queries_30_days_across_months_and_all_pages(monkeypatch):
     condition = calls[2].kwargs["KeyConditionExpression"].get_expression()
     low, high = condition["values"][1].get_expression()["values"][1:]
     assert (low, high) == ("2026-12-20T00:00:00+08:00", "2027-01-18T23:59:59+08:00")
+
+
+def test_ongoing_events_are_listed_last_until_they_end(monkeypatch):
+    """展期跨好幾個月的活動，開始後到結束前都查得到，但不排在這幾天才開始的活動前面。"""
+    from moto import mock_aws
+
+    import search
+    from shared.seed import create_local_table
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-east-2")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
+    monkeypatch.setattr(search, "EVENTS_TABLE", "events")
+    now = datetime(2026, 12, 9, 4, 0, tzinfo=UTC)  # 週三
+    events = {
+        "書展": ("2026-10-01T09:00:00+08:00", "2026-12-31T17:00:00+08:00"),
+        "本週結束的展覽": ("2026-12-01T09:00:00+08:00", "2026-12-11T17:00:00+08:00"),
+        "已結束的展覽": ("2026-12-01T09:00:00+08:00", "2026-12-08T17:00:00+08:00"),
+        "沒寫結束時間的舊活動": ("2026-12-08T09:00:00+08:00", None),
+        "明天的講座": ("2026-12-10T09:00:00+08:00", None),
+        "下週的講座": ("2026-12-16T09:00:00+08:00", None),
+    }
+    with mock_aws():
+        import boto3
+
+        dynamodb = boto3.resource("dynamodb")
+        create_local_table(dynamodb, "events")
+        table = dynamodb.Table("events")
+        for title, (start, end) in events.items():
+            item = {"event_id": title, "title": title, "status": "published", "month": start[:7], "start_at": start}
+            table.put_item(Item=item | ({"end_at": end} if end else {}))
+
+        def titles(period):
+            return [e["title"] for e in search.find_events_this_week(now, period=period)]
+
+        assert titles("this_week") == ["明天的講座", "書展", "本週結束的展覽"]
+        assert titles("next_week") == ["下週的講座", "書展"]
+        assert titles("upcoming") == ["明天的講座", "下週的講座", "書展", "本週結束的展覽"]
