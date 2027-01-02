@@ -31,8 +31,17 @@ USER_ID = "U00000000000000000000000000000000"
 FIXED_NOW = datetime(2026, 11, 11, 4, 0, tzinfo=UTC)
 
 
-def signed_event(text: str, encoded: bool = False, source: dict | None = None) -> dict:
-    """產生和 API Gateway 相同形狀的事件，使用測試 channel secret 計算簽章。"""
+def signed_event(
+    text: str, encoded: bool = False, source: dict | None = None, mention: tuple[int, int] | None = None, **event
+) -> dict:
+    """產生和 API Gateway 相同形狀的事件，使用測試 channel secret 計算簽章。
+
+    mention 是「@FomoLess」在文字裡的位置和長度；event 用來換掉事件的欄位（例如貼圖、postback）。
+    """
+    message: dict = {"id": "1", "type": "text", "quoteToken": "q", "text": text}
+    if mention:
+        index, length = mention
+        message["mention"] = {"mentionees": [{"index": index, "length": length, "type": "user", "isSelf": True}]}
     body = json.dumps(
         {
             "destination": "Udeadbeefdeadbeefdeadbeefdeadbeef",
@@ -45,7 +54,8 @@ def signed_event(text: str, encoded: bool = False, source: dict | None = None) -
                     "deliveryContext": {"isRedelivery": False},
                     "replyToken": "00000000000000000000000000000000",
                     "source": source or {"type": "user", "userId": USER_ID},
-                    "message": {"id": "1", "type": "text", "quoteToken": "q", "text": text},
+                    "message": message,
+                    **event,
                 }
             ],
         },
@@ -627,8 +637,8 @@ def test_menu_and_quick_reply_texts_answer_without_ai(local_services, monkeypatc
 
     assert app.handler(signed_event(text), None)["statusCode"] == 200
     request = local_services["messaging"].return_value.reply_message.call_args.args[0]
-    labels = [item.action.text for item in request.messages[-1].quick_reply.items]
-    assert labels[:2] == ["本週活動", "所有活動"]
+    labels = [item.action.label for item in request.messages[-1].quick_reply.items]
+    assert labels[:3] == ["本週活動", "所有活動", "選日期"]
     local_services["gemini"].assert_not_called()
     local_services["azure"].assert_not_called()
 
@@ -889,7 +899,7 @@ def test_no_loading_animation_for_instant_replies(local_services, text):
     ],
 )
 def test_no_loading_animation_outside_one_on_one_chat(local_services, source):
-    app.handler(signed_event(AI_QUESTION, source=source), None)
+    app.handler(signed_event("@FomoLess " + AI_QUESTION, source=source, mention=(0, 9)), None)
     assert line_calls(local_services) == ["reply_message"]
 
 

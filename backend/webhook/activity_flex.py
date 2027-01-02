@@ -450,12 +450,8 @@ def build_activity_reply(
     return messages
 
 
-def build_website_reply(url: str) -> ActivityReply:
-    """「所有活動」的回覆：一張連到活動網頁的卡片。"""
-    details = [
-        _text("所有活動", size="lg", weight="bold"),
-        _text("到活動網頁瀏覽接下來 30 天的活動，可以搜尋、篩選，也可以看行事曆。"),
-    ]
-    card = _bubble(details, [_button("打開活動網頁", url)])
-    message = FlexMessage(alt_text="所有活動：打開活動網頁", contents=FlexContainer.from_dict(card))
-    return ActivityReply([message], f"所有活動：{url}")
+def build_link_reply(title: str, body: str, button: str, url: str) -> ActivityReply:
+    """一張連到網頁的卡片，例如「所有活動」、還沒訂閱時的「我的訂閱」。"""
+    card = _bubble([_text(title, size="lg", weight="bold"), _text(body)], [_button(button, url)])
+    message = FlexMessage(alt_text=f"{title}：{button}", contents=FlexContainer.from_dict(card))
+    return ActivityReply([message], f"{title}：{url}")

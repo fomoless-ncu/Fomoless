@@ -3,7 +3,7 @@
 import os
 import re
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
@@ -44,8 +44,11 @@ def find_events_this_week(
     now: datetime | None = None,
     *,
     period: str = "this_week",
+    day: date | None = None,
 ) -> list[dict]:
     """從 DynamoDB 查出本週、下週或接下來 30 天已發布的活動，依開始時間排序；進行中的排最後。
+
+    day 有值時只查那一天，不看 period。
 
     查詢方式：用 template.yaml 定義的索引 month-start_at-index
       - 先依「月份」（例如 2026-11）找到那個月的活動
@@ -59,6 +62,9 @@ def find_events_this_week(
         return []
     now = now or datetime.now(UTC)
     start, end = _period_range(now, period)
+    if day:
+        start = start.replace(year=day.year, month=day.month, day=day.day)
+        end = start + timedelta(days=1)
     since = start - timedelta(days=ONGOING_DAYS)
     low, high = query_bounds(since, end)  # BETWEEN 兩端都包含，上界取最後一天 23:59:59
     table = boto3.resource("dynamodb").Table(EVENTS_TABLE)

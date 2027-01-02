@@ -118,6 +118,21 @@ def test_two_first_saves_at_once_share_one_account(table, monkeypatch):
     assert len({i["user_id"] for i in table.scan()["Items"]}) == 1
 
 
+def test_blocking_keeps_data_for_30_days_and_unblocking_restores_it(table):
+    save(["餐點", "運動"], enabled=False)
+    store, now = UserStore(table), now_taipei()
+    store.set_blocked(ALICE, True, now)
+    assert {i["expires_at"] for i in table.scan()["Items"]} == {int((now + timedelta(days=30)).timestamp())}
+    store.set_blocked(ALICE, False, now)
+    assert not any("expires_at" in i for i in table.scan()["Items"])
+    assert call("GET")[1]["notifications_enabled"] is False  # 使用者自己關掉的推播不會被打開
+
+
+def test_blocking_without_an_account_stores_nothing(table):
+    UserStore(table).set_blocked(ALICE, True, now_taipei())
+    assert table.scan()["Items"] == []
+
+
 def test_expiring_account_keeps_expiring_and_expired_one_starts_over(table):
     save(["餐點"])
     now = now_taipei()

@@ -168,7 +168,9 @@ Resources:
           INTENT_CLASSIFIER: !Ref IntentClassifier
           JEV_ENDPOINT: !Ref JevEndpoint
           JEV_MODEL: !Ref JevModel
+          USERS_TABLE: !Ref UsersTable     # 「我的訂閱」
           FRONTEND_URL: !Sub https://${FrontendDistribution.DomainName}   # 「所有活動」卡片連到活動網頁
+          DELIVERIES_TABLE: !Ref WebhookDeliveriesTable
           # 本機 SAM 測試可覆寫；雲端留空時改讀 Parameter Store。
           GEMINI_API_KEY: ""
           AZURE_OPENAI_API_KEY: ""
@@ -180,6 +182,25 @@ Resources:
             TableName: !Ref EventsTable
         - SSMParameterReadPolicy:      # 只能讀 /fomoless/{Stage}/ 底下的金鑰
             ParameterName: !Sub fomoless/${Stage}/*
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: RememberDeliveries  # 記下處理過的 LINE 事件，重送時不重複回覆
+              Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt WebhookDeliveriesTable.Arn
+            - Sid: ReadSubscriptions   # 「我的訂閱」；UpdateItem 是封鎖時設定刪除日期
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:UpdateItem]
+              Resource: !GetAtt UsersTable.Arn
+            - Sid: RunSelfInBackground # 用名稱組 ARN：!GetAtt 自己會形成循環依賴
+              Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:fomoless-${Stage}-line-webhook
+
+      # 背景執行失敗不重試：重試要等 1 分鐘以上，reply token 已經過期
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+        MaximumEventAgeInSeconds: 60
 
       # 觸發方式：收到 HTTP 請求時執行
       Events:
@@ -197,6 +218,22 @@ Resources:
     Properties:
       LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-line-webhook   # 必須和上面的 FunctionName 對應
       RetentionInDays: 14
+
+  # 處理過的 LINE 事件 ID，一天後自動刪除；不存訊息內容和 userId
+  WebhookDeliveriesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fomoless-${Stage}-webhook-deliveries
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: event_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: event_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
 
   # -------------------------------------------------------------------
   # 2b. LIFF 網頁用的唯讀活動 API（程式在 backend/webhook/events_api.py）

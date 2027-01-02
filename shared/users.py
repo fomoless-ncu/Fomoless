@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
 from shared.models import VALID_SUBSCRIPTION_KEYS
+
+BLOCKED_DAYS = 30  # 封鎖官方帳號後，資料保留幾天
 
 
 @dataclass(frozen=True)
@@ -51,14 +53,41 @@ class UserStore:
             return self.table.get_item(Key={"PK": item["PK"], "SK": "LINK"}, ConsistentRead=True)["Item"]
         return item
 
+    def _items(self, user_id: str) -> list[dict]:
+        # 一位使用者最多 1 筆主檔＋36 筆訂閱，遠小於單次查詢的 1 MB，不用分頁
+        return self.table.query(KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"), ConsistentRead=True)["Items"]
+
+    def set_blocked(self, line_id: str, blocked: bool, now: datetime) -> None:
+        """封鎖時讓全部項目 30 天後過期，解除封鎖時取消。推播開關不動，保留使用者自己的選擇。"""
+        link = self._link(line_id, now)
+        if link is None:
+            return
+        update: dict[str, Any] = {"UpdateExpression": "REMOVE expires_at"}
+        if blocked:
+            expires_at = int((now + timedelta(days=BLOCKED_DAYS)).timestamp())
+            update = {
+                "UpdateExpression": "SET expires_at = :at",
+                "ExpressionAttributeValues": {":at": expires_at},
+            }
+        self.table.meta.client.transact_write_items(
+            TransactItems=[
+                {
+                    "Update": {
+                        "TableName": self.table.name,
+                        "Key": {"PK": item["PK"], "SK": item["SK"]},
+                        "ConditionExpression": "attribute_exists(PK)",  # 不要把剛取消的訂閱寫回來
+                        **update,
+                    }
+                }
+                for item in [link, *self._items(link["user_id"])]
+            ]
+        )
+
     def settings(self, line_id: str, now: datetime) -> Settings:
         link = self._link(line_id, now)
         if link is None:
             return Settings()
-        # 一位使用者最多 1 筆主檔＋36 筆訂閱，遠小於單次查詢的 1 MB，不用分頁
-        items = self.table.query(KeyConditionExpression=Key("PK").eq(f"USER#{link['user_id']}"), ConsistentRead=True)[
-            "Items"
-        ]
+        items = self._items(link["user_id"])
         profile = next((i for i in items if i["SK"] == "PROFILE"), None)
         if profile is None:
             return Settings()

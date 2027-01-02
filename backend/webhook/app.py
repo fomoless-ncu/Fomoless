@@ -9,6 +9,7 @@ API Gateway 收到後交給這支 Lambda 處理：
       2. Jev 輸入路由判斷意圖：打招呼、問用法、無關請求直接回固定文字（llm/jev_router.py）
       3. 活動查詢才使用 Azure／Gemini 解析文字條件，再查詢及篩選 DynamoDB 活動資料
       4. 用 Reply API 回覆學生（免費，不計入 LINE 訊息額度）
+    需要等 AI 的訊息交給背景執行（delivery.py），先回 200 給 LINE
 
 【建議閱讀順序】
 從檔案最下面的 handler() 開始往上看：handler → handle_event → respond_to_text → route_message → search_events
@@ -21,6 +22,7 @@ import logging  # 寫日誌，可用 `sam logs` 或 CloudWatch 查看
 import os  # 讀取環境變數（template.yaml 裡設定的 EVENTS_TABLE 等）
 import re
 from collections.abc import Sequence
+from datetime import date, datetime
 from functools import cache, lru_cache  # 快取：同一個 Lambda 執行環境內，金鑰只需要讀一次
 
 import boto3  # AWS 官方 Python SDK，用來存取 DynamoDB、Parameter Store
@@ -29,6 +31,7 @@ from linebot.v3.exceptions import InvalidSignatureError
 from linebot.v3.messaging import (  # LINE SDK：送出回覆訊息
     ApiClient,
     Configuration,
+    DatetimePickerAction,
     FlexMessage,
     MessageAction,
     MessagingApi,
@@ -38,14 +41,35 @@ from linebot.v3.messaging import (  # LINE SDK：送出回覆訊息
     ShowLoadingAnimationRequest,
     TextMessage,
 )
-from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent, UserSource
+from linebot.v3.webhooks import (
+    FollowEvent,
+    JoinEvent,
+    MessageEvent,
+    PostbackEvent,
+    TextMessageContent,
+    UnfollowEvent,
+    UserMentionee,
+    UserSource,
+)
 
-from activity_flex import PARTIAL_MATCH_NOTICE, ActivityReply, build_activity_reply, build_website_reply, match_label
+from activity_flex import (
+    MAX_ACTIVITY_CARDS,
+    PARTIAL_MATCH_NOTICE,
+    WEEKDAYS,
+    ActivityReply,
+    build_activity_reply,
+    build_link_reply,
+    match_label,
+)
+from delivery import first_delivery, run_in_background
 from llm.activity_query import ActivityQuery, ActivityQueryParser
 from llm.factory import create_intent_classifier, create_query_parser
 from llm.jev_router import DEFAULT_MIN_CONFIDENCE, IntentClassifier, route_message, rule_intent
+from push_candidates import select_push_candidates
 from search import count_matched_tags, find_events_this_week, is_ongoing, search_events
 from shared.privacy import redact_contacts
+from shared.users import UserStore
+from week import TAIPEI
 
 # ---------- 全域設定 ----------
 logger = logging.getLogger()
@@ -81,6 +105,7 @@ FIXED_ACTIVITY_QUERIES = {
 }
 
 ALL_ACTIVITIES_TEXT = "所有活動"  # 回一張連到活動網頁的卡片
+MY_SUBSCRIPTIONS_TEXT = "我的訂閱"  # 接下來 7 天符合訂閱標籤的活動
 TRY_ASKING_TEXT = "試試這樣問"  # rich menu 的按鈕（scripts/setup_rich_menu.py）
 
 # 每則回覆下方的快速回覆，點了就送出同樣的文字；都由固定問句處理，不經過 AI。
@@ -92,10 +117,9 @@ QUICK_REPLY_TEXTS = (
     "有供餐的活動",
     "還能報名的活動",
     "最近新上架的活動",
+    MY_SUBSCRIPTIONS_TEXT,
 )
-QUICK_REPLY = QuickReply(
-    items=[QuickReplyItem(action=MessageAction(label=text, text=text)) for text in QUICK_REPLY_TEXTS]
-)
+PICK_DATE = "pick-date"  # 「選日期」選完後，LINE 送回來的 postback 內容
 
 # 回覆標題的期間文字
 PERIOD_LABELS = {
@@ -118,7 +142,11 @@ HELP_TEXT = (
     "・下週有餐點的活動嗎？\n"
     "・這週有人文藝術時數的活動嗎？"
 )
+# 加入群組時的說明；群組裡沒有 @ 的訊息不回，避免吵到大家
+JOIN_TEXT = "我是 FomoLess，可以幫大家找校內活動！\n在群組裡 @我 再加上問題就好，例如：\n・@FomoLess 本週活動"
+NOT_TEXT_TEXT = "我目前只看得懂文字訊息。\n點下方的按鈕，或輸入「本週活動」看看接下來 7 天有哪些校內活動。"
 UNRELATED_TEXT = "我只能幫你找校內活動喔！🙌\n可以問我「本週活動」或「下週有講座嗎？」"
+PRIVATE_ONLY_TEXT = "「我的訂閱」只有你自己看得到，請到跟我的一對一聊天裡問。"
 NO_WEBSITE_TEXT = "活動網頁暫時無法開啟，先輸入「本週活動」看看吧！"  # 沒有設定 FRONTEND_URL 時
 # Jev 輸入路由判斷不是活動查詢時的固定回覆
 INTENT_REPLIES = {
@@ -169,6 +197,11 @@ def get_line_config() -> Configuration:
 def get_query_parser() -> ActivityQueryParser:
     """依供應商設定建立並快取活動查詢解析器。"""
     return create_query_parser(get_secret)
+
+
+@cache
+def get_user_store() -> UserStore:
+    return UserStore(boto3.resource("dynamodb").Table(os.environ["USERS_TABLE"]))
 
 
 @lru_cache(maxsize=1)
@@ -269,6 +302,16 @@ def fixed_activity_query(text: str) -> ActivityQuery | None:
     return None
 
 
+def needs_ai(text: str) -> bool:
+    """這則訊息是不是要等外部模型；固定問句和規則就能判斷的打招呼、問用法不用等。"""
+    text = text.strip()
+    if text.rstrip("?？").rstrip() in ("", TRY_ASKING_TEXT, ALL_ACTIVITIES_TEXT, MY_SUBSCRIPTIONS_TEXT):
+        return False
+    if fixed_activity_query(text):
+        return False
+    return rule_intent(text) not in INTENT_REPLIES
+
+
 def show_loading(user_id: str) -> None:
     """在一對一聊天顯示載入動畫；失敗只記 log，不影響回覆。
 
@@ -299,12 +342,16 @@ def respond_to_text(text: str, user_id: str | None = None) -> str | ActivityRepl
     if question == TRY_ASKING_TEXT:
         return HELP_TEXT
     if question == ALL_ACTIVITIES_TEXT:
-        return build_website_reply(f"{FRONTEND_URL}/events/") if FRONTEND_URL else NO_WEBSITE_TEXT
+        if not FRONTEND_URL:
+            return NO_WEBSITE_TEXT
+        body = "到活動網頁瀏覽接下來 30 天的活動，可以搜尋、篩選，也可以看行事曆。"
+        return build_link_reply(ALL_ACTIVITIES_TEXT, body, "打開活動網頁", f"{FRONTEND_URL}/events/")
+    if question == MY_SUBSCRIPTIONS_TEXT:
+        return respond_to_subscriptions(user_id) if user_id else PRIVATE_ONLY_TEXT
 
     query = fixed_activity_query(text)
     if query is None:
-        # 規則就能判斷的打招呼、問用法會馬上回覆，不用顯示動畫
-        if user_id and rule_intent(text) not in INTENT_REPLIES:
+        if user_id and needs_ai(text):
             show_loading(user_id)
         # Jev 輸入路由：打招呼、問用法、無關請求直接回固定文字，不花 LLM 和資料庫查詢
         route = route_message(text, get_intent_classifier, min_confidence=JEV_MIN_CONFIDENCE)
@@ -355,38 +402,126 @@ def respond_to_text(text: str, user_id: str | None = None) -> str | ActivityRepl
         return "暫時無法查詢活動，請稍後再試。"
 
 
-def reply(reply_token: str, content: str | list[FlexMessage | TextMessage]) -> None:
+def respond_to_subscriptions(user_id: str) -> str | ActivityReply:
+    """「我的訂閱」：接下來 7 天符合訂閱標籤的活動，挑選規則和推播一樣。"""
+    now = datetime.now(TAIPEI)
+    try:
+        tags = get_user_store().settings(user_id, now).subscriptions
+        # 推播排除已額滿、截止報名的活動；這裡也一樣，才不會兩邊看到的不同
+        events = select_push_candidates(find_events_this_week(now), tags, now=now, limit=MAX_ACTIVITY_CARDS)
+    except Exception as error:
+        logger.warning("Subscription query failed: %s", type(error).__name__)
+        return "暫時無法查詢你的訂閱，請稍後再試。"
+    logger.info("Subscriptions answered: tags=%d events=%d", len(tags), len(events))
+    if not tags:
+        if not FRONTEND_URL:
+            return NO_WEBSITE_TEXT
+        body = "你還沒有訂閱標籤。選好有興趣的標籤後，在這裡就能看到相符的活動。"
+        return build_link_reply(MY_SUBSCRIPTIONS_TEXT, body, "選擇標籤", f"{FRONTEND_URL}/subscription/")
+    label = "接下來 7 天符合訂閱"
+    if not events:
+        return f"{label}的活動目前沒有。\n可以多選幾個標籤，或輸入「本週活動」看全部。"
+    return ActivityReply(build_activity_reply(events, label, (), FRONTEND_URL), format_events(events, label))
+
+
+def update_retention(user_id: str, blocked: bool) -> None:
+    """封鎖後 30 天刪除訂閱資料；這段期間解除封鎖就恢復。失敗只記 log，不影響歡迎訊息。"""
+    try:
+        get_user_store().set_blocked(user_id, blocked, datetime.now(TAIPEI))
+    except Exception as error:
+        logger.warning("Subscription retention update failed: %s", type(error).__name__)
+
+
+def respond_to_date(value: str) -> str | ActivityReply:
+    """「選日期」選完後回那一天的活動；value 是 LINE 送來的 YYYY-MM-DD。"""
+    day = date.fromisoformat(value)
+    label = f"{day.month}/{day.day}（{WEEKDAYS[day.weekday()]}）"
+    try:
+        events = find_events_this_week(day=day)
+    except Exception as error:
+        logger.warning("Activity query failed: %s", type(error).__name__)
+        return "暫時無法查詢活動，請稍後再試。"
+    if not events:
+        return f"{label}還沒有收錄到活動，換一天看看吧！"
+    return ActivityReply(build_activity_reply(events, label, (), FRONTEND_URL), format_events(events, label))
+
+
+def quick_reply(in_group: bool) -> QuickReply:
+    """回覆下方的按鈕。群組只放「選日期」：其他按鈕會送出沒有 @ 的文字，bot 不會回。"""
+    pick_date = DatetimePickerAction(
+        label="選日期", data=PICK_DATE, mode="date", min=datetime.now(TAIPEI).date().isoformat()
+    )
+    actions = [MessageAction(label=text, text=text) for text in QUICK_REPLY_TEXTS]
+    # 接在最常用的兩個後面
+    buttons = [pick_date] if in_group else [*actions[:2], pick_date, *actions[2:]]
+    return QuickReply(items=[QuickReplyItem(action=action) for action in buttons])
+
+
+def reply(reply_token: str, content: str | list[FlexMessage | TextMessage], in_group: bool = False) -> None:
     """用 Reply API 回覆文字或活動卡片，並附上快速回覆。
 
     reply_token 是 LINE 隨事件附上的「回覆憑證」，只能用一次、而且要在短時間內使用。
     用 Reply API 回覆不計入官方帳號的每月訊息額度；主動推播（Push API）才會計費。
     """
     messages = [TextMessage(text=content)] if isinstance(content, str) else content
-    messages[-1].quick_reply = QUICK_REPLY  # LINE 只顯示最後一則訊息的快速回覆
+    messages[-1].quick_reply = quick_reply(in_group)  # LINE 只顯示最後一則訊息的快速回覆
     with ApiClient(get_line_config()) as api_client:
         MessagingApi(api_client).reply_message(ReplyMessageRequest(reply_token=reply_token, messages=messages))
 
 
+def question_in(event) -> str | None:
+    """要回答的文字；不是文字訊息、或群組裡沒有 @FomoLess 時回傳 None。"""
+    if not isinstance(event, MessageEvent) or not isinstance(event.message, TextMessageContent):
+        return None
+    text = event.message.text
+    if isinstance(event.source, UserSource):
+        return text
+    mentions = event.message.mention.mentionees if event.message.mention else []
+    me = next((m for m in mentions if isinstance(m, UserMentionee) and m.is_self), None)
+    if me is None:
+        return None
+    # 拿掉「@FomoLess」。LINE 的位置以 UTF-16 計算，前面有 emoji 時和 Python 的字數不同
+    units = text.encode("utf-16-le")
+    return (units[: me.index * 2] + units[(me.index + me.length) * 2 :]).decode("utf-16-le", errors="ignore")
+
+
+def waits_for_ai(event) -> bool:
+    question = question_in(event)
+    return question is not None and needs_ai(question)
+
+
 def handle_event(event) -> None:
     """依事件類型決定怎麼回覆。之後要新增指令（例如「訂閱」），就在這裡加判斷。"""
+    in_group = not isinstance(event.source, UserSource)
+    question = question_in(event)
+    content: str | ActivityReply
+    if isinstance(event, UnfollowEvent):
+        update_retention(event.source.user_id, blocked=True)
+        return  # 已經封鎖，沒有辦法回覆
     if isinstance(event, FollowEvent):
-        # 學生加好友（或解除封鎖）
-        reply(event.reply_token, WELCOME_TEXT)
-    elif isinstance(event, MessageEvent) and isinstance(event.message, TextMessageContent):
-        # 先產生回覆內容，再交給 LINE Reply API。
+        update_retention(event.source.user_id, blocked=False)
+        content = WELCOME_TEXT  # 學生加好友（或解除封鎖）
+    elif isinstance(event, JoinEvent):
+        content = JOIN_TEXT
+    elif isinstance(event, PostbackEvent) and event.postback.data == PICK_DATE:
+        content = respond_to_date(event.postback.params["date"])
+    elif question is not None:
         # 載入動畫只支援一對一聊天，群組與多人聊天室不傳 user_id
-        user_id = event.source.user_id if isinstance(event.source, UserSource) else None
-        content = respond_to_text(event.message.text, user_id)
-        if isinstance(content, ActivityReply):
-            try:
-                reply(event.reply_token, content.messages)
-            except Exception as error:
-                # 卡片被 LINE 拒絕（格式不符）時 reply token 尚未使用，改送文字清單。
-                logger.warning("Flex reply failed, falling back to text: %s", type(error).__name__)
-                reply(event.reply_token, content.fallback_text)
-        else:
-            reply(event.reply_token, content)
-    # 其他事件（貼圖、圖片、封鎖等）目前不處理
+        content = respond_to_text(question, None if in_group else event.source.user_id)
+    elif isinstance(event, MessageEvent) and not in_group:
+        content = NOT_TEXT_TEXT  # 貼圖、圖片、影片、位置等
+    else:
+        return  # 群組裡的一般聊天、切換選單分頁、封鎖等，不用回覆
+
+    if isinstance(content, ActivityReply):
+        try:
+            reply(event.reply_token, content.messages, in_group)
+        except Exception as error:
+            # 卡片被 LINE 拒絕（格式不符）時 reply token 尚未使用，改送文字清單。
+            logger.warning("Flex reply failed, falling back to text: %s", type(error).__name__)
+            reply(event.reply_token, content.fallback_text, in_group)
+    else:
+        reply(event.reply_token, content, in_group)
 
 
 # =====================================================================
@@ -399,7 +534,10 @@ def _response(status: int, body: str) -> dict:
 
 
 def handler(event, context):
-    """event：API Gateway 傳來的 HTTP 請求內容（標頭、body）；context：Lambda 執行資訊（這裡沒用到）。"""
+    """event：API Gateway 傳來的 HTTP 請求內容（標頭、body）；context：Lambda 執行資訊（這裡沒用到）。
+
+    背景執行時收到的是同一份內容，多一個 background=True（只有我們自己呼叫得到，HTTP 請求帶不進來）。
+    """
     # 1. 取出 LINE 附上的簽章與請求內容
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}  # 標頭名稱統一轉小寫
     signature = headers.get("x-line-signature", "")
@@ -414,9 +552,16 @@ def handler(event, context):
         logger.warning("Invalid LINE signature")
         return _response(400, "Invalid signature")
 
-    # 3. 一次請求可能包含多個事件，逐一處理
+    # 3. 一次請求可能包含多個事件，逐一處理；要等 AI 的交給背景，交不出去才在這裡處理
+    background = event.get("background", False)
+    if background:
+        line_events = [e for e in line_events if waits_for_ai(e)]
+    elif any(waits_for_ai(e) for e in line_events) and run_in_background(event):
+        line_events = [e for e in line_events if not waits_for_ai(e)]
     for line_event in line_events:
         try:
+            if not first_delivery(line_event.webhook_event_id):
+                continue
             handle_event(line_event)
         except Exception:
             # 某個事件出錯時記錄下來，但繼續處理其他事件。
