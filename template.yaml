@@ -104,6 +104,12 @@ Parameters:
     Default: ""
     Description: LINE Login channel ID used to verify ID tokens from the LIFF pages
 
+  # 審核結果的寄件者，例如 noreply@example.com。要先在 SES 驗證；留空就不寄，審核頁會提醒自己寄信。
+  SubmissionEmailSender:
+    Type: String
+    Default: ""
+    Description: Verified SES address that sends review results to hosts
+
   # LIFF 網頁的網域（CORS）。活動資料公開、API 唯讀，網頁部署位置定案前先允許所有網域；
   # 定案後改成例如 https://xxxx.cloudfront.net,http://localhost:5500
   FrontendOrigins:
@@ -112,6 +118,7 @@ Parameters:
     Description: Origins allowed to call the events API from a browser (CORS)
 
 Conditions:
+  HasSubmissionEmailSender: !Not [!Equals [!Ref SubmissionEmailSender, ""]]
   HasCrawlerUploaders: !Not [!Equals [!Join ["", !Ref CrawlerUploaders], ""]]
 
 # ---------------------------------------------------------------------
@@ -831,6 +838,13 @@ Resources:
               Bool:
                 aws:SecureTransport: 'false'
 
+  # 新投稿通知。訂閱者手動加（AWS Console → SNS → Create subscription → Email），說明見 docs/host-submission.md
+  ReviewTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub fomoless-${Stage}-new-submissions
+      DisplayName: FomoLess Submissions
+
   SubmissionApiFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -853,6 +867,8 @@ Resources:
           AZURE_OPENAI_DEPLOYMENT: !Ref AzureOpenAIDeployment
           GEMINI_API_KEY: ""           # 雲端留空，改讀 Parameter Store
           AZURE_OPENAI_API_KEY: ""
+          REVIEW_TOPIC_ARN: !Ref ReviewTopic
+          FRONTEND_URL: !Sub https://${FrontendDistribution.DomainName}
       Policies:
         - Version: '2012-10-17'
           Statement:
@@ -868,6 +884,10 @@ Resources:
               Effect: Allow
               Action: [s3:GetObject, s3:PutObject]
               Resource: !Sub ${SubmissionBucket.Arn}/posters/*
+            - Sid: NotifyReviewers
+              Effect: Allow
+              Action: [sns:Publish]
+              Resource: !Ref ReviewTopic
         - SSMParameterReadPolicy:
             ParameterName: !Sub fomoless/${Stage}/azure-openai-api-key
         - SSMParameterReadPolicy:
@@ -913,6 +933,7 @@ Resources:
           SUBMISSIONS_TABLE: !Ref SubmissionsTable
           SUBMISSION_BUCKET: !Ref SubmissionBucket
           INGEST_BUCKET: !Ref IngestBucket
+          SUBMISSION_EMAIL_SENDER: !Ref SubmissionEmailSender
           LINE_LOGIN_CHANNEL_ID: !Ref LineLoginChannelId
           FRONTEND_URL: !Sub https://${FrontendDistribution.DomainName}
       Policies:
@@ -936,6 +957,18 @@ Resources:
               Effect: Allow
               Action: s3:PutObject
               Resource: !Sub ${IngestBucket.Arn}/posters/*
+        - !If
+          - HasSubmissionEmailSender
+          - Version: '2012-10-17'
+            Statement:
+              - Sid: EmailReviewResult       # 只能用設定的寄件者
+                Effect: Allow
+                Action: ses:SendEmail
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    ses:FromAddress: !Ref SubmissionEmailSender
+          - !Ref AWS::NoValue
       Events:
         ListSubmissions:
           Type: HttpApi
@@ -1035,6 +1068,9 @@ Outputs:
   IngestDLQUrl:
     Description: Failed ingest events (check after an ingest-failed alarm)
     Value: !Ref IngestDLQ
+  ReviewTopicArn:
+    Description: SNS topic for new submissions; subscribe reviewers' e-mails manually (see docs/host-submission.md)
+    Value: !Ref ReviewTopic
   AlarmTopicArn:
     Description: SNS topic for alarms; subscribe e-mails manually (see docs/ingest.md)
     Value: !Ref AlarmTopic

@@ -33,6 +33,8 @@
   button:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
   textarea{width:100%;min-height:88px;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text);resize:vertical}
   label{font-size:13px;font-weight:500;display:flex;flex-direction:column;gap:6px}
+  label.check{flex-direction:row;align-items:center;gap:8px;min-height:44px;font-weight:400}
+  .check input{width:18px;height:18px;margin:0;accent-color:var(--text)}
   .reject{display:flex;flex-direction:column;gap:10px}
   a{color:inherit;text-underline-offset:3px}
 </style>
@@ -94,7 +96,10 @@
     confirmReject.disabled = true;
     reason.oninput = () => { confirmReject.disabled = !reason.value.trim(); };
     formActs.append(cancel, confirmReject);
-    form.append(label, formActs);
+    const spamLabel = el("label", "", "check"), spam = el("input");
+    spam.type = "checkbox";
+    spamLabel.append(spam, "垃圾投稿，不要寄信通知");
+    form.append(label, spamLabel, formActs);
     form.hidden = true;
     box.append(message, acts, form);
 
@@ -123,14 +128,19 @@
         const line = el("p", "已發布，", "muted"), link = el("a", "看活動頁");
         link.href = result.info_url;
         line.append(link);
-        return [line, el("p", `請寄信通知 ${item.submitter_email}`, "muted"),
+        return [line, mailed(item, result.email),
           ...(result.poster_missing ? [el("p", "海報已過期，這次發布沒有海報", "warn")] : [])];
       });
     };
-    confirmReject.onclick = () => decide("reject", { reason: reason.value.trim() },
-      () => [el("p", `已退回，請寄信通知 ${item.submitter_email}`, "muted")]);
+    confirmReject.onclick = () => decide("reject", { reason: reason.value.trim(), spam: spam.checked },
+      result => [el("p", "已退回", "muted"), mailed(item, result.email)]);
     return box;
   }
+
+  // 通知信沒寄出時，要讓審核者知道得自己寄
+  const mailed = (item, status) => status === "sent" ? el("p", `已寄信通知 ${item.submitter_email}`, "muted")
+    : status === "skipped" ? el("p", "沒有寄信通知", "muted")
+    : el("p", `${status === "failed" ? "通知信寄送失敗" : "還沒設定自動寄信"}，請自己寄信通知 ${item.submitter_email}`, "warn");
 
   let pending = 0, reviewer = "";
   function count(change) {

@@ -245,6 +245,7 @@ def test_submission_api_cannot_touch_events_table(resources):
         {"Fn::GetAtt": ["SubmissionsTable", "Arn"]},
         {"Fn::Sub": "${SubmissionBucket.Arn}/uploads/*"},
         {"Fn::Sub": "${SubmissionBucket.Arn}/posters/*"},
+        {"Ref": "ReviewTopic"},
     ]
     assert not any("Delete" in a or "*" in a for s in inline["Statement"] for a in s["Action"])
     assert "s3:GetObject" in inline["Statement"][2]["Action"]  # 少了它，海報的短期網址會回 403
@@ -294,7 +295,10 @@ def test_submission_function_imports_from_its_layers(resources, tmp_path):
 def test_review_api_permissions_and_routes(resources, tmp_path):
     """能發布活動的只有這個函式；名單也只有它讀得到。"""
     fn = resources["ReviewApiFunction"]["Properties"]
-    ssm, inline = fn["Policies"]
+    ssm, inline, email = fn["Policies"]
+    (send,) = email["Fn::If"][1]["Statement"]  # 只能用設定好的寄件者
+    assert send["Condition"] == {"StringEquals": {"ses:FromAddress": {"Ref": "SubmissionEmailSender"}}}
+    assert "Subscription" not in resources["ReviewTopic"]["Properties"]  # repo 是公開的，email 手動訂閱
     assert ssm["SSMParameterReadPolicy"]["ParameterName"]["Fn::Sub"] == "fomoless/${Stage}/reviewers"
     publish = [s for s in inline["Statement"] if s["Resource"] == {"Fn::GetAtt": ["EventsTable", "Arn"]}]
     assert [s["Action"] for s in publish] == ["dynamodb:PutItem"]

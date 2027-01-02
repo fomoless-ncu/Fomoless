@@ -25,6 +25,7 @@ from typing import Any
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from notify import notify_reviewers
 from poster import MAX_POSTER_BYTES, POSTER_TYPES, PosterError, to_jpeg
 from prefill import build_prefill
 from pydantic import ValidationError
@@ -351,7 +352,8 @@ def _route(event: dict, now: datetime) -> tuple[int, dict]:
     if route == "PUT /submissions/{submission_id}":
         return 200, update_draft(item, _body(event), client, now)
     if route == "POST /submissions/{submission_id}/submit":
-        store.submit(item, now)
+        if store.submit(item, now):
+            notify_reviewers()
         return 200, {"submission_id": submission_id, "state": "submitted"}
     raise SubmissionError(404, "not_found", "沒有這個路徑")
 
