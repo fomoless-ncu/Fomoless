@@ -17,7 +17,7 @@
 
 | 資料夾 | 頁面 | issue | 狀態 |
 | --- | --- | --- | --- |
-| `subscription/` | 我的標籤（訂閱標籤） | #23 FE-1 | 假資料，存在瀏覽器 localStorage；右上角可切換深色／淺色（預設跟手機系統） |
+| `subscription/` | 我的標籤（訂閱標籤） | #23 FE-1 | 用 LINE 登入後存進帳號（#136）；本機預覽或沒登入時存在瀏覽器 localStorage；右上角可切換深色／淺色（預設跟手機系統） |
 | `events/` | 找活動、搜尋、行事曆、活動詳細頁（照 Figma 學生端） | — | 部署後讀活動 API；本機讀假資料 |
 | `host-submission/` | 主辦方投稿表單（貼文案 → AI 預填 → 檢查 → 存草稿 → 送出審核；海報選填，只當活動圖片） | #49 LB-7 | 部署後呼叫投稿 API（[docs/host-submission.md](../docs/host-submission.md)）；本機用假資料，不會送出；電腦寬版、手機直立 |
 | `submit/` | 轉到 `host-submission/`；LINE rich menu「刊登活動」連的是這個網址 | #49 LB-7 | — |
@@ -43,7 +43,10 @@
 合併到 `develop` 後，CI 會在 `sam deploy` 之後自動把 `frontend/` 同步到 S3（`.md` 不上傳），並清 CloudFront 快取，**不用手動上傳**。
 
 - 網址：部署輸出 `FrontendUrl`（dev、prod 各一個），每個資料夾就是一頁，例如 `https://xxxx.cloudfront.net/subscription/`
-- LIFF 的 Endpoint URL 填 `FrontendUrl` 加上頁面路徑
+- LIFF 的 Endpoint URL 填 `FrontendUrl` 的根目錄，例如 `https://xxxx.cloudfront.net/`。只填某一頁的話，其他頁不能用 LINE 登入
+- LIFF 的 Scopes 要勾 `openid`、`profile`，而且 LINE Login 和 Messaging API 兩個 channel 要在同一個 Provider，兩邊的 userId 才會一樣
+- 打開 `https://liff.line.me/{liffId}` 會先到根目錄的 `index.html`，再轉到活動頁；要指定頁面就用 `https://liff.line.me/{liffId}/subscription/`
+- 需要登入的頁面載入 `/config.js` 和 `line.js`，用法寫在 `line.js` 開頭
 - 每個環境的設定由 CI 產生在網站根目錄 `/config.js`，頁面用 `<script src="/config.js"></script>` 載入後讀：
 
   ```js

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FomoLess</title>
+<!--
+  LIFF 的 Endpoint URL 指到這裡（網站根目錄），底下每一頁才都能用 LINE 登入。
+  liff.line.me/{liffId}/subscription/ 這類網址會先開這頁，再由 liff.init() 轉到指定頁面；沒指定就去活動頁。
+-->
+</head>
+<body>
+<script src="/config.js"></script>
+<script src="line.js"></script>
+<script>
+  const toEvents = () => location.replace("events/" + location.search + location.hash);
+  const deepLink = new URLSearchParams(location.search).has("liff.state");
+  if (!FOMO_LINE.enabled) toEvents();
+  // 從 LINE 打開時先初始化，登入資訊才會留給後面的頁面用；指定了頁面的話 liff.init() 會自己轉過去
+  else FOMO_LINE.init().then(() => { if (!deepLink) toEvents(); }, toEvents);
+</script>
+<noscript><a href="events/">前往活動頁</a></noscript>
+</body>
+</html>
