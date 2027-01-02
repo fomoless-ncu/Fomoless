@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>審核投稿｜FomoLess</title>
+<!-- 團隊審核主辦方投稿（#115）。要用 LINE 登入，而且在審核名單裡；名單怎麼設定見 docs/host-submission.md「審核」。 -->
+<style>
+  :root{--bg:#F7F7F6;--card:#FFFFFF;--text:#1D1F22;--muted:#6B6F76;--line:#E3E4E2;--warn:#A3402E}
+  @media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#141517;--card:#1C1D20;--text:#E8E9EB;--muted:#9A9EA6;--line:#2D2F33;--warn:#F0A493}}
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;
+    font-family:"Noto Sans TC",-apple-system,BlinkMacSystemFont,"PingFang TC","Microsoft JhengHei",sans-serif}
+  main{max-width:720px;margin:0 auto;padding:24px 16px 60px;display:flex;flex-direction:column;gap:16px}
+  h1{font-size:24px;margin:0}
+  h2{font-size:18px;line-height:1.4;margin:0;overflow-wrap:anywhere}
+  p{margin:0}
+  .muted{color:var(--muted);font-size:13px;line-height:1.6}
+  .muted code{user-select:all;overflow-wrap:anywhere;color:var(--text)}
+  .warn{color:var(--warn);font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:14px}
+  .card img{width:100%;max-height:420px;object-fit:contain;background:var(--bg);border-radius:10px}
+  dl{display:grid;grid-template-columns:88px minmax(0,1fr);gap:8px 12px;margin:0;font-size:14px;line-height:1.6}
+  dt{color:var(--muted)}
+  dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+  .acts{display:flex;gap:10px;justify-content:flex-end}
+  button{appearance:none;font:inherit;font-size:14px;font-weight:500;border-radius:10px;padding:10px 18px;min-height:44px;cursor:pointer;
+    border:1px solid var(--line);background:var(--card);color:var(--text)}
+  button.primary{background:var(--text);border-color:var(--text);color:var(--card)}
+  button:disabled{opacity:.45;cursor:default}
+  button:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
+  textarea{width:100%;min-height:88px;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text);resize:vertical}
+  label{font-size:13px;font-weight:500;display:flex;flex-direction:column;gap:6px}
+  .reject{display:flex;flex-direction:column;gap:10px}
+  a{color:inherit;text-underline-offset:3px}
+</style>
+</head>
+<body>
+<main>
+  <h1>審核投稿</h1>
+  <p class="muted" id="status" role="status">載入中</p>
+  <div><button class="primary" id="login" type="button" hidden>用 LINE 登入</button></div>
+  <div id="list" style="display:contents"></div>
+</main>
+<script src="/config.js"></script>
+<script src="../line.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = s => document.querySelector(s);
+  // 投稿內容是外人寫的：一律用 textContent 放進頁面，不組 HTML
+  const el = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text ?? "", className: className || "" });
+
+  const LABELS = {
+    host: "主辦單位", speaker: "講者", start_at: "開始", end_at: "結束", location: "地點", mode: "形式", tags: "標籤",
+    learning_passport_hours: "學習護照", perks: "福利", registration_method: "報名方式", registration_url: "報名連結", description: "活動說明",
+  };
+  const NAMES = { onsite: "實體", online: "線上", hybrid: "實體＋線上", none: "免報名", external: "外部連結" };
+  const when = iso => new Date(iso).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", dateStyle: "full", timeStyle: "short", hour12: false });
+  function show(key, value) {
+    if (key.endsWith("_at")) return when(value);
+    if (key === "learning_passport_hours") return value.map(h => `${h.category} ${h.hours} 小時`).join("、");
+    if (Array.isArray(value)) return value.map(v => (typeof v === "string" ? v : JSON.stringify(v))).join("、");
+    return NAMES[value] || String(value);
+  }
+
+  function card(item) {
+    const box = el("article", "", "card"), { title, ...rest } = item.event;
+    box.append(el("h2", title), el("p", `${when(item.submitted_at)}送審，投稿者 ${item.submitter_email}`, "muted"));
+    if (item.review_note) box.append(el("p", `重新送審，上次退回原因：${item.review_note}`, "warn"));
+    if (item.poster_url) {
+      const img = el("img");
+      img.alt = "活動海報";
+      img.onerror = () => img.replaceWith(el("p", "海報已過期或讀不到，核准後不會有海報", "warn"));
+      img.src = item.poster_url;
+      box.append(img);
+    }
+    const dl = el("dl");
+    // 沒有中文名稱的欄位也要列出來，審核者才看得到全部內容
+    const order = Object.keys(LABELS), rank = key => (order.indexOf(key) + 1 || 99);
+    Object.keys(rest).sort((a, b) => rank(a) - rank(b)).forEach(key => dl.append(el("dt", LABELS[key] || key), el("dd", show(key, rest[key]))));
+    box.append(dl);
+
+    const message = el("p", "", "warn"), acts = el("div", "", "acts");
+    message.setAttribute("role", "alert");
+    const approve = el("button", "核准並發布", "primary"), reject = el("button", "退回");
+    acts.append(reject, approve);
+    const form = el("div", "", "reject"), label = el("label", "退回原因（主辦方會看到）"), reason = el("textarea");
+    reason.maxLength = 500;
+    label.append(reason);
+    const formActs = el("div", "", "acts"), cancel = el("button", "取消"), confirmReject = el("button", "確定退回", "primary");
+    confirmReject.disabled = true;
+    reason.oninput = () => { confirmReject.disabled = !reason.value.trim(); };
+    formActs.append(cancel, confirmReject);
+    form.append(label, formActs);
+    form.hidden = true;
+    box.append(message, acts, form);
+
+    const toggle = open => { form.hidden = !open; acts.hidden = open; if (open) reason.focus(); };
+    reject.onclick = () => toggle(true);
+    cancel.onclick = () => toggle(false);
+
+    async function decide(action, body, done) {
+      box.querySelectorAll("button").forEach(b => { b.disabled = true; });
+      message.textContent = "";
+      try {
+        const result = await FOMO_LINE.request("POST", `/review/submissions/${item.submission_id}/${action}`, { version: item.version, ...body });
+        const finished = el("article", "", "card");
+        finished.append(el("h2", title), ...done(result));
+        box.replaceWith(finished);
+        count(-1);
+      } catch (err) {
+        message.textContent = err.status ? err.message : "網路連線失敗，不確定有沒有成功，請重新整理後再看一次";
+        box.querySelectorAll("button").forEach(b => { b.disabled = false; });
+        if (err.status === 401) expired();
+      }
+    }
+    approve.onclick = () => {
+      if (!confirm(`確定發布「${title}」？學生馬上就會看到。`)) return;
+      decide("approve", {}, result => {
+        const line = el("p", "已發布，", "muted"), link = el("a", "看活動頁");
+        link.href = result.info_url;
+        line.append(link);
+        return [line, el("p", `請寄信通知 ${item.submitter_email}`, "muted"),
+          ...(result.poster_missing ? [el("p", "海報已過期，這次發布沒有海報", "warn")] : [])];
+      });
+    };
+    confirmReject.onclick = () => decide("reject", { reason: reason.value.trim() },
+      () => [el("p", `已退回，請寄信通知 ${item.submitter_email}`, "muted")]);
+    return box;
+  }
+
+  let pending = 0, reviewer = "";
+  function count(change) {
+    pending += change;
+    $("#status").textContent = `${reviewer}，${pending ? `有 ${pending} 份待審核` : "目前沒有待審核的投稿"}`;
+  }
+  function expired() {
+    const inLine = liff.isInClient();
+    $("#status").textContent = inLine ? "登入已過期，請關掉這一頁再重新打開" : "登入已過期，請重新登入";
+    $("#login").hidden = inLine;
+  }
+
+  async function load() {
+    const { status } = await FOMO_LINE.start();
+    if (status === "guest") {
+      $("#status").textContent = "只有團隊成員可以審核，請先登入";
+      $("#login").hidden = false;
+      return;
+    }
+    if (status !== "in") {
+      $("#status").textContent = status === "off" ? "本機預覽沒有連到伺服器，不能審核" : "暫時無法用 LINE 登入，請重新整理";
+      return;
+    }
+    try {
+      const data = await FOMO_LINE.request("GET", "/review/submissions");
+      reviewer = data.reviewer;
+      count(data.submissions.length);
+      $("#list").replaceChildren(...data.submissions.map(card));
+    } catch (err) {
+      if (err.status === 401) return expired();
+      $("#status").textContent = err.status ? err.message : "網路連線失敗，請重新整理";
+      if (err.status === 403) $("#status").append("。要加入名單，請把這串代碼交給管理員：", el("code", liff.getDecodedIDToken().sub));
+    }
+  }
+  $("#login").onclick = () => FOMO_LINE.login();
+  load();
+})();
+</script>
+</body>
+</html>

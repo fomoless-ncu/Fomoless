@@ -291,6 +291,24 @@ def test_submission_function_imports_from_its_layers(resources, tmp_path):
     subprocess.run([sys.executable, "-I", "-c", code, source, str(tmp_path / "python")], check=True)
 
 
+def test_review_api_permissions_and_routes(resources, tmp_path):
+    """能發布活動的只有這個函式；名單也只有它讀得到。"""
+    fn = resources["ReviewApiFunction"]["Properties"]
+    ssm, inline = fn["Policies"]
+    assert ssm["SSMParameterReadPolicy"]["ParameterName"]["Fn::Sub"] == "fomoless/${Stage}/reviewers"
+    publish = [s for s in inline["Statement"] if s["Resource"] == {"Fn::GetAtt": ["EventsTable", "Arn"]}]
+    assert [s["Action"] for s in publish] == ["dynamodb:PutItem"]
+    source = (TEMPLATE.parent / fn["CodeUri"] / "review_api.py").read_text(encoding="utf-8")
+    for event in fn["Events"].values():
+        assert f'route == "{event["Properties"]["Method"]} {event["Properties"]["Path"]}"' in source
+    # 只帶共用 Layer，不能用到 llm
+    subprocess.run([sys.executable, str(TEMPLATE.parent / "shared/build_layer.py"), str(tmp_path)], check=True)
+    code = "import sys; sys.path[:0] = sys.argv[1:]; from review_api import handler; assert callable(handler)"
+    subprocess.run(
+        [sys.executable, "-I", "-c", code, str(TEMPLATE.parent / fn["CodeUri"]), str(tmp_path / "python")], check=True
+    )
+
+
 # ---------------------------------------------------------------------
 # 使用者訂閱（#136）
 # ---------------------------------------------------------------------

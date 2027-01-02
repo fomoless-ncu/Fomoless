@@ -1,4 +1,4 @@
-"""審核主辦方投稿（#49）。用自己的 AWS 權限執行，核准後活動才會寫進活動表、學生才查得到。
+"""審核主辦方投稿的指令，審核網頁（frontend/review/）打不開時的備案。用自己的 AWS 權限執行。
 
     python scripts/review_submissions.py list
     python scripts/review_submissions.py show <submission_id>
@@ -14,14 +14,14 @@ import unicodedata
 from pathlib import Path
 
 import boto3
-from botocore.exceptions import ClientError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend" / "submission")]
 
+from review import Places, approve, event_fields, load_for_review, poster_link
 from store import SubmissionError, SubmissionStore
 
-from shared.models import Event, now_taipei
+from shared.models import now_taipei
 
 REGION = "ap-east-2"
 
@@ -41,52 +41,14 @@ def printable(value) -> str:
     return "\n    ".join(clean)
 
 
-def copy_poster(s3, item: dict, outputs: dict[str, str]) -> str | None:
-    """海報搬到永久保存的 posters/；投稿 bucket 的檔案會自動刪除。"""
-    source = item.get("poster_key")
-    if not source:
-        return None
-    target = f"posters/{source.rsplit('/', 1)[-1]}"  # LINE 卡片只認這一層的檔案（activity_flex.py）
-    try:
-        s3.copy_object(
-            Bucket=outputs["IngestBucketName"],
-            Key=target,
-            CopySource={"Bucket": outputs["SubmissionBucketName"], "Key": source},
-        )
-    except ClientError as exc:
-        if exc.response["Error"]["Code"] not in ("NoSuchKey", "404"):
-            raise
-        print("海報已過期，這次發布不含海報")
-        return None
-    return target
-
-
 def show(item: dict, s3, outputs: dict[str, str]) -> None:
     print(f"編號　　{item['submission_id']}\n狀態　　{item['state']}\n投稿者　{printable(item['submitter_email'])}")
     print(f"版本　　{item.get('version', '還沒送審')}")
     if item.get("review_note"):
         print(f"上次退回原因　{printable(item['review_note'])}")
-    event = Event.from_dynamo_item(item["event"])
-    hidden = {
-        "event_id",
-        "source",
-        "status",
-        "created_at",
-        "updated_at",
-        "month",
-        "categories",
-        "is_full",
-        "registration_status",
-    }
-    for key, value in event.model_dump(mode="json", exclude=hidden, exclude_none=True).items():
-        if value not in ([], {}):
-            print(f"{key}：{printable(value)}")
-    if item.get("poster_key"):
-        url = s3.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": outputs["SubmissionBucketName"], "Key": item["poster_key"]},
-            ExpiresIn=600,
-        )
+    for key, value in event_fields(item).items():
+        print(f"{key}：{printable(value)}")
+    if url := poster_link(s3, item, outputs["SubmissionBucketName"]):
         print(f"海報（10 分鐘內有效）：{url}")
 
 
@@ -99,25 +61,23 @@ def run(args: argparse.Namespace, store: SubmissionStore, s3, outputs: dict[str,
             print(f"{item['submission_id']}  {item['event']['start_at'][:16]}  {title}{again}")
         print(f"共 {len(items)} 份待審核")
         return
-    item = store.get(args.submission_id)
     if args.command == "show":
-        show(item, s3, outputs)
+        show(store.get(args.submission_id), s3, outputs)
         return
-    if item["state"] != "submitted":
-        raise SubmissionError(409, "invalid_state", f"這份投稿是 {item['state']}，不是待審核")
-    if item["version"] != args.version:
-        raise SubmissionError(409, "stale_version", "主辦方重新送審過，內容可能不同，請先用 show 再看一次")
+    item = load_for_review(store, args.submission_id, args.version)
     if args.command == "approve":
-        event = store.approve(
-            item,
+        places = Places(
             outputs["EventsTableName"],
-            now_taipei(),
-            info_url=f"{outputs['FrontendUrl']}/events/#event/{item['event']['event_id']}",
-            poster_key=copy_poster(s3, item, outputs),
+            outputs["SubmissionBucketName"],
+            outputs["IngestBucketName"],
+            outputs["FrontendUrl"],
         )
+        event = approve(store, s3, item, places, args.reviewer, now_taipei())
+        if item.get("poster_key") and not event.poster_key:
+            print("海報已過期，這次發布不含海報")
         print(f"已發布：{event.info_url}\n請寄信通知：{printable(item['submitter_email'])}")
     else:
-        store.reject(item, args.reason, now_taipei())
+        store.reject(item, args.reason, now_taipei(), reviewer=args.reviewer)
         print(f"已退回。請寄信通知：{printable(item['submitter_email'])}")
 
 
@@ -135,6 +95,7 @@ def main() -> None:
             command.add_argument("--reason", required=True)
     args = parser.parse_args()
 
+    args.reviewer = boto3.client("sts").get_caller_identity()["Arn"].rsplit("/", 1)[-1]  # 記錄是誰審的
     outputs = stack_outputs(args.stage)
     table = boto3.resource("dynamodb", region_name=REGION).Table(outputs["SubmissionsTableName"])
     s3 = boto3.client("s3", region_name=REGION, endpoint_url=f"https://s3.{REGION}.amazonaws.com")

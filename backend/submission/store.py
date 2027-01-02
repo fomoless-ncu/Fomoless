@@ -6,7 +6,7 @@
           ↑ 修改　　　　　　　　　　└→ rejected（可以修改後重新送審）
 
 一筆投稿：submission_id、state、event（Event 草稿）、submitter_email（只用來通知，不進 Event）、
-edit_token_hash、poster_key、review_note（上次退回原因）、version（這次送審的版本）、created_at、updated_at、expires_at（DynamoDB TTL）。
+edit_token_hash、poster_key、review_note（上次退回原因）、version（這次送審的版本）、reviewed_by（誰審的）、created_at、updated_at、expires_at（DynamoDB TTL）。
 """
 
 from __future__ import annotations
@@ -131,7 +131,7 @@ class SubmissionStore:
             remove="expires_at",
         )
 
-    # ---- 審核者（scripts/review_submissions.py）----
+    # ---- 審核者（review.py）----
     def list_submitted(self) -> list[dict]:
         kwargs: dict = {"FilterExpression": Attr("state").eq("submitted")}
         items: list[dict] = []
@@ -149,7 +149,14 @@ class SubmissionStore:
         return item
 
     def approve(
-        self, item: dict, events_table: str, now: datetime, *, info_url: str | None, poster_key: str | None
+        self,
+        item: dict,
+        events_table: str,
+        now: datetime,
+        *,
+        info_url: str | None,
+        poster_key: str | None,
+        reviewer: str,
     ) -> Event:
         """同一個交易內發布活動並更新投稿狀態，不會只做一半。"""
         draft = Event.from_dynamo_item(item["event"])
@@ -177,7 +184,7 @@ class SubmissionStore:
                         "Update": {
                             "TableName": self.table.name,
                             "Key": {"submission_id": item["submission_id"]},
-                            "UpdateExpression": "SET #s = :new, reviewed_at = :now, expires_at = :expires",
+                            "UpdateExpression": "SET #s = :new, reviewed_at = :now, reviewed_by = :by, expires_at = :expires",
                             # 退回後可以重新送審，要確認發布的就是審核者看過的那一版
                             "ConditionExpression": "#s = :submitted AND version = :seen",
                             "ExpressionAttributeNames": {"#s": "state"},
@@ -186,6 +193,7 @@ class SubmissionStore:
                                 ":submitted": "submitted",
                                 ":seen": item["version"],
                                 ":now": now.isoformat(),
+                                ":by": reviewer,
                                 ":expires": _expires(now, REVIEWED_DAYS),
                             },
                         }
@@ -198,7 +206,7 @@ class SubmissionStore:
             raise SubmissionError(409, "invalid_state", "這份投稿不是待審核狀態，或活動已經發布") from None
         return event
 
-    def reject(self, item: dict, reason: str, now: datetime) -> None:
+    def reject(self, item: dict, reason: str, now: datetime, *, reviewer: str) -> None:
         self._transition(
             item["submission_id"],
             "submitted",
@@ -206,15 +214,27 @@ class SubmissionStore:
                 "state": "rejected",
                 "review_note": reason,
                 "reviewed_at": now.isoformat(),
+                "reviewed_by": reviewer,
                 "expires_at": _expires(now, REVIEWED_DAYS),
             },
-            "這份投稿不是待審核狀態",
+            "這份投稿不是待審核狀態，或主辦方重新送審過",
+            version=item["version"],
         )
 
     def _transition(
-        self, submission_id: str, expected: str, values: dict, conflict: str, *, remove: str | None = None
+        self,
+        submission_id: str,
+        expected: str,
+        values: dict,
+        conflict: str,
+        *,
+        remove: str | None = None,
+        version: str | None = None,
     ) -> None:
-        """只有目前狀態符合才寫入，避免送審後又被另一個分頁覆蓋。"""
+        """只有目前狀態（和看過的版本）符合才寫入，避免送審後又被另一個分頁覆蓋。"""
+        condition = Attr("state").eq(expected)
+        if version:
+            condition &= Attr("version").eq(version)
         names = {f"#{key}": key for key in values}
         expression = "SET " + ", ".join(f"#{key} = :{key}" for key in values)
         if remove:
@@ -223,9 +243,9 @@ class SubmissionStore:
             self.table.update_item(
                 Key={"submission_id": submission_id},
                 UpdateExpression=expression,
-                ConditionExpression="#state = :expected",
-                ExpressionAttributeNames=names | {"#state": "state"},
-                ExpressionAttributeValues={f":{k}": v for k, v in values.items()} | {":expected": expected},
+                ConditionExpression=condition,
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues={f":{k}": v for k, v in values.items()},
             )
         except ClientError as exc:
             if not _is_condition_failure(exc):

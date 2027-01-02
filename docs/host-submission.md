@@ -48,7 +48,24 @@ AI 讀取失敗時（`ai_failed` 是 `true`），主辦方可以再試一次或�
 
 ## 審核
 
-用自己的 AWS 帳號執行：
+打開 `/review/`（例如 `https://liff.line.me/{liffId}/review/`），用 LINE 登入後可以看到待審核的投稿、海報，核准或退回並填原因。手機也能用，不需要 AWS 帳號。
+
+誰能審核由名單決定，放在 Parameter Store 的 `/fomoless/{stage}/reviewers`（SecureString），一行一個人：
+
+```text
+U1234567890abcdef1234567890abcdef 噗噗
+Uabcdef1234567890abcdef1234567890 Gabe
+```
+
+- 前面是 LINE userId，後面是名字，審核紀錄（`reviewed_by`）會記這個名字。
+- 不知道自己的 userId：先打開審核頁登入，畫面會顯示一串代碼，交給有 AWS 權限的人加進名單。
+- 改名單馬上生效，不用重新部署。沒有設定名單時，誰都不能審核。
+
+被退回的投稿，主辦方可以修改後重新送審，海報沿用，審核頁會顯示上次的退回原因。看完之後主辦方又重新送審，會請你重看一次，避免核准到沒看過的內容。
+
+目前沒有新投稿提醒，審核結果也要自己寄信。
+
+網頁打不開時，可以用自己的 AWS 帳號執行（預設 dev，正式環境加 `--stage prod`）：
 
 ```bash
 python scripts/review_submissions.py list
@@ -57,13 +74,9 @@ python scripts/review_submissions.py approve <submission_id> --version <版本>
 python scripts/review_submissions.py reject <submission_id> --version <版本> --reason "時間不完整"
 ```
 
-被退回的投稿，主辦方可以修改後重新送審，海報沿用。`list` 會標「重新送審」，`show` 會印出上次的退回原因。`--version` 用 `show` 印出的版本，避免核准到沒看過的內容。
-
-預設是 dev，正式環境加 `--stage prod`。目前沒有新投稿提醒，要自己執行 `list`；審核結果也要自己寄信，指令會印出投稿者的 email。
-
 ## 資料與安全
 
-- 投稿 API 不用登入，所以沒有活動表的權限。草稿放在另一張表 `fomoless-{stage}-submissions`，核准時才寫進活動表。
+- 投稿 API 不用登入，所以沒有活動表的權限。草稿放在另一張表 `fomoless-{stage}-submissions`，核准時才寫進活動表。能發布活動的是另一個函式（審核 API），要登入而且在名單裡。
 - `submitter_email` 不會進活動表，和公開的 `Event.contact_email` 是兩回事。
 - 修改權杖存在主辦方的瀏覽器，資料表只存雜湊。清掉瀏覽器資料就不能再改，要重新投稿。
 - 還沒存的內容暫存在主辦方的瀏覽器，存草稿、重新投稿或 7 天後清掉；選好還沒存的海報不會暫存。
@@ -72,9 +85,12 @@ python scripts/review_submissions.py reject <submission_id> --version <版本> -
 - 文案送進模型前會遮蔽電話和 email。海報不會送給模型。
 - 每天的預填、上傳、建立草稿、儲存海報各最多 200 次，同一個 IP 各最多 40 次。
 
+## 已決定
+
+- **由誰審核**：審核名單裡的團隊成員，用審核網頁。
+- **主辦方身分驗證**：不做，主辦方不用登入，由審核把關。登入會讓只辦一次活動的社團多一道門檻，而且 LINE 帳號也證明不了他代表哪個單位。
+
 ## 還沒定案
 
-- 由誰審核，要不要做審核網頁
-- 主辦方身分驗證（目前靠審核把關）
 - 新投稿提醒、自動寄審核結果
 - 用真實文案評估預填準確率
