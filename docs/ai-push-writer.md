@@ -59,7 +59,15 @@ backend/webhook/
 | [docs/ai-provider-interface.md](ai-provider-interface.md) | 修改 | 更新 Query 流程、共用個資規則與測試匯入方式，說明 provider 本身不另維護遮罩 |
 | [docs/ai-push-writer.md](ai-push-writer.md)               | 新增 | 本文件：記錄變更檔案、介面、篩選規則、離線測試方式、逐檔結果及尚未完成項目  |
 
-未來 LINE 指令或每週排程入口讀取資料後，呼叫 `generate_push()` 即可。
+## 每週推播（#138）
+
+`weekly_push.py` 由排程在每週一中午 12:00 執行，對每個有訂閱的人呼叫 `generate_push()` 再送到 LINE。
+
+- **預設關閉**。要開啟就在 `samconfig.toml` 的 `parameter_overrides` 加上 `PushEnabled=true`，走一般 PR 流程部署。
+- 免費方案每個月 200 則，一個人每週一則，大約 45 人就會用完。額度用完時會停下來，在 log 留下 `Weekly push stopped`。
+- 沒有符合的活動、關掉推播、封鎖官方帳號的人都不送。
+- 失敗會自動重試最多 2 次；這週已經收到的人會跳過，所以不會重複。
+- 標籤相同的人共用同一份文案，只呼叫一次 AI；AI 沒設定或失敗就用固定模板。
 
 ## 處理流程
 

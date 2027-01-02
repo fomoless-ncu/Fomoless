@@ -20,6 +20,7 @@
 #      CI 部署完把 frontend/ 同步上去，說明見 frontend/README.md
 #  12. 主辦方投稿：SubmissionApiFunction＋SubmissionsTable＋SubmissionBucket，說明見 docs/host-submission.md
 #  13. 使用者訂閱：UsersApiFunction＋UsersTable（LINE 登入後讀寫自己的設定），說明見 docs/user-subscription-design.md
+#  14. WeeklyPushFunction：每週一中午推播符合訂閱的活動（PushEnabled=true 才會執行）
 #
 # AI 查詢設定：
 #   透過部署參數選擇 Azure／Gemini 與模型；預設使用 Gemini 解析活動查詢。
@@ -104,6 +105,13 @@ Parameters:
     Default: ""
     Description: LINE Login channel ID used to verify ID tokens from the LIFF pages
 
+  # 會用掉官方帳號每月的推播額度（免費方案 200 則），確認要開再改成 true。
+  PushEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Run the scheduled LINE push messages
+
   # LIFF 網頁的網域（CORS）。活動資料公開、API 唯讀，網頁部署位置定案前先允許所有網域；
   # 定案後改成例如 https://xxxx.cloudfront.net,http://localhost:5500
   FrontendOrigins:
@@ -112,6 +120,7 @@ Parameters:
     Description: Origins allowed to call the events API from a browser (CORS)
 
 Conditions:
+  PushOn: !Equals [!Ref PushEnabled, "true"]
   HasCrawlerUploaders: !Not [!Equals [!Join ["", !Ref CrawlerUploaders], ""]]
 
 # ---------------------------------------------------------------------
@@ -995,6 +1004,53 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-users-api
+      RetentionInDays: 14
+
+  # -------------------------------------------------------------------
+  # 14. 每週推播：程式在 backend/webhook/weekly_push.py，和「我的訂閱」用同一套挑選規則
+  # -------------------------------------------------------------------
+  WeeklyPushFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fomoless-${Stage}-weekly-push
+      CodeUri: backend/webhook/
+      Handler: weekly_push.handler
+      Description: Pushes matching activities to subscribers every Monday
+      Timeout: 900
+      Layers:
+        - !Ref SharedPythonLayer
+      Environment:
+        Variables:
+          USERS_TABLE: !Ref UsersTable
+          AI_PROVIDER: !Ref AIProvider
+          GEMINI_MODEL: !Ref GeminiModel
+          AZURE_OPENAI_BASE_URL: !Ref AzureOpenAIBaseUrl
+          AZURE_OPENAI_DEPLOYMENT: !Ref AzureOpenAIDeployment
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref EventsTable
+        - SSMParameterReadPolicy:
+            ParameterName: !Sub fomoless/${Stage}/*
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: FindSubscribers          # UpdateItem 是記下這週送過了
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:UpdateItem]
+              Resource:
+                - !GetAtt UsersTable.Arn
+                - !Sub ${UsersTable.Arn}/index/*
+      Events:
+        Monday:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 12 ? * MON *)
+            ScheduleExpressionTimezone: Asia/Taipei
+            State: !If [PushOn, ENABLED, DISABLED]
+
+  WeeklyPushLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/fomoless-${Stage}-weekly-push
       RetentionInDays: 14
 
 # ---------------------------------------------------------------------

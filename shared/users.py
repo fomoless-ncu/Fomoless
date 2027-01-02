@@ -97,6 +97,39 @@ class UserStore:
             registered=True,
         )
 
+    # ---- 推播 ----
+    def subscribers(self) -> dict[str, set[str]]:
+        """每個有訂閱的人，以及他訂閱了哪些標籤。"""
+        found: dict[str, set[str]] = {}
+        for key in sorted(VALID_SUBSCRIPTION_KEYS):
+            request: dict[str, Any] = {
+                "IndexName": "TagSubscriptionIndex",
+                "KeyConditionExpression": Key("GSI1PK").eq(f"TAG#{key}"),
+            }
+            while True:
+                page = self.table.query(**request)
+                for item in page["Items"]:
+                    found.setdefault(item["PK"].removeprefix("USER#"), set()).add(key)
+                if "LastEvaluatedKey" not in page:
+                    break
+                request["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        return found
+
+    def reachable_profile(self, user_id: str) -> dict | None:
+        """可以推播的人的主檔；關掉推播或封鎖官方帳號時回傳 None。"""
+        item = self.table.get_item(Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}, ConsistentRead=True).get("Item")
+        if not item or not item["notifications_enabled"] or "expires_at" in item:
+            return None
+        return item
+
+    def mark_weekly_push(self, user_id: str, week: str) -> None:
+        self.table.update_item(
+            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"},
+            UpdateExpression="SET last_weekly_push = :week",
+            ConditionExpression="attribute_exists(PK)",
+            ExpressionAttributeValues={":week": week},
+        )
+
     def save(self, line_id: str, subscriptions: set[str], notifications_enabled: bool, now: datetime) -> None:
         """整批覆寫設定。每個訂閱鍵都寫一次（有選就寫入、沒選就刪除），重送的結果相同。"""
         link = self._link(line_id, now) or self._create_link(line_id, now)

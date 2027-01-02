@@ -316,6 +316,14 @@ def test_users_api_only_touches_users_table(resources):
     assert routes == {"GET /me/subscriptions", "PUT /me/subscriptions"}
 
 
+def test_weekly_push_is_off_by_default(resources):
+    template = load(str(TEMPLATE))
+    assert template["Parameters"]["PushEnabled"]["Default"] == "false"
+    schedule = resources["WeeklyPushFunction"]["Properties"]["Events"]["Monday"]["Properties"]
+    assert schedule["State"] == {"Fn::If": ["PushOn", "ENABLED", "DISABLED"]}
+    assert schedule["ScheduleExpressionTimezone"] == "Asia/Taipei"
+
+
 def test_users_table_matches_local_copy_and_expires(resources):
     """測試用的表要跟部署的一致，不然索引寫錯也測不出來。"""
     import boto3
