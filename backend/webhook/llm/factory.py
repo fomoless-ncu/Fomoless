@@ -7,6 +7,7 @@ Jev 不是 LLM（只回機率、不生成文字），所以不走 LLMClient，�
 
 from __future__ import annotations
 
+import importlib
 import os
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -37,6 +38,18 @@ def required_setting(name: str) -> str:
         raise ValueError(f"缺少環境設定：{name}")
 
     return value
+
+
+def preload_llm_sdk(provider: str | None = None) -> str | None:
+    """依 AI_PROVIDER 預先載入對應供應商模組與 SDK，不載入另一家；未設定或不支援時略過。"""
+    selected = (provider or os.getenv("AI_PROVIDER") or "").strip().lower()
+    if selected == "azure":
+        importlib.import_module(".azure_client", __package__)
+        return "azure"
+    if selected == "gemini":
+        importlib.import_module(".gemini_client", __package__)
+        return "gemini"
+    return None
 
 
 def create_llm_client(

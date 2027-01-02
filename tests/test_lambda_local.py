@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -80,6 +81,7 @@ def local_services(monkeypatch, request):
     monkeypatch.setattr(search, "ONGOING_DAYS", 0)
     monkeypatch.delenv("INTENT_CLASSIFIER", raising=False)  # Jev 輸入路由只用規則，不連外部服務
     caches = (
+        app._load_configured_secrets,
         app.get_secret,
         app.get_parser,
         app.get_line_config,
@@ -902,3 +904,128 @@ def test_loading_animation_failure_does_not_block_reply(local_services, caplog):
     assert "文學院講座" in reply_text(local_services)
     assert "RuntimeError" in caplog.text
     assert USER_ID not in caplog.text
+
+
+# ---------------------------------------------------------------------
+# 冷啟動預熱：批次讀取 SSM 金鑰與 Init 預載
+# ---------------------------------------------------------------------
+def test_get_secret_loads_configured_ssm_secrets_in_single_batch(local_services, monkeypatch):
+    """雲端無環境變數金鑰時，透過單次 get_parameters 批次取回所有需要的金鑰。"""
+    for env_name in (
+        "LINE_CHANNEL_SECRET",
+        "LINE_CHANNEL_ACCESS_TOKEN",
+        "AZURE_OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "JEV_API_KEY",
+    ):
+        monkeypatch.delenv(env_name, raising=False)
+    monkeypatch.setenv("AI_PROVIDER", "azure")
+    monkeypatch.setenv("INTENT_CLASSIFIER", "jev")
+
+    prefix = f"{app.SSM_PREFIX}/"
+    ssm = Mock()
+    ssm.get_parameters.return_value = {
+        "Parameters": [
+            {"Name": f"{prefix}line-channel-secret", "Value": "s-line"},
+            {"Name": f"{prefix}line-channel-access-token", "Value": "s-token"},
+            {"Name": f"{prefix}azure-openai-api-key", "Value": "s-azure"},
+            {"Name": f"{prefix}jev-api-key", "Value": "s-jev"},
+        ]
+    }
+    with patch.object(app.boto3, "client", return_value=ssm) as boto_client:
+        assert app.get_secret("line-channel-secret") == "s-line"
+        assert app.get_secret("line-channel-access-token") == "s-token"
+        assert app.get_secret("azure-openai-api-key") == "s-azure"
+        assert app.get_secret("jev-api-key") == "s-jev"
+
+    boto_client.assert_called_once_with("ssm", config=app._SSM_CONFIG)
+    assert app._SSM_CONFIG.connect_timeout == 2
+    assert app._SSM_CONFIG.read_timeout == 2
+    assert app._SSM_CONFIG.retries == {"total_max_attempts": 1}
+    ssm.get_parameters.assert_called_once_with(
+        Names=[
+            f"{prefix}line-channel-secret",
+            f"{prefix}line-channel-access-token",
+            f"{prefix}azure-openai-api-key",
+            f"{prefix}jev-api-key",
+        ],
+        WithDecryption=True,
+    )
+    ssm.get_parameter.assert_not_called()
+
+
+def test_missing_secret_in_batch_falls_back_and_retries(local_services, monkeypatch):
+    """批次讀取缺少選用金鑰（如 jev-api-key）時不快取失敗，補齊後可再次讀取成功。"""
+    for env_name in ("LINE_CHANNEL_SECRET", "LINE_CHANNEL_ACCESS_TOKEN", "GEMINI_API_KEY", "JEV_API_KEY"):
+        monkeypatch.delenv(env_name, raising=False)
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("INTENT_CLASSIFIER", "jev")
+
+    prefix = f"{app.SSM_PREFIX}/"
+    ssm = Mock()
+    ssm.get_parameters.return_value = {
+        "Parameters": [
+            {"Name": f"{prefix}line-channel-secret", "Value": "s-line"},
+            {"Name": f"{prefix}line-channel-access-token", "Value": "s-token"},
+            {"Name": f"{prefix}gemini-api-key", "Value": "s-gemini"},
+        ],
+        "InvalidParameters": [f"{prefix}jev-api-key"],
+    }
+    ssm.get_parameter.side_effect = [
+        KeyError("ParameterNotFound"),
+        {"Parameter": {"Value": "s-jev-later"}},
+    ]
+
+    with patch.object(app.boto3, "client", return_value=ssm):
+        assert app.get_secret("line-channel-secret") == "s-line"
+        with pytest.raises(KeyError):
+            app.get_secret("jev-api-key")
+        assert app.get_secret("jev-api-key") == "s-jev-later"
+
+
+def test_batch_secret_failure_falls_back_to_single_read_and_still_replies(local_services, monkeypatch, caplog):
+    """批次讀取金鑰失敗時改成單筆讀取：LINE 仍收到 200，學生仍收到回覆，log 不含錯誤內文。"""
+    event = signed_event("本週活動")  # 先用測試金鑰簽章，再拿掉環境變數
+    secrets = {name: os.environ[name.upper().replace("-", "_")] for name in app._configured_secret_names()[:2]}
+    for name in secrets:
+        monkeypatch.delenv(name.upper().replace("-", "_"))
+    ssm = Mock()
+    ssm.get_parameters.side_effect = TimeoutError("secret-token-should-not-leak")
+    ssm.get_parameter.side_effect = lambda Name, WithDecryption: {
+        "Parameter": {"Value": secrets[Name.removeprefix(f"{app.SSM_PREFIX}/")]}
+    }
+
+    with patch.object(app.boto3, "client", return_value=ssm):
+        assert app.handler(event, None)["statusCode"] == 200
+
+    local_services["messaging"].return_value.reply_message.assert_called_once()
+    assert "TimeoutError" in caplog.text
+    assert "secret-token-should-not-leak" not in caplog.text
+
+
+def test_warmup_on_init_preloads_sdk_and_handles_failures_safely(local_services, monkeypatch, caplog):
+    """Init 預熱失敗時只記錯誤類型不拋錯、不快取失敗，也不外洩例外內文。"""
+    for env_name in ("LINE_CHANNEL_SECRET", "LINE_CHANNEL_ACCESS_TOKEN", "GEMINI_API_KEY"):
+        monkeypatch.delenv(env_name, raising=False)
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+
+    prefix = f"{app.SSM_PREFIX}/"
+    ssm = Mock()
+    ssm.get_parameters.side_effect = [
+        TimeoutError("secret-token-should-not-leak"),
+        {"Parameters": [{"Name": f"{prefix}line-channel-secret", "Value": "recovered-secret"}]},
+    ]
+
+    with (
+        patch.object(app, "preload_llm_sdk", side_effect=ImportError("internal-sdk-detail")) as preload,
+        patch.object(app.boto3, "client", return_value=ssm),
+    ):
+        app.warmup_on_init()
+        preload.assert_called_once()
+        # Init 失敗不得被快取，後續真實請求應可重試成功
+        assert app.get_secret("line-channel-secret") == "recovered-secret"
+
+    assert "ImportError" in caplog.text
+    assert "TimeoutError" in caplog.text
+    assert "internal-sdk-detail" not in caplog.text
+    assert "secret-token-should-not-leak" not in caplog.text
